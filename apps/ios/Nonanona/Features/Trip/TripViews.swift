@@ -3,21 +3,30 @@ import SwiftUI
 struct PendingInviteCard: View {
   let onOpen: () -> Void
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   var body: some View {
+    let large = dynamicTypeSize.isAccessibilitySize
     HStack(alignment: .top, spacing: Spacing.m) {
       CategoryIcon(.other, systemImage: "envelope.fill")
       VStack(alignment: .leading, spacing: Spacing.xs) {
+        if large { status }
         Text("초대받은 여행방이 있어요").textRole(.rowTitle).foregroundStyle(Palette.content)
         Text("로그인하면 바로 참여할 수 있어요.").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
         Button("초대 보기", action: onOpen)
           .buttonStyle(.textAction)
           .accessibilityIdentifier("pending-invite-open")
       }
-      Spacer(minLength: Spacing.s)
-      StatusLabel("초대 대기 중", role: .attention)
+      if !large {
+        Spacer(minLength: Spacing.s)
+        status
+      }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.vertical, Spacing.s)
   }
+
+  private var status: some View { StatusLabel("초대 대기 중", role: .attention) }
 }
 
 struct InviteView: View {

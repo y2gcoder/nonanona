@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,14 +25,19 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import app.nonanona.design.DesignTokens
+import app.nonanona.design.DesignTypography
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
 import app.nonanona.design.StatusRole
 import app.nonanona.design.TextRoles
+import app.nonanona.design.designColors
 import app.nonanona.design.foldAwareOverlayPlacement
 
 sealed interface LoginState {
@@ -56,11 +63,16 @@ fun LoginSheet(
 ) {
     // 세로 접힘이 창을 나누면 시트를 넓은 쪽에만 둔다(시스템이 시트를 접힘에서 옮겨 주지 않는다).
     val placement = foldAwareOverlayPlacement()
+    val colors = MaterialTheme.designColors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = placement?.let { Modifier.absoluteOffset(x = it.offsetX) } ?: Modifier,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         sheetMaxWidth = placement?.maxWidth ?: BottomSheetDefaults.SheetMaxWidth,
+        containerColor = colors.background,
+        contentColor = colors.content,
+        scrimColor = colors.scrim,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.contentSecondary) },
     ) {
         Column(
             modifier =
@@ -73,8 +85,14 @@ fun LoginSheet(
                     .padding(bottom = Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
-            Text(stringResource(R.string.login_title), style = MaterialTheme.typography.headlineSmall)
-            Text(stringResource(R.string.login_body), style = TextRoles.body)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                Text(
+                    stringResource(R.string.login_title),
+                    style = DesignTypography.sectionTitle,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(stringResource(R.string.login_body), style = DesignTypography.bodyStrong)
+            }
             testOnlyNotice?.let { StatusLabel(it, StatusRole.Neutral, Modifier.testTag("login_test_notice")) }
             if (providers.isEmpty()) {
                 Text(
@@ -87,12 +105,18 @@ fun LoginSheet(
                 OutlinedButton(
                     onClick = { onSignIn(provider) },
                     enabled = state != LoginState.SigningIn,
-                    modifier = Modifier.fillMaxWidth().testTag("login_${provider.name.lowercase()}"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = DesignTokens.Size.buttonHeight)
+                            .testTag("login_${provider.name.lowercase()}"),
+                    shape = RoundedCornerShape(DesignTokens.Radius.radiusL),
                 ) {
                     Text(
                         when (provider) {
                             SignInProvider.Google -> stringResource(R.string.login_google)
                         },
+                        textAlign = TextAlign.Center,
                     )
                 }
             }

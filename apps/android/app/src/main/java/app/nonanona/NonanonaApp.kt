@@ -197,7 +197,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                 }
                 entry<Route.Invite>(metadata = ListDetailSceneStrategy.detailPane()) {
                     InviteScreen(
-                        signedIn = state.session != null,
+                        signedInName = state.session?.displayName,
                         join = state.join,
                         snackbarHostState = snackbarFor(Route.Invite),
                         onLogin = viewModel::showLogin,

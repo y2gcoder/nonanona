@@ -208,7 +208,7 @@ def a_block(id_):
 
 
 def a_f5():
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     a_totals()
     s.a_shot("android-fx-preview")
     u.tap(reach("settlement_screen", id="settlement_finalize"))
@@ -220,7 +220,7 @@ def a_f6(prefix):
     s.a_open_trip()
     s.a_refresh()
     u.wait(id="room_finalized", timeout=20)
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     node = u.wait(id="settlement_final_id", timeout=20)
     assert node.text.startswith(f"확정 번호 {prefix}"), node.text
     reach("settlement_screen", id="transfer_1")

@@ -150,7 +150,7 @@ def a_x1():
     s.a_open_trip()
     s.a_refresh()
     assert not u.find(id="room_fx_correction")
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     until(lambda: u.find(id="transfer_1"), 15, "preview")
     assert not u.find(id="settlement_fx_blocked")
     assert reach("settlement_screen", id="settlement_finalize").enabled
@@ -229,7 +229,7 @@ def a_block(id_):
 
 
 def a_x6():
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "11,301원"], 15, "transfer 1")
     assert not u.find(id="settlement_fx_blocked")
     assert u.texts_within("settlement_estimated") == ["이 중 예상 금액(기준환율)", "22,603원"], u.texts_within("settlement_estimated")

@@ -60,5 +60,12 @@ check "CI에서는 자리를 만들지 않는다" "[ ! -d '$AGENT_SLOT_ROOT/ci' 
 "$SLOT" 'bad/kind' 1 -- true 2>/dev/null; r1=$?; "$SLOT" t 0 -- true 2>/dev/null; r2=$?; "$SLOT" t 1 true 2>/dev/null; r3=$?
 check "잘못된 종류·상한·형식은 거부한다" "[ $r1 = 2 ] && [ $r2 = 2 ] && [ $r3 = 2 ]"
 
+# 8. 자리 폴더는 현재 사용자 소유의 700 디렉터리여야 한다. 심볼릭 링크면 거부하고 링크 대상을 건드리지 않는다.
+check "자리 폴더 권한을 700으로 맞춘다" "[ \"\$(stat -f %Lp '$AGENT_SLOT_ROOT')\" = 700 ] && [ \"\$(stat -f %Lp '$AGENT_SLOT_ROOT/t')\" = 700 ]"
+mkdir "$T/elsewhere"; ln -s "$T/elsewhere" "$T/linkroot"
+AGENT_SLOT_ROOT="$T/linkroot" "$SLOT" t 1 -- true 2>/dev/null; rl=$?
+AGENT_SLOT_ROOT="$T/linkroot" "$SLOT" status >/dev/null 2>&1; rs=$?
+check "자리 폴더가 심볼릭 링크면 거부하고 링크 대상에 아무것도 만들지 않는다" "[ $rl != 0 ] && [ $rs != 0 ] && [ -z \"\$(ls -A '$T/elsewhere')\" ]"
+
 if [ "$fails" -ne 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

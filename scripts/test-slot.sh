@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/slot.sh의 동작을 임시 자리 폴더에서 확인한다. 실제 자리 폴더는 건드리지 않는다.
+# scripts/slot.sh(slot.py)의 동작을 임시 자리 폴더에서 확인한다. 실제 자리 폴더는 건드리지 않는다.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SLOT="$HERE/slot.sh"
@@ -8,9 +8,9 @@ export AGENT_SLOT_ROOT="$T/slots"
 unset CI AGENT_SLOT_DISABLE
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
-trap 'rm -r "$T"' EXIT
+trap 'pkill -P $$ 2>/dev/null; rm -r "$T"' EXIT
 
-# 1. 상한 1이면 두 번째 요청은 첫 번째가 끝날 때까지 기다린다.
+# 1. 상한 1이면 두 번째 요청은 첫 번째가 끝날 때까지 기다리고, status는 쓰는 작업을 보여 준다.
 # shellcheck disable=SC2034  # start·end는 아래 check의 eval 문자열에서 쓴다
 start=$(date +%s)
 "$SLOT" t 1 -- sleep 3 & a=$!
@@ -20,44 +20,45 @@ sleep 1
 # shellcheck disable=SC2034
 end=$(date +%s); wait "$a"
 check "상한을 넘으면 기다린다" "[ \$((end - start)) -ge 3 ] && grep -q '모두 사용 중' '$T/wait.err'"
-check "status가 쓰는 작업을 보여 준다" "grep -q 't 1 (pid $a' '$T/status' && grep -q '사용 중' '$T/status'"
-check "끝나면 자리를 푼다" "[ -z \"\$(ls -A '$AGENT_SLOT_ROOT/t')\" ]"
+check "status가 쓰는 작업을 보여 준다" "grep -q '^t 1: sleep (pid $a' '$T/status'"
+"$SLOT" status > "$T/status2"
+check "명령이 끝나면 자리가 풀린다" "grep -q '자리 쓰는 작업 없음' '$T/status2'"
 
 # 2. 종료 코드를 그대로 돌려준다.
 "$SLOT" t 1 -- sh -c 'exit 7'; rc=$?
 check "명령의 종료 코드를 돌려준다" "[ $rc = 7 ]"
 
-# 3. 주인이 죽은 자리는 회수한다.
-sh -c 'exit 0' & dead=$!; wait "$dead"
-mkdir -p "$AGENT_SLOT_ROOT/t/1"; printf '%s' "$dead" > "$AGENT_SLOT_ROOT/t/1/pid"; printf 'x' > "$AGENT_SLOT_ROOT/t/1/start"
-AGENT_SLOT_WAIT_S=10 "$SLOT" t 1 -- true; rc=$?
-check "주인이 죽은 자리는 회수한다" "[ $rc = 0 ]"
-
-# 4. PID가 살아 있어도 시작 시각이 다르면(PID 재사용) 회수한다.
-mkdir -p "$AGENT_SLOT_ROOT/t/1"; printf '%s' "$$" > "$AGENT_SLOT_ROOT/t/1/pid"; printf 'Thu Jan  1 00:00:00 1970' > "$AGENT_SLOT_ROOT/t/1/start"
-AGENT_SLOT_WAIT_S=10 "$SLOT" t 1 -- true; rc=$?
-check "PID 재사용으로 보이는 자리는 회수한다" "[ $rc = 0 ]"
-
-# 5. 방금 만든(주인 정보를 아직 안 쓴) 자리는 빼앗지 않고, 기다리다 시간이 다 되면 75로 끝난다.
-mkdir -p "$AGENT_SLOT_ROOT/t/1"
-AGENT_SLOT_WAIT_S=2 "$SLOT" t 1 -- true 2>/dev/null; rc=$?
-check "만드는 중인 자리는 빼앗지 않고 대기 시간이 지나면 75로 끝난다" "[ $rc = 75 ] && [ -d '$AGENT_SLOT_ROOT/t/1' ]"
-rmdir "$AGENT_SLOT_ROOT/t/1"
-
-# 6. 실행 중에 SIGTERM을 받아도 명령이 끝날 때까지 자리를 잡고 있고, 그 뒤에 푼다.
-"$SLOT" t 1 -- sleep 2 & b=$!
-sleep 0.5; kill -TERM "$b"; sleep 0.5
-held=$([ -d "$AGENT_SLOT_ROOT/t/1" ] && echo yes || echo no)
+# 3. 시간대가 달라도 살아 있는 자리를 빼앗지 않는다.
+TZ=UTC "$SLOT" t 1 -- sleep 4 & b=$!
+sleep 1
+TZ=Asia/Seoul AGENT_SLOT_WAIT_S=2 "$SLOT" t 1 -- true 2>/dev/null; rc=$?
 wait "$b"
-check "SIGTERM을 받아도 명령이 끝날 때까지 자리를 지키고, 끝나면 푼다" "[ $held = yes ] && [ ! -d '$AGENT_SLOT_ROOT/t/1' ]"
+check "시간대가 다른 요청도 살아 있는 자리를 빼앗지 않는다(대기 시간이 지나면 75)" "[ $rc = 75 ]"
 
-# 7. CI에서는 자리 없이 실행한다.
+# 4. 잠금은 래퍼가 아니라 명령이 쥔다: 명령의 부모를 SIGKILL해도 잠금을 물려받은 자식이 살아 있으면 자리가 남는다.
+"$SLOT" t 1 -- sh -c 'sleep 30 & echo $! > "$0"; wait' "$T/child.pid" & c=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/child.pid" ] && break; sleep 0.3; done
+kill -9 "$c"; sleep 0.5
+AGENT_SLOT_WAIT_S=2 "$SLOT" t 1 -- true 2>/dev/null; rc_held=$?
+kill "$(cat "$T/child.pid")"; sleep 0.5
+AGENT_SLOT_WAIT_S=2 "$SLOT" t 1 -- true 2>/dev/null; rc_free=$?
+check "SIGKILL로 부모가 죽어도 자식이 살아 있는 동안 자리를 지키고, 자식이 끝나면 푼다" "[ $rc_held = 75 ] && [ $rc_free = 0 ]"
+
+# 5. 명령 인자(비밀이 들어 있을 수 있다)는 status와 대기 메시지에 남기지 않는다.
+"$SLOT" t 1 -- sh -c 'sleep 3' -http-proxy user:TOPSECRET@proxy & d=$!
+sleep 1
+"$SLOT" status > "$T/status3"
+AGENT_SLOT_WAIT_S=1 "$SLOT" t 1 -- true 2> "$T/wait3.err"
+wait "$d"
+check "명령 인자는 status·대기 메시지·자리 파일에 남지 않는다" "! grep -rq TOPSECRET '$T/status3' '$T/wait3.err' '$AGENT_SLOT_ROOT' && grep -q '^t 1: sh (pid' '$T/status3'"
+
+# 6. CI에서는 자리 없이 실행한다.
 CI=true "$SLOT" ci 1 -- true
 check "CI에서는 자리를 만들지 않는다" "[ ! -d '$AGENT_SLOT_ROOT/ci' ]"
 
-# 8. 잘못된 인자는 거부한다.
-"$SLOT" 'bad/kind' 1 -- true 2>/dev/null; r1=$?; "$SLOT" t 0 -- true 2>/dev/null; r2=$?
-check "잘못된 종류·상한은 거부한다" "[ $r1 = 2 ] && [ $r2 = 2 ]"
+# 7. 잘못된 인자는 거부한다.
+"$SLOT" 'bad/kind' 1 -- true 2>/dev/null; r1=$?; "$SLOT" t 0 -- true 2>/dev/null; r2=$?; "$SLOT" t 1 true 2>/dev/null; r3=$?
+check "잘못된 종류·상한·형식은 거부한다" "[ $r1 = 2 ] && [ $r2 = 2 ] && [ $r3 = 2 ]"
 
 if [ "$fails" -ne 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

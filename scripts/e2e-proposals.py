@@ -384,7 +384,7 @@ def a_account(account):
 def a_build():
     log("Android assembleDebug (local backend mode through the recording proxy)")
     with open(WORK / "android-build.log", "w") as f:
-        run(["./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
+        run([str(ROOT / "scripts" / "slot.sh"), "gradle-build", "2", "--", "./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
 
 
 def a_install():

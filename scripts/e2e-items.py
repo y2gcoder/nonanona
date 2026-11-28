@@ -338,7 +338,7 @@ def a_settings(translation=""):
 def a_install():
     log("Android assembleDebug (local backend mode)")
     with open(WORK / "android-build.log", "w") as f:
-        run(["./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
+        run([str(ROOT / "scripts" / "slot.sh"), "gradle-build", "2", "--", "./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
     u.adb("uninstall", PKG, check=False)
     u.adb("install", "-r", str(APK))
     u.sh("settings put system font_scale 1.0")

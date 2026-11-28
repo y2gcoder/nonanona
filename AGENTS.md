@@ -21,6 +21,8 @@
 
 - Claude Code 작업자는 pstack의 poteto-mode(`/pstack:poteto-mode`)로 일한다. Codex 작업자는 pstack을 쓰지 못하므로 해당 없다.
 - Claude Code 작업자는 사용자 경로에 설치된 `orca-poteto-worker` 스킬로 띄운다. `orchestration worker-start`의 지시서에 슬래시 명령을 섞으면 Orca 안내문이 앞에 붙어 poteto-mode가 켜지지 않는다.
+- 코디네이터는 빌드나 기기 검증을 맡길 작업자를 새로 띄우기 전에 스왑(`sysctl vm.swapusage`)과 메모리 압박 단계(`sysctl -n kern.memorystatus_vm_pressure_level`, 1 정상·2 경고·4 위험)를 본다. 스왑이 4GB를 넘거나 압박 단계가 2 이상이면 진행 중인 작업자가 끝날 때까지 새로 띄우지 않는다. 자리 현황(`scripts/slot.sh status`)도 함께 본다.
+- 작업자는 완료 보고에 자기가 띄운 에뮬레이터 serial·부팅한 iOS 시뮬레이터 UDID와 각각을 껐는지 적는다. 코디네이터는 보고를 받은 뒤 `adb devices`와 `xcrun simctl list devices booted`로 남은 기기를 확인한다.
 
 ## 스킬
 
@@ -33,6 +35,17 @@
 - Android 앱에서 키보드에 가린 입력칸, 눌리지 않는 버튼처럼 화면과 조작 상태를 함께 봐야 하는 문제는 테스트 에뮬레이터와 가상 자료로 재현하고 로컬 Mobile MCP로 스크린샷과 UI 요소를 확인한다. MCP를 쓸 수 없는 환경이거나 기기 자세·활성 화면·시스템 키보드 상태를 확인할 때는 ADB를 쓴다.
 - 같은 에뮬레이터에서 ADB UI Automator로 전환하기 전에 MCP에 사용한 `MOBILECLI_HOME`으로 `mobilecli daemon stop`을 실행한다. macOS에서는 소켓 경로가 길어지지 않도록 `MOBILECLI_HOME`에 짧은 임시 경로를 쓴다. [비교 실험과 재현 순서](https://github.com/y2gcoder/nonanona/issues/24#issuecomment-7227247606)
 - 반복 회귀와 기기·서버 산출물의 통과 판정은 변경에 맞는 기존 Android E2E로 검증한다. 영수증 검토 흐름은 `mise run android:e2e-review`를 쓴다.
+
+## 빌드와 기기 자원
+
+여러 작업자가 한 맥의 메모리를 나눠 쓴다. Android 빌드 하나에 Gradle·Kotlin 데몬이 합쳐 4GB 안팎을 쓰고(2026-11-29 측정), 에뮬레이터는 한 대에 게스트 RAM만 2GB다(AVD `hw.ramSize`).
+
+- Gradle은 mise가 설치한 JDK로 실행한다(`mise run`, `mise exec`). 임시 디렉터리에 설치한 JDK(`mktemp`, 세션 scratchpad, 임시 `MISE_DATA_DIR`)로 Gradle을 실행할 때는 `env GRADLE_OPTS=-Dorg.gradle.daemon=false 'ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process' <명령>`으로 실행한다. 환경 변수라서 mise 태스크 안의 `gradlew`에도 전달되고, 빌드가 끝날 때 Gradle·Kotlin 데몬이 함께 내려간다. JDK 디렉터리를 지운 뒤 남은 Gradle 데몬은 유휴 종료 검사가 계속 실패해서 힙을 쥔 채 남는다(Gradle 9.7.0에서 확인).
+- 이 맥은 `~/.gradle/gradle.properties`에서 Gradle 데몬 유휴 시간을 15분으로 정해 두어, mise JDK로 띄운 Gradle 데몬은 쓰지 않으면 스스로 내려간다(Kotlin 데몬은 자기 유휴 시간을 따로 따른다). 다른 작업자의 빌드도 같은 데몬을 쓰므로 그대로 둔다. `gradlew --stop`은 같은 Gradle 버전·같은 Gradle 사용자 홈을 쓰는 모든 작업자의 데몬을 끈다.
+- Android 빌드·테스트·E2E는 mise 태스크(`android:*`, `e2e:*`)로 돌린다. 태스크 안의 Gradle 호출은 `scripts/slot.sh`로 `gradle-build` 자리를 잡는다. 자리는 같은 자리 폴더를 쓰는 모든 워크트리(지금은 이 저장소)가 함께 쓰는 동시 2개이고, 모두 사용 중이면 쓰는 작업을 알려 주며 기다린다(기본 1시간, 지나면 75로 끝남). `./gradlew`를 직접 부르면 자리를 거치지 않는다.
+- Android 에뮬레이터는 `mise run android:emulator <AVD 이름> [emulator 옵션]`으로 띄운다. `emulator` 자리(동시 2대)를 잡은 채 포그라운드로 돌고, 에뮬레이터가 꺼지면 자리를 푼다. 다른 일을 하려면 백그라운드로 띄운다. 폰과 접히는 기기를 둘 다 검증할 때는 한 대씩 차례로 띄운다.
+- 자리 현황은 `scripts/slot.sh status`로 본다.
+- 직접 띄운 에뮬레이터의 serial과 부팅한 iOS 시뮬레이터의 UDID를 기록해 두고, 명령은 `ANDROID_SERIAL`이나 UDID로 그 기기를 지정해 실행한다. 검증이 끝나면 그 기기만 `adb -s <serial> emu kill`, `xcrun simctl shutdown <UDID>`로 끈다. 다른 작업자의 기기는 그대로 둔다.
 
 ## 기록
 

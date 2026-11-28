@@ -103,24 +103,30 @@ struct TripListSection: View {
 
   var body: some View {
     Section {
+      SectionTitle("여행방").plainListRow(vertical: Spacing.s)
       if trips.isEmpty {
-        Text(failure == nil ? "참여한 여행방이 없어요." : "여행방 목록을 불러오지 못했어요.").textRole(.supporting)
+        Text(failure == nil ? "참여한 여행방이 없어요." : "여행방 목록을 불러오지 못했어요.")
+          .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .plainListRow(vertical: Spacing.s)
       }
       ForEach(trips, id: \.id) { trip in
         Button {
           onOpen(trip)
         } label: {
-          HStack(spacing: Spacing.s) {
-            Text(trip.name).textRole(.body).foregroundStyle(.primary)
-            Spacer()
+          HStack(spacing: Spacing.m) {
+            CategoryIcon(.other, systemImage: "suitcase.fill")
+            Text(trip.name).textRole(.rowTitle).foregroundStyle(Palette.content)
+            Spacer(minLength: Spacing.s)
             if trip.isFinalized { StatusLabel("확정됨", role: .positive) }
             if trip.isHost { StatusLabel("방장", role: .neutral) }
           }
+          .frame(minHeight: Size.rowMin)
+          .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("trip-row")
+        .plainListRow(vertical: Spacing.s)
       }
-    } header: {
-      Text("여행방").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
     }
   }
 }
@@ -138,100 +144,89 @@ struct RoomLedgerView: View {
   var canPropose: (LedgerExpense) -> Bool = { _ in false }
   var onPropose: (String) -> Void = { _ in }
 
-  private var pendingCount: Int { ledger.expenses.filter { $0.status == .pending }.count }
+  private func count(_ matches: (ExpenseStatus) -> Bool) -> Int { ledger.expenses.filter { matches($0.status) }.count }
+  private var pendingCount: Int { count { $0 == .pending } }
   private var correctionCount: Int { ledger.expenses.filter { $0.fxCorrection?.blocksFinalize == true }.count }
 
   var body: some View {
     List {
-      Section {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-          HStack(spacing: Spacing.s) {
-            StatusLabel("참여함", role: .positive).accessibilityIdentifier("room-status")
-            if ledger.isFinalized {
-              StatusLabel("정산 확정됨", role: .positive).accessibilityIdentifier("room-finalized")
-            } else if pendingCount > 0 {
-              StatusLabel("확인 필요 \(pendingCount)건", role: .attention).accessibilityIdentifier("room-pending")
-            }
-            if !ledger.isFinalized && correctionCount > 0 {
-              StatusLabel("환율 정정 결정 필요 \(correctionCount)건", role: .attention)
-                .accessibilityIdentifier("room-fx-correction")
-            }
+      VStack(alignment: .leading, spacing: Spacing.s) {
+        FlowLayout(spacing: Spacing.s, lineSpacing: Spacing.s) {
+          StatusLabel("참여함", role: .positive).accessibilityIdentifier("room-status")
+          if ledger.isFinalized {
+            StatusLabel("정산 확정됨", role: .positive).accessibilityIdentifier("room-finalized")
+          } else if pendingCount > 0 {
+            StatusLabel("확인 필요 \(pendingCount)건", role: .attention).accessibilityIdentifier("room-pending")
           }
-          if let failure {
-            Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
-              "room-failure")
+          if !ledger.isFinalized && correctionCount > 0 {
+            StatusLabel("환율 정정 결정 필요 \(correctionCount)건", role: .attention)
+              .accessibilityIdentifier("room-fx-correction")
           }
+        }
+        if let failure {
+          Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
+            "room-failure")
         }
       }
-      .listRowBackground(Color.clear)
-      .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
+      .plainListRow(vertical: Spacing.s)
 
-      Section {
-        ForEach(ledger.members, id: \.id) { member in
-          HStack {
-            Text(member.displayName).textRole(.body)
-            Spacer()
-            if member.isHost {
-              StatusLabel("방장", role: .neutral)
-            } else if member.id == ledger.me {
-              StatusLabel("나", role: .neutral)
-            }
-          }
+      // 서버가 내려 주는 장부에는 합계 금액이 없어 건수만 보인다. 합계는 송금표가 서버 값으로 보인다.
+      SummaryCard(label: "포함한 지출", amount: "\(count { $0 == .included })건", detail: heldText)
+        .plainListRow(vertical: Spacing.s)
+
+      MemberLine(
+        members: ledger.members.map {
+          .init(id: $0.id.value, name: $0.displayName, isHost: $0.isHost, isMe: !$0.isHost && $0.id == ledger.me)
         }
-      } header: {
-        Text("일행").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
+      )
+      .plainListRow(vertical: Spacing.s)
+
+      SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s)
+
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("지출")
+        Spacer()
+        Text("\(ledger.expenses.count)건").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
       }
+      .plainListRow(vertical: Spacing.s)
 
-      Section {
-        if ledger.expenses.isEmpty {
-          Text("아직 올라온 지출이 없어요.").textRole(.supporting)
-        }
-        ForEach(Array(ledger.expenses.enumerated()), id: \.element.id) { index, expense in
-          let row = LedgerExpenseRow(expense: expense, ledger: ledger)
+      if ledger.expenses.isEmpty {
+        Text("아직 올라온 지출이 없어요.").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .plainListRow(vertical: Spacing.s)
+      }
+      ForEach(Array(ledger.expenses.enumerated()), id: \.element.id) { index, expense in
+        Group {
           if ledger.isHost && !ledger.isFinalized {
-            Button {
-              onReview(expense.id)
-            } label: {
-              row
-            }
-            .accessibilityIdentifier("expense-\(index + 1)")
-            .accessibilityHint("검토하기")
+            LedgerExpenseRow(expense: expense, ledger: ledger) { onReview(expense.id) }
+              .accessibilityIdentifier("expense-\(index + 1)")
+              .accessibilityHint("검토하기")
           } else {
             VStack(alignment: .leading, spacing: Spacing.xs) {
-              row.accessibilityIdentifier("expense-\(index + 1)")
+              LedgerExpenseRow(expense: expense, ledger: ledger).accessibilityIdentifier("expense-\(index + 1)")
               if let sent = expense.shareProposal, expense.uploadedBy == ledger.me {
                 Text(ShareProposalText.uploaderState(sent.state))
-                  .textRole(.supporting).foregroundStyle(.secondary)
+                  .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+                  .padding(.leading, Size.categoryIcon + Spacing.m)
                   .accessibilityIdentifier("expense-proposal-\(index + 1)")
               }
               if canPropose(expense) {
                 Button("품목으로 나눠 방장에게 제안") { onPropose(expense.id) }
-                  .buttonStyle(.borderless)
+                  .buttonStyle(.textAction)
+                  .padding(.leading, Size.categoryIcon + Spacing.m)
                   .accessibilityIdentifier("propose-items-\(index + 1)")
               }
             }
           }
         }
-      } header: {
-        Text("지출").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        if ledger.isHost && !ledger.isFinalized && !ledger.expenses.isEmpty {
-          Text("지출을 눌러 결제자·원화·부담을 확인하고 포함하거나 보류해 주세요.").textRole(.supporting)
-        }
+        .plainListRow()
       }
-
-      Section {
-        Button(ledger.isFinalized ? "확정된 송금표 보기" : "송금표 미리보기", action: onSettlement)
-          .buttonStyle(.primaryAction)
-          .accessibilityIdentifier("open-settlement")
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-      } footer: {
-        if localDraftCount > 0 {
-          Text("영수증 초안 \(localDraftCount)장은 아직 이 기기에만 있어요.").textRole(.supporting)
-        }
+      if ledger.isHost && !ledger.isFinalized && !ledger.expenses.isEmpty {
+        Text("지출을 눌러 결제자·원화·부담을 확인하고 포함하거나 보류해 주세요.")
+          .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .plainListRow(vertical: Spacing.s)
       }
     }
+    .plainDesignList()
     .overlay(alignment: .top) {
       if loading { ProgressView().padding(Spacing.s) }
     }
@@ -244,53 +239,64 @@ struct RoomLedgerView: View {
     .adaptiveContentMargins()
     .navigationTitle(ledger.name)
     .accessibilityIdentifier("room-screen")
+    .bottomBar(note: localDraftCount > 0 ? "영수증 초안 \(localDraftCount)장은 아직 이 기기에만 있어요." : nil) {
+      Button(ledger.isFinalized ? "확정된 송금표 보기" : "송금표 미리보기", action: onSettlement)
+        .accessibilityIdentifier("open-settlement")
+    }
+  }
+
+  private var heldText: String? {
+    let held = count { if case .held = $0 { true } else { false } }
+    return held > 0 ? "보류 \(held)건" : nil
   }
 }
 
-/// 지출 한 줄: 가게(또는 직접 입력) · 날짜 · 원래 금액 · 올린 사람, 상태, 결제자·원화·부담.
+/// 지출 한 줄: 가게(또는 직접 입력) · 날짜 · 올린 사람, 오른쪽에 원래 금액과 상태, 아래에 결제자·원화·부담.
+/// 장부에는 지출 범주가 없어 범주 원은 모두 "그 밖"이다.
 struct LedgerExpenseRow: View {
   let expense: LedgerExpense
   let ledger: RoomLedger
+  var action: (() -> Void)?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Spacing.xs) {
-      HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-        Text(expense.merchant ?? "가게 이름 없음").textRole(.body).foregroundStyle(.primary)
-        Spacer()
-        status
+    ExpenseRow(
+      category: .other, title: expense.merchant ?? "가게 이름 없음",
+      detail:
+        "\(expense.date) · \(ledger.name(of: expense.uploadedBy))이(가) 올림 · \(expense.isManual ? "직접 입력(증빙 없음)" : "가린 사본")",
+      amount: Won.original(expense.amountMinor, expense.currency), status: status, action: action
+    ) {
+      notes
+    }
+  }
+
+  @ViewBuilder private var notes: some View {
+    if expense.status == .included, let krw = expense.krwAmount {
+      note("결제 \(ledger.name(of: expense.payer)) · \(krwText(krw)) · \(sharesText)")
+      ForEach(
+        KRWBasisText.detail(
+          basis: expense.krwBasis, fx: expense.fx, acquisition: expense.acquisition, currency: expense.currency),
+        id: \.self
+      ) { line in
+        note(line)
       }
-      Text("\(expense.date) · \(Won.original(expense.amountMinor, expense.currency))")
-        .textRole(.supporting).foregroundStyle(.secondary)
-      Text(
-        "\(ledger.name(of: expense.uploadedBy))이(가) 올림 · \(expense.isManual ? "직접 입력(증빙 없음)" : "가린 사본")"
-      )
-      .textRole(.supporting).foregroundStyle(.secondary)
-      if expense.status == .included, let krw = expense.krwAmount {
-        Text("결제 \(ledger.name(of: expense.payer)) · \(krwText(krw)) · \(sharesText)")
-          .textRole(.supporting).foregroundStyle(.secondary)
-        ForEach(
-          KRWBasisText.detail(
-            basis: expense.krwBasis, fx: expense.fx, acquisition: expense.acquisition, currency: expense.currency),
-          id: \.self
-        ) { line in
-          Text(line).textRole(.supporting).foregroundStyle(.secondary)
-        }
-        if let correction = expense.fxCorrection {
-          Text(FXCorrectionText.rowNote(correction)).textRole(.supporting)
-            .foregroundStyle(correction == .kept ? Palette.contentSecondary : Palette.attention)
-        } else if expense.fxSuperseded {
-          Text("더 새 기준환율 고시값이 있어요. 포함한 금액은 그대로이고 다시 검토할 수 있어요.")
-            .textRole(.supporting).foregroundStyle(Palette.attention)
-        }
-      }
-      if case .held(let reason) = expense.status {
-        Text("보류 사유: \(reason)").textRole(.supporting).foregroundStyle(.secondary)
-      }
-      if ledger.isHost, expense.shareProposal?.state == .current {
-        Text("올린 사람의 품목 나누기 제안이 있어요").textRole(.supporting).foregroundStyle(Palette.attention)
+      if let correction = expense.fxCorrection {
+        note(
+          FXCorrectionText.rowNote(correction),
+          color: correction == .kept ? Palette.contentSecondary : Palette.attention)
+      } else if expense.fxSuperseded {
+        note("더 새 기준환율 고시값이 있어요. 포함한 금액은 그대로이고 다시 검토할 수 있어요.", color: Palette.attention)
       }
     }
-    .accessibilityElement(children: .combine)
+    if case .held(let reason) = expense.status {
+      note("보류 사유: \(reason)")
+    }
+    if ledger.isHost, expense.shareProposal?.state == .current {
+      note("올린 사람의 품목 나누기 제안이 있어요", color: Palette.attention)
+    }
+  }
+
+  private func note(_ text: String, color: Color = Palette.contentSecondary) -> some View {
+    Text(text).textRole(.supporting).foregroundStyle(color).padding(.top, Spacing.xs)
   }
 
   /// 실제 청구액이 아니면 기준 이름을 금액 옆에 붙인다(예: "예상 금액 12,746원").
@@ -305,7 +311,7 @@ struct LedgerExpenseRow: View {
     "부담 " + expense.shares.map { "\(ledger.name(of: $0.member)) \(Won.text($0.krw))" }.joined(separator: ", ")
   }
 
-  @ViewBuilder private var status: some View {
+  private var status: StatusLabel {
     switch expense.status {
     case .pending: StatusLabel("확인 필요", role: .attention)
     case .included:

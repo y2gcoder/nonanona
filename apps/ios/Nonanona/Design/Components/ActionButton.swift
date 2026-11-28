@@ -32,7 +32,7 @@ struct ActionButtonStyle: ButtonStyle {
       configuration.label
         .textRole(.bodyStrong)
         .foregroundStyle(isEnabled ? Palette.ink : Palette.contentSecondary)
-        .frame(minHeight: Size.touchMin)
+        .frame(minWidth: Size.touchMin, minHeight: Size.touchMin)
         .contentShape(.rect)
         .opacity(configuration.isPressed ? 0.6 : 1)
     }

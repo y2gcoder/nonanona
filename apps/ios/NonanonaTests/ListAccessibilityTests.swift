@@ -1,0 +1,117 @@
+import Darwin
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import Nonanona
+
+/// 흰 바탕 목록은 `Section` 머리를 쓰지 않는다. 화면 읽기가 실제로 받는 접근성 요소에서
+/// 섹션 제목이 제목 특성을 갖는지, 합쳐 읽는 지출 행이 제목 → 금액·상태 → 근거 순서인지 본다.
+@MainActor
+struct ListAccessibilityTests {
+  private static let host = LedgerMember(id: MemberID(value: "h"), displayName: "다라", isHost: true)
+  private static let member = LedgerMember(id: MemberID(value: "m"), displayName: "가나", isHost: false)
+
+  private static let ledger = RoomLedger(
+    tripID: TripID(value: "t"), name: "가상 여행", isFinalized: false, revision: 1, isHost: false, me: member.id,
+    members: [host, member],
+    expenses: [
+      LedgerExpense(
+        id: "e", version: 1, isManual: true, uploadedBy: member.id, date: "2026-11-08", amountMinor: 3500,
+        currency: "JPY", merchant: "가상 라멘", status: .included, payer: host.id, krwAmount: 31500,
+        krwBasis: .verifiedCharge,
+        shares: [ShareLine(member: host.id, krw: 15750), ShareLine(member: member.id, krw: 15750)])
+    ])
+
+  @Test func ledgerSectionTitlesAreHeaders() async throws {
+    let nodes = try await accessibilityNodes {
+      NavigationStack {
+        RoomLedgerView(
+          ledger: Self.ledger, localDraftCount: 0, loading: false, failure: nil, onReview: { _ in },
+          onSettlement: {}, onRefresh: {})
+      }
+    }
+    let headers = nodes.filter { $0.traits.contains(.header) }.map(\.label)
+    #expect(headers.contains("일행"), "\(headers)")
+    #expect(headers.contains("지출"), "\(headers)")
+  }
+
+  @Test func tripListTitleIsHeader() async throws {
+    let trip = TripSummary(id: TripID(value: "t"), name: "가상 여행", isHost: true, isFinalized: false)
+    let nodes = try await accessibilityNodes {
+      List { TripListSection(trips: [trip], failure: nil, onOpen: { _ in }) }.plainDesignList()
+    }
+    #expect(nodes.contains { $0.label == "여행방" && $0.traits.contains(.header) }, "\(nodes.map(\.label))")
+  }
+
+  @Test func expenseRowReadsAmountAndStatusBeforePayerAndShares() async throws {
+    let nodes = try await accessibilityNodes {
+      NavigationStack {
+        RoomLedgerView(
+          ledger: Self.ledger, localDraftCount: 0, loading: false, failure: nil, onReview: { _ in },
+          onSettlement: {}, onRefresh: {})
+      }
+    }
+    let row = try #require(nodes.first { $0.label.hasPrefix("가상 라멘") }, "\(nodes.map(\.label))").label
+    let order = ["가상 라멘", "3,500 JPY", "포함", "2026-11-08", "결제 다라", "부담 다라"].map {
+      row.range(of: $0)?.lowerBound
+    }
+    #expect(!order.contains(nil), "\(row)")
+    #expect(order.compactMap { $0 } == order.compactMap { $0 }.sorted(), "\(row)")
+  }
+}
+
+struct AccessibilityNode {
+  let label: String
+  let traits: UIAccessibilityTraits
+}
+
+/// 창에 띄운 SwiftUI 화면에서 화면 읽기가 받는 접근성 요소를 모은다.
+/// SwiftUI는 보조 기술이 켜졌을 때만 접근성 요소를 만든다. 테스트 프로세스에서 앱 접근성을 켠다.
+@MainActor
+func accessibilityNodes(@ViewBuilder _ content: () -> some View) async throws -> [AccessibilityNode] {
+  try enableApplicationAccessibility()
+  let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+  window.rootViewController = UIHostingController(rootView: content().nonanonaTheme())
+  window.makeKeyAndVisible()
+  defer { window.isHidden = true }
+  var nodes: [AccessibilityNode] = []
+  for _ in 0..<50 {
+    try await Task.sleep(for: .milliseconds(100))
+    window.layoutIfNeeded()
+    nodes = collect(window)
+    if !nodes.isEmpty { break }
+  }
+  return nodes
+}
+
+@MainActor
+private func collect(_ root: NSObject) -> [AccessibilityNode] {
+  var seen: Set<ObjectIdentifier> = []
+  var nodes: [AccessibilityNode] = []
+  func visit(_ object: NSObject) {
+    guard seen.insert(ObjectIdentifier(object)).inserted else { return }
+    if object.isAccessibilityElement {
+      nodes.append(AccessibilityNode(label: object.accessibilityLabel ?? "", traits: object.accessibilityTraits))
+    }
+    if let elements = object.accessibilityElements as? [NSObject] {
+      elements.forEach(visit)
+    } else if object.accessibilityElementCount() != NSNotFound {
+      for index in 0..<object.accessibilityElementCount() {
+        if let element = object.accessibilityElement(at: index) as? NSObject { visit(element) }
+      }
+    }
+    if let view = object as? UIView { view.subviews.forEach(visit) }
+  }
+  visit(root)
+  return nodes
+}
+
+private struct AccessibilityUnavailable: Error {}
+
+private func enableApplicationAccessibility() throws {
+  guard let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+    let symbol = dlsym(library, "_AXSApplicationAccessibilitySetEnabled")
+  else { throw AccessibilityUnavailable() }
+  unsafeBitCast(symbol, to: (@convention(c) (Bool) -> Void).self)(true)
+}

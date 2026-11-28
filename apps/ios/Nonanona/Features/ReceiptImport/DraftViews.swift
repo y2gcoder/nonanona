@@ -11,10 +11,10 @@ struct DraftRow: View {
       PhotoThumbnail(url: firstPhoto)
         .frame(width: 56, height: 56)
       VStack(alignment: .leading, spacing: Spacing.xs) {
-        Text("사진 \(draft.photoFileNames.count)장").textRole(.body)
+        Text("사진 \(draft.photoFileNames.count)장").textRole(.rowTitle)
         Text("\(draft.createdAt.formatted(Self.dateFormat)) · \(sourceText)")
           .textRole(.supporting)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(Palette.contentSecondary)
         StatusLabel("기기에만 저장됨", role: .neutral)
       }
     }

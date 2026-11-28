@@ -42,6 +42,8 @@ final class FirstSliceUITests: XCTestCase {
     XCTAssertTrue(app.buttons["draft-row"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["로그인 안 됨"].exists)
     XCTAssertTrue(app.staticTexts["초대받은 여행방이 있어요"].exists)
+    let login = app.buttons["home-login"].frame.size
+    XCTAssertTrue(login.width >= 44 && login.height >= 44, "로그인 글자 버튼도 44×44pt 이상 눌린다: \(login)")
     snapshot("ios-home-signed-out-with-invite")
     // 여기서 멈춘다. 스크립트가 이 화면을 라이트·다크·큰 글자로 찍는다.
   }

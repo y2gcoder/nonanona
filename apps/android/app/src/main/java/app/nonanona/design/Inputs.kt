@@ -174,7 +174,9 @@ fun InputField(
         cursorBrush = SolidColor(colors.ink),
         decorationBox = { input ->
             // 라벨을 편집기의 장식 안에 둔다. contentDescription이 입력값을 가리는 것을 피하고 편집 동작을 보존한다.
-            InputFrame(label, errorMessage, isActive = focused, hideError = true, content = input)
+            InputFrame(label, errorMessage, isActive = focused, hideError = true) {
+                Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { input() }
+            }
         },
     )
 }

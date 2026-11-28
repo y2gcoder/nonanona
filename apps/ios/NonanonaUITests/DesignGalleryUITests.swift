@@ -10,6 +10,7 @@ final class DesignGalleryUITests: XCTestCase {
   func testDateAndCurrencyFieldsOpenSystemPickers() {
     let app = XCUIApplication()
     app.launchEnvironment["NONANONA_DESIGN_GALLERY"] = "2"
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
 
     let date = app.buttons["날짜"]
@@ -18,7 +19,7 @@ final class DesignGalleryUITests: XCTestCase {
     date.tap()
     let picker = app.datePickers.firstMatch
     XCTAssertTrue(picker.waitForExistence(timeout: 5), "날짜 칸을 누르면 시스템 달력이 열린다")
-    let fifth = app.buttons.matching(NSPredicate(format: "label CONTAINS '11월 5일' OR label CONTAINS 'November 5'"))
+    let fifth = app.buttons.matching(NSPredicate(format: "label CONTAINS 'November 5'"))
       .firstMatch
     XCTAssertTrue(fifth.waitForExistence(timeout: 5))
     fifth.tap()

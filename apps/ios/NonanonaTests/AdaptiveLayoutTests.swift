@@ -41,16 +41,23 @@ struct ContentMarginsTests {
   }
 }
 
-/// 호출 수를 세는 OCR. 같은 사진을 두 번 읽으면 중복 처리다.
+/// OCR 결과를 고정하고 호출 수를 센다. 배치·저장·올리기 상태 시험은 Vision의 처리 시간과 독립적이다.
 private final class CountingRecognizer: ReceiptRecognizer, @unchecked Sendable {
   private let lock = NSLock()
-  private let inner = VisionReceiptRecognizer()
   private var count = 0
   var calls: Int { lock.withLock { count } }
 
   func recognize(_ url: URL) throws -> OCRResult {
     lock.withLock { count += 1 }
-    return try inner.recognize(url)
+    return OCRResult(
+      pixelWidth: 720, pixelHeight: 746,
+      lines: [
+        OCRLine(id: 0, text: "さくら食堂", x: 0.1, y: 0.1, width: 0.3, height: 0.03),
+        OCRLine(id: 1, text: "2026年11月3日", x: 0.1, y: 0.2, width: 0.3, height: 0.03),
+        OCRLine(id: 2, text: "合計 1,408円", x: 0.1, y: 0.3, width: 0.3, height: 0.03),
+        // 값 없는 번호 라벨은 검토 필요로 분류된다. 가림 사본의 Vision 재검사는 ReceiptImport 시험에서 다룬다.
+        OCRLine(id: 3, text: "承認番号", x: 0.1, y: 0.5, width: 0.3, height: 0.03),
+      ])
   }
 }
 
@@ -104,7 +111,7 @@ struct AdaptiveStateTests {
   private let recognizer = CountingRecognizer()
   private let trips = RecordingTrips()
 
-  private func model(faults: WriteFaults? = nil) throws -> (AppModel, ReceiptDraft) {
+  private func model(faults: WriteFaults? = nil, processingDelay: Duration = .zero) throws -> (AppModel, ReceiptDraft) {
     var fault: (@Sendable (URL) -> Bool)?
     if let faults { fault = { url in faults.shouldFail(url) } }
     let drafts = ReceiptDraftStore(root: root.appending(path: "receipt-import"), writeFault: fault)
@@ -117,14 +124,14 @@ struct AdaptiveStateTests {
       auth: auth, trips: trips, settlement: UnavailableSettlementGateway(), drafts: drafts,
       joinFlow: JoinFlow(
         auth: auth, trips: trips, pendingInvites: PendingInviteStore(file: root.appending(path: "invite.json"))),
-      recognizer: recognizer, processingHooks: ProcessingHooks())
+      recognizer: recognizer, processingHooks: ProcessingHooks(delayPerItem: processingDelay))
     return (AppModel(graph: graph), draft)
   }
 
   /// 접기·펴기로 앱이 다른 화면으로 옮겨 가면 장면이 다시 활성화되어 `reloadDrafts()`가 불린다.
   /// 처리 중에 여러 번 불려도 사진마다 OCR은 한 번이고, 고른 초안(안정 ID)은 그대로다.
   @Test func sceneReactivationDuringProcessingDoesNotRepeatOCR() async throws {
-    let (model, draft) = try model()
+    let (model, draft) = try model(processingDelay: .milliseconds(200))
     await model.load()
     model.selection = .draft(draft.id)
     for _ in 0..<5 {

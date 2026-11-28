@@ -21,7 +21,7 @@
 
 - Claude Code 작업자는 pstack의 poteto-mode(`/pstack:poteto-mode`)로 일한다. Codex 작업자는 pstack을 쓰지 못하므로 해당 없다.
 - Claude Code 작업자는 사용자 경로에 설치된 `orca-poteto-worker` 스킬로 띄운다. `orchestration worker-start`의 지시서에 슬래시 명령을 섞으면 Orca 안내문이 앞에 붙어 poteto-mode가 켜지지 않는다.
-- 코디네이터는 빌드나 기기 검증을 맡길 작업자를 새로 띄우기 전에 스왑(`sysctl vm.swapusage`)과 메모리 압박 단계(`sysctl -n kern.memorystatus_vm_pressure_level`, 1 정상·2 경고·4 위험)를 본다. 스왑이 4GB를 넘거나 압박 단계가 2 이상이면 진행 중인 작업자가 끝날 때까지 새로 띄우지 않는다. 자리 현황(`scripts/slot.sh status`)도 함께 본다.
+- 코디네이터는 빌드나 기기 검증을 맡길 작업자를 새로 띄우기 전에 메모리 압박 단계(`sysctl -n kern.memorystatus_vm_pressure_level`, 1 정상·2 경고·4 위험)를 보고, 스왑(`sysctl vm.swapusage`)의 used를 기록한다. 압박 단계가 2 이상이거나 used가 직전 기록보다 1GB 넘게 늘었으면 진행 중인 작업자가 끝날 때까지 새로 띄우지 않는다. 스왑은 절대량이 아니라 증가를 본다. macOS는 여유가 생겨도 디스크로 옮긴 스왑을 바로 되가져오지 않아 누수 뒤에도 큰 값이 남는다. 자리 현황(`scripts/slot.sh status`)도 함께 본다.
 - 작업자는 완료 보고에 자기가 띄운 에뮬레이터 serial·부팅한 iOS 시뮬레이터 UDID와 각각을 껐는지 적는다. 코디네이터는 보고를 받은 뒤 `adb devices`와 `xcrun simctl list devices booted`로 남은 기기를 확인한다.
 
 ## 스킬

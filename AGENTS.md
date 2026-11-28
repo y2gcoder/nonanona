@@ -39,8 +39,8 @@
 여러 작업자가 한 맥의 메모리를 나눠 쓴다. Android 빌드 하나에 Gradle·Kotlin 데몬이 합쳐 4GB 안팎을 쓰고(2026-11-29 측정), 에뮬레이터는 한 대에 게스트 RAM만 2GB다(AVD `hw.ramSize`).
 
 - Gradle은 mise가 설치한 JDK로 실행한다(`mise run`, `mise exec`). 임시 디렉터리에 설치한 JDK(`mktemp`, 세션 scratchpad, 임시 `MISE_DATA_DIR`)로 Gradle을 실행할 때는 `env GRADLE_OPTS=-Dorg.gradle.daemon=false 'ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process' <명령>`으로 실행한다. 환경 변수라서 mise 태스크 안의 `gradlew`에도 전달되고, 빌드가 끝날 때 Gradle·Kotlin 데몬이 함께 내려간다. JDK 디렉터리를 지운 뒤 남은 Gradle 데몬은 유휴 종료 검사가 계속 실패해서 힙을 쥔 채 남는다(Gradle 9.7.0에서 확인).
-- 이 맥은 `~/.gradle/gradle.properties`에서 데몬 유휴 시간을 15분으로 정해 두어, mise JDK로 띄운 데몬은 쓰지 않으면 스스로 내려간다. 다른 작업자의 빌드도 같은 데몬을 쓰므로 그대로 둔다(`gradlew --stop`은 모든 작업자의 데몬을 끈다).
-- 에뮬레이터를 새로 띄우기 전에 `adb devices`와 실행 중인 `qemu-system` 프로세스로 대수를 확인한다(부팅 중인 기기는 `adb devices`에 늦게 잡힌다). 이미 두 대면 한 대가 내려갈 때까지 기다린다. 폰과 접히는 기기를 둘 다 검증할 때는 한 대씩 차례로 띄운다.
+- 이 맥은 `~/.gradle/gradle.properties`에서 Gradle 데몬 유휴 시간을 15분으로 정해 두어, mise JDK로 띄운 Gradle 데몬은 쓰지 않으면 스스로 내려간다(Kotlin 데몬은 자기 유휴 시간을 따로 따른다). 다른 작업자의 빌드도 같은 데몬을 쓰므로 그대로 둔다. `gradlew --stop`은 같은 Gradle 버전·같은 Gradle 사용자 홈을 쓰는 모든 작업자의 데몬을 끈다.
+- 에뮬레이터를 새로 띄우기 전에 `adb devices`와 실행 중인 `qemu-system` 프로세스로 대수를 확인한다(부팅 중인 기기는 `adb devices`에 늦게 잡힌다). 이미 두 대면 한 대가 내려갈 때까지 기다린다. 확인과 부팅 사이에 다른 작업자가 띄울 수 있으므로, 여러 작업자가 동시에 에뮬레이터를 써야 하면 코디네이터가 순서를 정한다. 폰과 접히는 기기를 둘 다 검증할 때는 한 대씩 차례로 띄운다.
 - 직접 띄운 에뮬레이터의 serial과 부팅한 iOS 시뮬레이터의 UDID를 기록해 두고, 명령은 `ANDROID_SERIAL`이나 UDID로 그 기기를 지정해 실행한다. 검증이 끝나면 그 기기만 `adb -s <serial> emu kill`, `xcrun simctl shutdown <UDID>`로 끈다. 다른 작업자의 기기는 그대로 둔다.
 
 ## 기록

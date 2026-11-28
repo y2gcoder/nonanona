@@ -57,47 +57,51 @@ run = [
 [tasks."android:lint"]
 description = "Kotlin 포맷 검사(ktlint)와 Android lint(debug, release)"
 dir = "apps/android"
-run = ["ktlint '**/*.kt' '**/*.kts'", "./gradlew :app:lintDebug :app:lintRelease"]
+run = ["ktlint '**/*.kt' '**/*.kts'", "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:lintDebug :app:lintRelease"]
 
 [tasks."android:test"]
 description = "Android JVM 단위 테스트"
 dir = "apps/android"
-run = "./gradlew :app:testDebugUnitTest"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:testDebugUnitTest"
 
 [tasks."android:build"]
 description = "Android debug·release APK 빌드(release는 서명하지 않음)"
 dir = "apps/android"
-run = "./gradlew :app:assembleDebug :app:assembleRelease"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug :app:assembleRelease"
 
 [tasks."android:e2e"]
 description = "에뮬레이터 E2E(테스트 구현체). 실행 중인 에뮬레이터 하나가 필요하다. 인자: [증거 폴더]"
 dir = "apps/android"
-run = "./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e.py app/build/outputs/apk/debug/app-debug.apk"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e.py app/build/outputs/apk/debug/app-debug.apk"
 
 [tasks."android:e2e-local"]
 description = "에뮬레이터 E2E(로컬 Supabase 모드). local:up 뒤 실행한다. 초기화 → 로컬 모드 debug 빌드 → 실제 서버 흐름. 인자: [증거 폴더]"
 dir = "apps/android"
-run = "python3 -I ../../scripts/local-backend.py reset && ./gradlew :app:assembleDebug && python3 -I scripts/e2e_local.py app/build/outputs/apk/debug/app-debug.apk"
+run = "python3 -I ../../scripts/local-backend.py reset && ../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug && python3 -I scripts/e2e_local.py app/build/outputs/apk/debug/app-debug.apk"
 
 [tasks."android:e2e-receipts"]
 description = "에뮬레이터 E2E(영수증 처리): 가상 영수증 10장 공유 → ML Kit OCR → 처리 중 SIGKILL → 이어서 처리 → 실패만 다시 읽기 → 가림 사본 검사. 인자: [증거 폴더]"
 dir = "apps/android"
-run = "./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_receipts.py app/build/outputs/apk/debug/app-debug.apk"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_receipts.py app/build/outputs/apk/debug/app-debug.apk"
 
 [tasks."android:e2e-upload"]
 description = "에뮬레이터 E2E(로컬 Supabase 모드, 영수증 올리기). local:up 뒤 실행한다. 초기화 → 로컬 모드 debug 빌드 → E2E. 인자: [증거 폴더]"
 dir = "apps/android"
-run = "python3 -I ../../scripts/local-backend.py reset && ./gradlew :app:assembleDebug && python3 -I scripts/e2e_upload.py app/build/outputs/apk/debug/app-debug.apk"
+run = "python3 -I ../../scripts/local-backend.py reset && ../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug && python3 -I scripts/e2e_upload.py app/build/outputs/apk/debug/app-debug.apk"
 
 [tasks."android:e2e-review"]
 description = "접히는 기기 에뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤, 접은 채 실행 중인 접히는 기기 에뮬레이터 하나에서 실행한다. iOS ios:e2e-review와 같은 순서 + 펴기(두 칸)·접기. 인자: [증거 폴더]"
 dir = "apps/android"
-run = "python3 -I ../../scripts/local-backend.py reset && ./gradlew :app:assembleDebug && python3 -I scripts/e2e_review.py app/build/outputs/apk/debug/app-debug.apk"
+run = "python3 -I ../../scripts/local-backend.py reset && ../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug && python3 -I scripts/e2e_review.py app/build/outputs/apk/debug/app-debug.apk"
 
 [tasks."android:e2e-adaptive"]
 description = "접히는 기기 에뮬레이터 E2E(적응형 화면, 테스트 구현체): 펼침 두 칸 → 읽는 중 접기·펴기·반쯤 접기 → 중복 OCR 없음 → 시트·확인 창이 접힘을 피함 → 확인 창이 접기 뒤에도 남고 한 번만 올림 → 가로+큰 글자·낮은 창. 실행 중인 접히는 기기 에뮬레이터 하나(예: Pixel 9 Pro Fold 프로필). 인자: [증거 폴더]"
 dir = "apps/android"
-run = "./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_adaptive.py app/build/outputs/apk/debug/app-debug.apk"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_adaptive.py app/build/outputs/apk/debug/app-debug.apk"
+
+[tasks."android:emulator"]
+description = "Android 에뮬레이터를 에뮬레이터 자리(동시 2대)를 잡은 채 띄운다. 포그라운드로 돈다. 인자: <AVD 이름> [emulator 옵션]"
+run = "scripts/android-emulator.sh"
 
 [tasks."ios:lint"]
 description = "swift-format 검사(고정한 Xcode에 포함된 버전)"

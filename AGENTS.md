@@ -34,6 +34,15 @@
 - 같은 에뮬레이터에서 ADB UI Automator로 전환하기 전에 MCP에 사용한 `MOBILECLI_HOME`으로 `mobilecli daemon stop`을 실행한다. macOS에서는 소켓 경로가 길어지지 않도록 `MOBILECLI_HOME`에 짧은 임시 경로를 쓴다. [비교 실험과 재현 순서](https://github.com/y2gcoder/nonanona/issues/24#issuecomment-7227247606)
 - 반복 회귀와 기기·서버 산출물의 통과 판정은 변경에 맞는 기존 Android E2E로 검증한다. 영수증 검토 흐름은 `mise run android:e2e-review`를 쓴다.
 
+## 빌드와 기기 자원
+
+여러 작업자가 한 맥의 메모리를 나눠 쓴다. Android 빌드 하나가 Gradle·Kotlin 데몬으로 4~5GB를 쓰고, 에뮬레이터는 한 대에 3GB 안팎을 쓴다.
+
+- Gradle은 mise가 설치한 JDK로 실행한다(`mise run`, `mise exec`). 임시 디렉터리에 설치한 JDK(`mktemp`, 세션 scratchpad, 임시 `MISE_DATA_DIR`)로 Gradle을 실행할 때는 `--no-daemon -Pkotlin.compiler.execution.strategy=in-process`를 붙인다. 이렇게 하면 빌드가 끝날 때 데몬이 함께 내려간다. JDK 디렉터리를 지운 뒤 남은 Gradle 데몬은 유휴 종료 검사가 계속 실패해서 힙을 쥔 채 남는다.
+- mise JDK로 띄운 데몬은 유휴 15분 뒤 스스로 내려간다. 다른 작업자의 빌드도 같은 데몬을 쓰므로 그대로 둔다.
+- 에뮬레이터를 새로 띄우기 전에 `adb devices`로 실행 중인 에뮬레이터 수를 확인한다. 이미 두 대가 떠 있으면 한 대가 내려갈 때까지 기다린다. 폰과 접히는 기기를 둘 다 검증할 때는 한 대씩 차례로 띄운다.
+- 직접 띄운 에뮬레이터는 검증이 끝나면 `adb -s <serial> emu kill`로 끄고, 직접 부팅한 iOS 시뮬레이터는 `xcrun simctl shutdown <UDID>`로 끈다.
+
 ## 기록
 
 - 되돌리기 어렵고, 맥락 없이 보면 의아하고, 실제 트레이드오프가 있었던 결정은 `docs/adr/NNNN-slug.md`에 짧게 남긴다.

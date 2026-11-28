@@ -9,62 +9,52 @@ struct HomeView: View {
   var body: some View {
     // 고른 행은 모델의 selection으로만 나타낸다. 넓은 창에서는 고른 행이 강조되고, 좁은 창에서는 그 화면이 위에 쌓인다.
     List(selection: $model.selection) {
-      Section {
-        if let session = model.session {
-          StatusLabel("로그인됨 · \(session.displayName)", role: .positive)
-            .accessibilityIdentifier("account-status")
-        } else {
-          HStack {
-            StatusLabel("로그인 안 됨", role: .neutral)
-              .accessibilityIdentifier("account-status")
-            Spacer()
-            // 초대 없이도 참여한 여행방을 보려면 로그인한다.
-            Button("로그인", action: model.showLogin).accessibilityIdentifier("home-login")
-          }
-        }
+      account.plainListRow(vertical: Spacing.s)
+
+      if !model.drafts.isEmpty {
+        SummaryCard(
+          label: "영수증 초안", amount: "사진 \(model.drafts.reduce(0) { $0 + $1.photoFileNames.count })장",
+          detail: "기기에만 저장됨 · 초안 \(model.drafts.count)개"
+        )
+        .plainListRow(vertical: Spacing.s)
       }
-      .listRowBackground(Color.clear)
-      .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
 
       if model.pendingInvite != nil {
-        Section {
-          PendingInviteCard { model.selection = .invite }
-        }
+        band
+        sectionTitle("초대")
+        PendingInviteCard { model.selection = .invite }.plainListRow()
       }
 
       if model.session != nil {
+        band
         TripListSection(trips: model.rooms.tripList, failure: model.rooms.listFailure, onOpen: model.openTrip)
       }
 
-      Section {
-        if model.loaded && model.drafts.isEmpty {
-          DraftsEmptyView()
+      band
+      sectionTitle("영수증 초안")
+      if model.loaded && model.drafts.isEmpty {
+        DraftsEmptyView().plainListRow(vertical: Spacing.s)
+      }
+      ForEach(model.drafts) { draft in
+        NavigationLink(value: Route.draft(draft.id)) {
+          DraftRow(draft: draft, firstPhoto: model.graph.drafts.photoURLs(of: draft).first)
         }
-        ForEach(model.drafts) { draft in
-          NavigationLink(value: Route.draft(draft.id)) {
-            DraftRow(draft: draft, firstPhoto: model.graph.drafts.photoURLs(of: draft).first)
-          }
-          .accessibilityIdentifier("draft-row")
-        }
-      } header: {
-        Text("영수증 초안").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
+        .accessibilityIdentifier("draft-row")
+        .plainListRow(selected: model.selection == .draft(draft.id))
       }
     }
-    // 분할 보기의 사이드바 기본 모양(sidebar) 대신 지금 디자인의 그룹 목록을 그대로 쓴다.
-    .listStyle(.insetGrouped)
+    // 분할 보기의 사이드바 기본 모양(sidebar) 대신 디자인의 흰 바탕 목록을 쓴다.
+    .plainDesignList()
     .accessibilityIdentifier("home-screen")
     .adaptiveContentMargins()
     .navigationTitle("노나노나")
-    .toolbar {
-      ToolbarItem(placement: .bottomBar) {
-        PhotosPicker(
-          selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
-        ) {
-          // 하단 막대는 Label을 아이콘만으로 줄이므로 글자로 보여 준다(Android와 같은 동작 이름).
-          Text("사진 고르기")
-        }
-        .accessibilityIdentifier("pick-photos")
+    .bottomBar {
+      PhotosPicker(
+        selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
+      ) {
+        Label("사진 고르기", systemImage: "photo.fill")
       }
+      .accessibilityIdentifier("pick-photos")
     }
     .onChange(of: pickedItems) { _, items in
       guard !items.isEmpty else { return }
@@ -74,6 +64,29 @@ struct HomeView: View {
     .alert("사진을 초안에 담지 못했어요. 다시 시도해 주세요.", isPresented: $model.importFailed) {
       Button("확인", role: .cancel) {}
     }
+  }
+
+  @ViewBuilder private var account: some View {
+    if let session = model.session {
+      StatusLabel("로그인됨 · \(session.displayName)", role: .positive)
+        .accessibilityIdentifier("account-status")
+    } else {
+      HStack {
+        StatusLabel("로그인 안 됨", role: .neutral)
+          .accessibilityIdentifier("account-status")
+        Spacer()
+        // 초대 없이도 참여한 여행방을 보려면 로그인한다.
+        Button("로그인", action: model.showLogin)
+          .buttonStyle(.textAction)
+          .accessibilityIdentifier("home-login")
+      }
+    }
+  }
+
+  private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
+
+  private func sectionTitle(_ title: String) -> some View {
+    Text(title).textRole(.sectionTitle).foregroundStyle(Palette.content).plainListRow(vertical: Spacing.s)
   }
 
   private func importPicked(_ items: [PhotosPickerItem]) async {

@@ -11,7 +11,7 @@ struct LoginSheet: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Spacing.m) {
-          Text("여행방을 만들거나 초대를 수락하려면 로그인해요.").textRole(.body)
+          Text("여행방을 만들거나 초대를 수락하려면 로그인해요.").textRole(.bodyStrong)
           if let testOnlyNotice {
             StatusLabel(testOnlyNotice, role: .neutral)
               .accessibilityIdentifier("login-test-notice")
@@ -21,14 +21,17 @@ struct LoginSheet: View {
               .textRole(.body)
               .accessibilityIdentifier("login-unavailable")
           }
-          ForEach(providers, id: \.self) { provider in
-            providerButton(provider)
+          VStack(spacing: Spacing.s) {
+            ForEach(providers, id: \.self) { provider in
+              providerButton(provider)
+            }
           }
+          .padding(.top, Spacing.s)
           switch state {
           case .signingIn:
             HStack(spacing: Spacing.s) {
               ProgressView()
-              Text("로그인하는 중…").textRole(.supporting)
+              Text("로그인하는 중…").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
             }
           // 다시 시도는 같은 제공자 버튼으로 한다. 제공자 원문은 보여 주지 않는다.
           case .failed(let failure):
@@ -43,6 +46,7 @@ struct LoginSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.m)
       }
+      .background(Palette.background)
       .adaptiveContentMargins()
       .navigationTitle("로그인")
       .navigationBarTitleDisplayMode(.inline)
@@ -58,7 +62,7 @@ struct LoginSheet: View {
     .interactiveDismissDisabled(state == .signingIn)
   }
 
-  /// Apple 버튼은 HIG의 검정/흰색 스타일을 따른다. 실제 연결 때 `SignInWithAppleButton`으로 바꾼다.
+  /// 제공자 버튼은 각 제공자 모양을 따른다(Apple은 HIG의 검정/흰색, Google은 흰 바탕 테두리). 실제 연결 때 `SignInWithAppleButton`으로 바꾼다.
   @ViewBuilder
   private func providerButton(_ provider: SignInProvider) -> some View {
     switch provider {
@@ -66,17 +70,40 @@ struct LoginSheet: View {
       Button(action: { onSignIn(.apple) }) {
         Label("Apple로 계속하기", systemImage: "apple.logo")
       }
-      .buttonStyle(.primaryAction)
+      .buttonStyle(ProviderButtonStyle(provider: .apple))
       .disabled(state == .signingIn)
       .accessibilityIdentifier("login-apple")
     case .google:
-      Button(action: { onSignIn(.google) }) {
-        Text("Google로 계속하기").font(.headline).frame(maxWidth: .infinity, minHeight: 42)
-      }
-      .buttonStyle(.bordered)
-      .disabled(state == .signingIn)
-      .accessibilityIdentifier("login-google")
+      Button("Google로 계속하기") { onSignIn(.google) }
+        .buttonStyle(ProviderButtonStyle(provider: .google))
+        .disabled(state == .signingIn)
+        .accessibilityIdentifier("login-google")
     }
+  }
+}
+
+private struct ProviderButtonStyle: ButtonStyle {
+  let provider: SignInProvider
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.colorScheme) private var colorScheme
+
+  func makeBody(configuration: Configuration) -> some View {
+    let shape = RoundedRectangle(cornerRadius: Radius.radiusL)
+    let (fill, text, edge): (Color, Color, Color) =
+      switch (provider, colorScheme) {
+      case (.apple, .dark): (.white, .black, .clear)
+      case (.apple, _): (.black, .white, .clear)
+      case (.google, _): (Palette.background, Palette.content, Palette.line)
+      }
+    configuration.label
+      .textRole(.button)
+      .foregroundStyle(text)
+      .padding(.horizontal, Spacing.m)
+      .frame(maxWidth: .infinity, minHeight: Size.buttonHeight)
+      .background(fill, in: shape)
+      .overlay { shape.strokeBorder(edge, lineWidth: 1) }
+      .contentShape(shape)
+      .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
   }
 }
 

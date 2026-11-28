@@ -4,15 +4,19 @@ struct PendingInviteCard: View {
   let onOpen: () -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Spacing.s) {
+    HStack(alignment: .top, spacing: Spacing.m) {
+      CategoryIcon(.other, systemImage: "envelope.fill")
+      VStack(alignment: .leading, spacing: Spacing.xs) {
+        Text("초대받은 여행방이 있어요").textRole(.rowTitle).foregroundStyle(Palette.content)
+        Text("로그인하면 바로 참여할 수 있어요.").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        Button("초대 보기", action: onOpen)
+          .buttonStyle(.textAction)
+          .accessibilityIdentifier("pending-invite-open")
+      }
+      Spacer(minLength: Spacing.s)
       StatusLabel("초대 대기 중", role: .attention)
-      Text("초대받은 여행방이 있어요").textRole(.sectionTitle)
-      Text("로그인하면 바로 참여할 수 있어요.").textRole(.supporting)
-      Button("초대 보기", action: onOpen)
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("pending-invite-open")
     }
-    .padding(.vertical, Spacing.xs)
+    .padding(.vertical, Spacing.s)
   }
 }
 
@@ -24,48 +28,56 @@ struct InviteView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: Spacing.m) {
-        if failure == .inviteExpired {
-          StatusLabel("초대 만료됨", role: .error)
-        } else if failure == .inviteInvalid {
-          StatusLabel("쓸 수 없는 초대", role: .error)
-        } else if failure == .roomFinalized {
-          StatusLabel("정산 확정된 여행방", role: .error)
-        } else {
-          StatusLabel("초대 대기 중", role: .attention)
-        }
-        Text("여행방에 초대받았어요").font(.title2.bold())
-        Text(signedIn ? "참여하면 일행과 지출을 함께 정리할 수 있어요." : "참여하려면 로그인해 주세요. 공유한 영수증 초안은 그대로 남아요.")
-          .textRole(.body)
+      VStack(spacing: Spacing.l) {
+        // 그림 자리: 비행기 친구 그림이 정해지면 `MessageHeader`의 artwork로 넣는다.
+        MessageHeader(
+          title: "여행방에 초대받았어요",
+          message: signedIn ? "참여하면 일행과 지출을 함께 정리할 수 있어요." : "참여하려면 로그인해 주세요. 공유한 영수증 초안은 그대로 남아요.")
+        status
         switch join {
         case .joining:
           HStack(spacing: Spacing.s) {
             ProgressView()
-            Text("참여하는 중…").textRole(.supporting)
+            Text("참여하는 중…").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
           }
         case .failed(let failure):
           Text(failure.message)
             .textRole(.supporting)
             .foregroundStyle(Palette.error)
+            .multilineTextAlignment(.center)
             .accessibilityIdentifier("invite-failed")
         case .idle:
           EmptyView()
         }
-        // 만료되거나 쓸 수 없는 초대는 다시 시도해도 소용없으므로 버튼을 두지 않는다.
-        if let action = primaryAction {
-          Button(action.label, action: action.run)
-            .buttonStyle(.primaryAction)
-            .disabled(join == .joining)
-            .accessibilityIdentifier("invite-primary")
-        }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(Spacing.m)
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, Spacing.m)
+      .padding(.vertical, Spacing.xl)
     }
+    .background(Palette.background)
     .adaptiveContentMargins()
     .navigationTitle("여행방 초대")
     .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("invite-screen")
+    // 만료되거나 쓸 수 없는 초대는 다시 시도해도 소용없으므로 막대를 두지 않는다.
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let action = primaryAction {
+        BottomBar(note: nil) {
+          Button(action.label, action: action.run)
+            .disabled(join == .joining)
+            .accessibilityIdentifier("invite-primary")
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var status: some View {
+    switch failure {
+    case .inviteExpired: StatusLabel("초대 만료됨", role: .error)
+    case .inviteInvalid: StatusLabel("쓸 수 없는 초대", role: .error)
+    case .roomFinalized: StatusLabel("정산 확정된 여행방", role: .error)
+    default: StatusLabel("초대 대기 중", role: .attention)
+    }
   }
 
   private var failure: InviteAcceptFailure? {
@@ -103,33 +115,23 @@ struct TripRoomView: View {
 
   var body: some View {
     List {
-      Section {
-        StatusLabel("참여함", role: .positive)
-          .accessibilityIdentifier("room-status")
-      }
-      .listRowBackground(Color.clear)
-      .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
-
-      Section {
-        ForEach(room.members, id: \.self) { member in
-          HStack {
-            Text(member.displayName).textRole(.body)
-            Spacer()
-            if member.isHost {
-              StatusLabel("방장", role: .neutral)
-            } else if member.isMe {
-              StatusLabel("나", role: .neutral)
-            }
-          }
+      StatusLabel("참여함", role: .positive)
+        .accessibilityIdentifier("room-status")
+        .plainListRow(vertical: Spacing.s)
+      MemberLine(
+        members: room.members.enumerated().map { index, member in
+          .init(id: "\(index)", name: member.displayName, isHost: member.isHost, isMe: !member.isHost && member.isMe)
         }
-      } header: {
-        Text("일행").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        if localDraftCount > 0 {
-          Text("영수증 초안 \(localDraftCount)장은 아직 이 기기에만 있어요.").textRole(.supporting)
-        }
+      )
+      .plainListRow(vertical: Spacing.s)
+      if localDraftCount > 0 {
+        SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s)
+        Text("영수증 초안 \(localDraftCount)장은 아직 이 기기에만 있어요.")
+          .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .plainListRow(vertical: Spacing.s)
       }
     }
+    .plainDesignList()
     .adaptiveContentMargins()
     .navigationTitle(room.name)
     .accessibilityIdentifier("room-screen")

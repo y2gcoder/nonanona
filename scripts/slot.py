@@ -23,7 +23,9 @@ USAGE = "사용법: slot.sh <종류> <상한> -- <명령…> | slot.sh status"
 
 
 def root():
-    return os.environ.get("AGENT_SLOT_ROOT") or os.path.join(os.path.expanduser("~"), "Library", "Caches", "agent-slots")
+    # 정규화한다: 끝의 /를 없애야 lstat이 링크 자체를 보고, 상대 경로도 부모를 가진 절대 경로가 된다.
+    raw = os.environ.get("AGENT_SLOT_ROOT") or os.path.join(os.path.expanduser("~"), "Library", "Caches", "agent-slots")
+    return os.path.abspath(raw)
 
 
 def private_dir(path):

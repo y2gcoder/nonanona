@@ -62,10 +62,15 @@ check "잘못된 종류·상한·형식은 거부한다" "[ $r1 = 2 ] && [ $r2 =
 
 # 8. 자리 폴더는 현재 사용자 소유의 700 디렉터리여야 한다. 심볼릭 링크면 거부하고 링크 대상을 건드리지 않는다.
 check "자리 폴더 권한을 700으로 맞춘다" "[ \"\$(stat -f %Lp '$AGENT_SLOT_ROOT')\" = 700 ] && [ \"\$(stat -f %Lp '$AGENT_SLOT_ROOT/t')\" = 700 ]"
-mkdir "$T/elsewhere"; ln -s "$T/elsewhere" "$T/linkroot"
+mkdir "$T/elsewhere"; chmod 755 "$T/elsewhere"; ln -s "$T/elsewhere" "$T/linkroot"
 AGENT_SLOT_ROOT="$T/linkroot" "$SLOT" t 1 -- true 2>/dev/null; rl=$?
 AGENT_SLOT_ROOT="$T/linkroot" "$SLOT" status >/dev/null 2>&1; rs=$?
 check "자리 폴더가 심볼릭 링크면 거부하고 링크 대상에 아무것도 만들지 않는다" "[ $rl != 0 ] && [ $rs != 0 ] && [ -z \"\$(ls -A '$T/elsewhere')\" ]"
+
+AGENT_SLOT_ROOT="$T/linkroot/" "$SLOT" t 1 -- true 2>/dev/null; rt=$?
+check "끝에 /가 붙은 링크 자리 폴더도 거부하고 대상의 권한을 바꾸지 않는다" "[ $rt != 0 ] && [ -z \"\$(ls -A '$T/elsewhere')\" ] && [ \"\$(stat -f %Lp '$T/elsewhere')\" = 755 ]"
+(cd "$T" && AGENT_SLOT_ROOT=relslots "$SLOT" t 1 -- true); rr=$?
+check "한 단계 상대 경로 자리 폴더도 동작한다" "[ $rr = 0 ] && [ -d '$T/relslots/t' ]"
 
 if [ "$fails" -ne 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

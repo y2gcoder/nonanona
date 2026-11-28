@@ -63,10 +63,11 @@ def share_from_files(name, folder="Nonanona"):
     names = [name] if isinstance(name, str) else list(name)
     u.sh("am force-stop com.google.android.documentsui")
     u.sh(
-        "am start -W -a android.intent.action.VIEW -t vnd.android.document/root "
+        "am start -a android.intent.action.VIEW -t vnd.android.document/root "
         '-d "content://com.android.externalstorage.documents/root/primary"'
     )
-    u.tap(u.scroll_to(text="Pictures", timeout=60))
+    u.wait(contains="Files on", timeout=20)
+    u.tap(u.scroll_to(text="Pictures"))
     u.tap(u.scroll_to(text=folder))
     time.sleep(1)
     if u.find(desc="List view"):

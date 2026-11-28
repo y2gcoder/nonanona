@@ -32,6 +32,7 @@ struct ExpenseRow<Notes: View>: View {
       layout {
         VStack(alignment: .leading, spacing: 0) {
           Text(title).textRole(.rowTitle).foregroundStyle(Palette.content).lineLimit(large ? nil : 1)
+            .accessibilitySortPriority(2)
           Text(detail).textRole(.supporting).foregroundStyle(Palette.contentSecondary)
           notes
         }
@@ -40,6 +41,8 @@ struct ExpenseRow<Notes: View>: View {
           Text(amount).textRole(.amount).foregroundStyle(Palette.content)
           status
         }
+        // 합쳐 읽을 때 제목 다음에 금액과 상태를 먼저 읽고, 올린 사람·결제자·부담 같은 근거는 그 뒤에 읽는다.
+        .accessibilitySortPriority(1)
       }
     }
     .frame(maxWidth: .infinity, minHeight: Size.rowMin, alignment: .leading)

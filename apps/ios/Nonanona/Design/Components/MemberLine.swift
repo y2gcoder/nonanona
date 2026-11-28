@@ -17,6 +17,7 @@ struct MemberLine: View {
   var body: some View {
     FlowLayout(spacing: Spacing.m, lineSpacing: Spacing.s) {
       Text("일행").bold().textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        .accessibilityAddTraits(.isHeader)
       ForEach(members) { member in
         HStack(spacing: Spacing.xs) {
           Text(member.name).textRole(.rowTitle).foregroundStyle(Palette.content)

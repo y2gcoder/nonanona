@@ -19,14 +19,15 @@ struct HomeView: View {
         .plainListRow(vertical: Spacing.s)
       }
 
-      if model.pendingInvite != nil {
+      // 띠는 화면당 둘까지다. 초대와 여행방은 같은 묶음(여행방)이라 띠 하나 아래에 둔다.
+      if model.pendingInvite != nil || model.session != nil {
         band
+      }
+      if model.pendingInvite != nil {
         sectionTitle("초대")
         PendingInviteCard { model.selection = .invite }.plainListRow()
       }
-
       if model.session != nil {
-        band
         TripListSection(trips: model.rooms.tripList, failure: model.rooms.listFailure, onOpen: model.openTrip)
       }
 
@@ -86,7 +87,7 @@ struct HomeView: View {
   private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
 
   private func sectionTitle(_ title: String) -> some View {
-    Text(title).textRole(.sectionTitle).foregroundStyle(Palette.content).plainListRow(vertical: Spacing.s)
+    SectionTitle(title).plainListRow(vertical: Spacing.s)
   }
 
   private func importPicked(_ items: [PhotosPickerItem]) async {

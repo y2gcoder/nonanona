@@ -103,8 +103,7 @@ struct TripListSection: View {
 
   var body: some View {
     Section {
-      Text("여행방").textRole(.sectionTitle).foregroundStyle(Palette.content)
-        .plainListRow(vertical: Spacing.s)
+      SectionTitle("여행방").plainListRow(vertical: Spacing.s)
       if trips.isEmpty {
         Text(failure == nil ? "참여한 여행방이 없어요." : "여행방 목록을 불러오지 못했어요.")
           .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
@@ -185,7 +184,7 @@ struct RoomLedgerView: View {
       SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s)
 
       HStack(alignment: .firstTextBaseline) {
-        Text("지출").textRole(.sectionTitle).foregroundStyle(Palette.content)
+        SectionTitle("지출")
         Spacer()
         Text("\(ledger.expenses.count)건").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
       }

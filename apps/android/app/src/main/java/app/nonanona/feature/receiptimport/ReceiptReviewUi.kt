@@ -22,15 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -68,9 +65,12 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import app.nonanona.design.CurrencyInputField
+import app.nonanona.design.DateInputField
+import app.nonanona.design.InputField
+import app.nonanona.design.InputFieldKind
 import app.nonanona.design.NavigateBackButton
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
@@ -80,6 +80,7 @@ import app.nonanona.design.readableWidth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
 
 /** 검토 화면에서 사용자가 바꾼 것 하나. ViewModel이 저장된 입력(ReviewDraft)에 적용하고 바로 디스크에 쓴다(iOS와 같음). */
 sealed interface ReviewEdit {
@@ -467,7 +468,6 @@ private fun FailedSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Fields(
     content: ReceiptReviewContent,
@@ -493,21 +493,29 @@ private fun Fields(
             )
             return@Column
         }
-        Field(
-            R.string.review_merchant,
-            content.review.merchant,
-            problem(content, FieldProblem.Merchant),
-            "review_merchant",
-            KeyboardType.Text,
-        ) {
-            actions.edit(ReviewEdit.Merchant(it))
-        }
-        Field(R.string.review_date, content.review.date, problem(content, FieldProblem.Date), "review_date", KeyboardType.Number) {
-            actions.edit(ReviewEdit.Date(it))
-        }
-        Field(R.string.review_amount, content.review.amount, problem(content, FieldProblem.Amount), "review_amount", KeyboardType.Decimal) {
-            actions.edit(ReviewEdit.Amount(it))
-        }
+        InputField(
+            label = stringResource(R.string.review_merchant),
+            value = content.review.merchant,
+            onValueChange = { actions.edit(ReviewEdit.Merchant(it)) },
+            modifier = Modifier.testTag("review_merchant"),
+            errorMessage = problem(content, FieldProblem.Merchant),
+        )
+        DateInputField(
+            label = stringResource(R.string.review_date),
+            date = ReviewForm.validDate(content.review.date)?.let(LocalDate::parse),
+            onDateChange = { actions.edit(ReviewEdit.Date(it.toString())) },
+            modifier = Modifier.testTag("review_date"),
+            errorMessage = problem(content, FieldProblem.Date),
+            yearRange = ReviewForm.dateYears,
+        )
+        InputField(
+            label = stringResource(R.string.review_amount),
+            value = content.review.amount,
+            onValueChange = { actions.edit(ReviewEdit.Amount(it)) },
+            modifier = Modifier.testTag("review_amount"),
+            kind = InputFieldKind.Amount,
+            errorMessage = problem(content, FieldProblem.Amount),
+        )
         if (content.proposal?.needsTotalReview == true) {
             Text(
                 stringResource(R.string.review_total_check),
@@ -515,17 +523,14 @@ private fun Fields(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(stringResource(R.string.review_currency), style = TextRoles.supporting)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            ReviewForm.currencies.forEach { (code, _) ->
-                FilterChip(
-                    selected = content.review.currency == code,
-                    onClick = { actions.edit(ReviewEdit.Currency(code)) },
-                    label = { Text(code) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("review_currency_$code"),
-                )
-            }
-        }
+        CurrencyInputField(
+            label = stringResource(R.string.review_currency),
+            code = content.review.currency,
+            codes = ReviewForm.currencies.map { it.first },
+            onCodeChange = { actions.edit(ReviewEdit.Currency(it)) },
+            modifier = Modifier.testTag("review_currency"),
+            errorMessage = problem(content, FieldProblem.Currency),
+        )
         Text(stringResource(R.string.review_currency_note), style = TextRoles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -543,27 +548,6 @@ private fun problem(
             FieldProblem.Currency -> R.string.review_problem_currency
             FieldProblem.Merchant -> R.string.review_problem_merchant
         },
-    )
-}
-
-@Composable
-private fun Field(
-    label: Int,
-    value: String,
-    problem: String?,
-    tag: String,
-    keyboard: KeyboardType,
-    onChange: (String) -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(stringResource(label)) },
-        isError = problem != null,
-        supportingText = problem?.let { { Text(it, modifier = Modifier.testTag("${tag}_problem")) } },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
-        modifier = Modifier.fillMaxWidth().testTag(tag),
     )
 }
 

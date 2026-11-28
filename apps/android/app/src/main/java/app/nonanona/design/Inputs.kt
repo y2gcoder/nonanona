@@ -2,6 +2,7 @@ package app.nonanona.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,115 +12,304 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.getSelectedDate
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import java.time.LocalDate
+import java.time.YearMonth
 
-enum class TextFieldKind { Text, Date, Amount, Currency }
-
+/** 위 라벨, 입력 상자, 아래 오류 문장을 글자 입력과 선택기가 함께 쓴다. */
 @Composable
-fun TextField(
+internal fun InputFrame(
     label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
+    errorMessage: String?,
+    isActive: Boolean,
     modifier: Modifier = Modifier,
-    kind: TextFieldKind = TextFieldKind.Text,
-    errorMessage: String? = null,
-    keyboardOptions: KeyboardOptions =
-        when (kind) {
-            TextFieldKind.Amount -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
-            TextFieldKind.Date -> KeyboardOptions(keyboardType = KeyboardType.Number)
-            else -> KeyboardOptions.Default
-        },
+    boxModifier: Modifier = Modifier,
+    horizontalPadding: Dp = Spacing.m,
+    hideLabel: Boolean = false,
+    hideError: Boolean = false,
+    content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.designColors
-    var focused by remember { mutableStateOf(false) }
-    val keyboardFocus = focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    val edge =
-        when {
-            errorMessage != null -> colors.error
-            keyboardFocus -> colors.focus
-            focused -> colors.ink
-            else -> Color.Transparent
-        }
-    val amount = kind == TextFieldKind.Amount
+    val edge = InputBorder.forState(isActive, hasError = errorMessage != null)
     val shape = RoundedCornerShape(DesignTokens.Radius.radiusM)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
             label,
-            modifier = Modifier.semantics { hideFromAccessibility() },
+            modifier = if (hideLabel) Modifier.semantics { hideFromAccessibility() } else Modifier,
             style = DesignTypography.supporting,
             color = colors.contentSecondary,
         )
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+        Box(
             modifier =
-                Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics {
-                    contentDescription = label
-                    errorMessage?.let { error(it) }
-                },
-            singleLine = true,
-            textStyle =
-                DesignTypography.rowTitle.copy(
-                    color = colors.content,
-                    textAlign = if (amount) TextAlign.End else TextAlign.Start,
-                    fontFeatureSettings = if (amount) "tnum" else null,
-                ),
-            keyboardOptions = keyboardOptions,
-            cursorBrush = SolidColor(colors.ink),
-            decorationBox = { input ->
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = DesignTokens.Size.inputHeight)
-                            .background(colors.container, shape)
-                            .border(if (keyboardFocus) 2.dp else 1.dp, edge, shape)
-                            .padding(horizontal = if (kind == TextFieldKind.Currency) 12.dp else Spacing.m, vertical = Spacing.s),
-                    contentAlignment = if (amount) Alignment.CenterEnd else Alignment.CenterStart,
-                ) {
-                    input()
-                }
-            },
-        )
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DesignTokens.Size.inputHeight)
+                    .clip(shape)
+                    .background(colors.container)
+                    .border(InputBorder.width, edge.color(colors), shape)
+                    .then(boxModifier)
+                    .padding(horizontal = horizontalPadding, vertical = Spacing.s),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            content()
+        }
         errorMessage?.let {
             Text(
                 it,
-                modifier = Modifier.semantics { hideFromAccessibility() },
+                modifier = if (hideError) Modifier.semantics { hideFromAccessibility() } else Modifier,
                 style = DesignTypography.supporting,
                 color = colors.error,
             )
         }
+    }
+}
+
+internal enum class InputBorder {
+    None,
+    Active,
+    Error,
+    ;
+
+    fun color(colors: DesignTokens.Colors): Color =
+        when (this) {
+            None -> Color.Transparent
+            Active -> colors.ink
+            Error -> colors.error
+        }
+
+    companion object {
+        val width = 1.dp
+
+        fun forState(
+            isActive: Boolean,
+            hasError: Boolean,
+        ): InputBorder =
+            when {
+                hasError -> Error
+                isActive -> Active
+                else -> None
+            }
+    }
+}
+
+enum class InputFieldKind { Text, Amount }
+
+@Composable
+fun InputField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    kind: InputFieldKind = InputFieldKind.Text,
+    errorMessage: String? = null,
+) {
+    val colors = MaterialTheme.designColors
+    var focused by remember { mutableStateOf(false) }
+    val amount = kind == InputFieldKind.Amount
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier =
+            modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics {
+                errorMessage?.let { error(it) }
+            },
+        singleLine = true,
+        textStyle =
+            DesignTypography.rowTitle.copy(
+                color = colors.content,
+                textAlign = if (amount) TextAlign.End else TextAlign.Start,
+                fontFeatureSettings = if (amount) "tnum" else null,
+            ),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = if (amount) KeyboardType.Decimal else KeyboardType.Text,
+                autoCorrectEnabled = false,
+            ),
+        cursorBrush = SolidColor(colors.ink),
+        decorationBox = { input ->
+            // 라벨을 편집기의 장식 안에 둔다. contentDescription이 입력값을 가리는 것을 피하고 편집 동작을 보존한다.
+            InputFrame(label, errorMessage, isActive = focused, hideError = true, content = input)
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateInputField(
+    label: String,
+    date: LocalDate?,
+    onDateChange: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+    errorMessage: String? = null,
+    yearRange: IntRange = DatePickerDefaults.YearRange,
+) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    PickerInputFrame(
+        label = label,
+        value = date?.toString() ?: stringResource(R.string.design_choose_date),
+        errorMessage = errorMessage,
+        expanded = picking,
+        onClick = { picking = true },
+        modifier = modifier,
+        icon = R.drawable.ic_design_calendar,
+        tabularFigures = true,
+    )
+    if (picking) {
+        val month = date?.let(YearMonth::from) ?: YearMonth.now()
+        val state =
+            rememberDatePickerState(
+                initialSelectedDate = date?.takeIf { it.year in yearRange },
+                initialDisplayedMonth = month.withYear(month.year.coerceIn(yearRange)),
+                yearRange = yearRange,
+            )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.getSelectedDate()?.let(onDateChange)
+                        picking = false
+                    },
+                    enabled = state.selectedDateMillis != null,
+                ) { Text(stringResource(R.string.design_picker_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { picking = false }) { Text(stringResource(R.string.design_picker_cancel)) }
+            },
+        ) {
+            DatePicker(state, modifier = Modifier.verticalScroll(rememberScrollState()))
+        }
+    }
+}
+
+@Composable
+fun CurrencyInputField(
+    label: String,
+    code: String,
+    codes: List<String>,
+    onCodeChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    errorMessage: String? = null,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    PickerInputFrame(
+        label = label,
+        value = code.ifEmpty { stringResource(R.string.design_choose_currency) },
+        errorMessage = errorMessage,
+        expanded = expanded,
+        onClick = { expanded = true },
+        modifier = modifier,
+        icon = R.drawable.ic_design_chevron,
+        iconModifier = Modifier.rotate(90f),
+        horizontalPadding = 12.dp,
+    ) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            codes.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        expanded = false
+                        onCodeChange(option)
+                    },
+                    modifier = Modifier.semantics { selected = option == code },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerInputFrame(
+    label: String,
+    value: String,
+    errorMessage: String?,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    icon: Int,
+    iconModifier: Modifier = Modifier,
+    horizontalPadding: Dp = Spacing.m,
+    tabularFigures: Boolean = false,
+    menu: @Composable () -> Unit = {},
+) {
+    val colors = MaterialTheme.designColors
+    var focused by remember { mutableStateOf(false) }
+    InputFrame(
+        label,
+        errorMessage,
+        isActive = expanded || focused,
+        boxModifier =
+            modifier
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = "$label, $value" },
+        horizontalPadding = horizontalPadding,
+        hideLabel = true,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                value,
+                modifier = Modifier.weight(1f),
+                style = DesignTypography.rowTitle.copy(fontFeatureSettings = if (tabularFigures) "tnum" else null),
+                color = colors.content,
+            )
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                modifier = iconModifier.size(20.dp),
+                tint = colors.contentSecondary,
+            )
+        }
+        menu()
     }
 }
 
@@ -154,14 +344,17 @@ fun PersonChip(
 
 @DesignPreview
 @Composable
-internal fun TextFieldPreview() {
+internal fun InputFieldPreview() {
     DesignPreviewFrame {
         var merchant by remember { mutableStateOf("さくら食堂") }
         var amount by remember { mutableStateOf("1,408") }
+        var date by remember { mutableStateOf<LocalDate?>(LocalDate.of(2026, 11, 3)) }
+        var currency by remember { mutableStateOf("JPY") }
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            TextField("가게", merchant, { merchant = it })
-            TextField("금액", amount, { amount = it }, kind = TextFieldKind.Amount)
-            TextField("날짜", "202611", {}, kind = TextFieldKind.Date, errorMessage = "예: 2026-11-03 또는 20261103")
+            InputField("가게", merchant, { merchant = it })
+            InputField("금액", amount, { amount = it }, kind = InputFieldKind.Amount)
+            DateInputField("날짜", date, { date = it })
+            CurrencyInputField("통화", currency, listOf("JPY", "KRW", "USD"), { currency = it })
         }
     }
 }

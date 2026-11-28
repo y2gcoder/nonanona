@@ -1,6 +1,9 @@
 package app.nonanona.design
 
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import app.nonanona.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -9,8 +12,7 @@ class DesignFoundationTest {
     @Test
     fun materialRolesUseTheActivePalette() {
         for (darkTheme in listOf(false, true)) {
-            val tokens = designColors(darkTheme)
-            val scheme = materialColors(tokens)
+            val (scheme, tokens) = themeColors(darkTheme)
             assertEquals(tokens.background, scheme.surface)
             assertEquals(tokens.ink, scheme.primary)
             assertEquals(tokens.onInk, scheme.onPrimary)
@@ -53,7 +55,64 @@ class DesignFoundationTest {
         assertEquals("tnum", DesignTypography.amountHero.fontFeatureSettings)
         assertEquals(Pretendard, DesignTypography.body.fontFamily)
         assertEquals(FontFamily.Monospace, DesignTypography.routeCode.fontFamily)
-        assertEquals(DesignTypography.body, NonanonaTypography.bodyLarge)
+    }
+
+    @Test
+    fun materialTypographyUsesTheDesignRoles() {
+        with(NonanonaTypography) {
+            assertEquals(DesignTypography.amountHero, displayLarge)
+            assertEquals(DesignTypography.heading, displayMedium)
+            assertEquals(DesignTypography.heading, displaySmall)
+            assertEquals(DesignTypography.heading, headlineLarge)
+            assertEquals(DesignTypography.screenTitle, headlineMedium)
+            assertEquals(DesignTypography.screenTitle, headlineSmall)
+            assertEquals(DesignTypography.sectionTitle, titleLarge)
+            assertEquals(DesignTypography.sectionTitle, titleMedium)
+            assertEquals(DesignTypography.rowTitle, titleSmall)
+            assertEquals(DesignTypography.body, bodyLarge)
+            assertEquals(DesignTypography.supporting, bodyMedium)
+            assertEquals(DesignTypography.supporting, bodySmall)
+            assertEquals(DesignTypography.button, labelLarge)
+            assertEquals(DesignTypography.status, labelMedium)
+            assertEquals(DesignTypography.status, labelSmall)
+        }
+    }
+
+    @Test
+    fun pretendardPairsEachFontResourceWithItsWeight() {
+        assertEquals(
+            FontFamily(
+                Font(R.font.pretendard_regular, FontWeight.Normal),
+                Font(R.font.pretendard_bold, FontWeight.Bold),
+                Font(R.font.pretendard_extra_bold, FontWeight.ExtraBold),
+            ),
+            Pretendard,
+        )
+    }
+
+    @Test
+    fun sendButtonUsesTheKoreanSubjectParticle() {
+        assertEquals("가나가 다라에게 136,030원 보내기", sendButtonAccessibilityText("가나", "다라", "136,030원"))
+        assertEquals("수빈이 다라에게 136,030원 보내기", sendButtonAccessibilityText("수빈", "다라", "136,030원"))
+        assertEquals("수빈이 다라에게 136,030원 보내기", sendButtonAccessibilityText("수빈", "다라", "136,030원"))
+        assertEquals("가나가 다라에게 136,030원 보내기", sendButtonAccessibilityText("가나", "다라", "136,030원"))
+        assertEquals("Alex이(가) 다라에게 136,030원 보내기", sendButtonAccessibilityText("Alex", "다라", "136,030원"))
+        assertEquals("이(가) 다라에게 136,030원 보내기", sendButtonAccessibilityText("", "다라", "136,030원"))
+    }
+
+    @Test
+    fun inputBorderUsesInkWhenActiveAndAlwaysShowsErrorsFirst() {
+        assertEquals(1.dp, InputBorder.width)
+        assertEquals(InputBorder.None, InputBorder.forState(isActive = false, hasError = false))
+        val active = InputBorder.forState(isActive = true, hasError = false)
+        assertEquals(InputBorder.Active, active)
+        assertEquals(InputBorder.Error, InputBorder.forState(isActive = false, hasError = true))
+        val invalid = InputBorder.forState(isActive = true, hasError = true)
+        assertEquals(InputBorder.Error, invalid)
+        for (palette in listOf(DesignTokens.lightColors, DesignTokens.darkColors)) {
+            assertEquals(palette.ink, active.color(palette))
+            assertEquals(palette.error, invalid.color(palette))
+        }
     }
 
     @Test

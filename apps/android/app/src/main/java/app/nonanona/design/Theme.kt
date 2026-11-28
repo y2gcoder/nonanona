@@ -1,20 +1,19 @@
 package app.nonanona.design
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 
-internal fun designColors(darkTheme: Boolean) = if (darkTheme) DesignTokens.darkColors else DesignTokens.lightColors
-
 private val LocalDesignColors = staticCompositionLocalOf { DesignTokens.lightColors }
 
 internal val MaterialTheme.designColors: DesignTokens.Colors
     @Composable get() = LocalDesignColors.current
 
-internal fun materialColors(colors: DesignTokens.Colors) =
+private fun materialColors(colors: DesignTokens.Colors) =
     with(colors) {
         val fixed = DesignTokens.lightColors
         lightColorScheme(
@@ -88,17 +87,26 @@ object TextRoles {
     val status @Composable get() = MaterialTheme.typography.labelMedium
 }
 
-private val LightColors = materialColors(DesignTokens.lightColors)
-private val DarkColors = materialColors(DesignTokens.darkColors)
+internal data class ThemeColors(
+    val material: ColorScheme,
+    val design: DesignTokens.Colors,
+)
+
+private val LightThemeColors = ThemeColors(materialColors(DesignTokens.lightColors), DesignTokens.lightColors)
+private val DarkThemeColors = ThemeColors(materialColors(DesignTokens.darkColors), DesignTokens.darkColors)
+
+internal fun themeColors(darkTheme: Boolean) = if (darkTheme) DarkThemeColors else LightThemeColors
 
 @Composable
 fun NonanonaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalDesignColors provides designColors(darkTheme)) {
+    // 동적 색(Material You)은 쓰지 않는다. 두 앱의 화면을 같은 기준으로 비교하기 위해서다.
+    val (material, design) = themeColors(darkTheme)
+    CompositionLocalProvider(LocalDesignColors provides design) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = material,
             typography = NonanonaTypography,
             content = content,
         )

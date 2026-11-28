@@ -133,6 +133,7 @@ sealed interface Validation {
 /** 입력 칸의 글자를 기기 밖으로 나갈 수 있는 필드로 바꾼다. 서버(expenses)의 제약과 같은 범위만 받는다(iOS와 같음). */
 object ReviewForm {
     const val DEFAULT_CURRENCY = "JPY"
+    internal val dateYears = 2000..2100
 
     /** 고를 수 있는 통화와 소수 자릿수(ISO 4217). */
     val currencies: List<Pair<String, Int>> = listOf("JPY" to 0, "KRW" to 0, "USD" to 2, "EUR" to 2)
@@ -184,7 +185,7 @@ object ReviewForm {
 
     /**
      * yyyy-MM-dd(또는 yyyy-M-d, 숫자 8자리 yyyyMMdd)이고 달력에 있는 날짜만. 결과는 항상 ASCII yyyy-MM-dd다.
-     * 숫자 자판(구분자 키가 없는 경우)에서는 8자리만 쳐도 된다.
+     * 이전에 저장한 숫자 8자리 날짜도 읽는다.
      */
     fun validDate(raw: String): String? {
         var text = asciiDigits(raw, dateSeparators)
@@ -193,7 +194,7 @@ object ReviewForm {
         val (y, mo, d) = m.destructured
         return try {
             val date = LocalDate.of(y.toInt(), mo.toInt(), d.toInt())
-            if (date.year in 2000..2100) date.toString() else null
+            if (date.year in dateYears) date.toString() else null
         } catch (e: java.time.DateTimeException) {
             null
         }

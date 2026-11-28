@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import java.text.Normalizer
 
 enum class ButtonVariant { Primary, Secondary, Text }
 
@@ -102,7 +103,7 @@ fun SendButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.designColors
-    val description = stringResource(R.string.design_send_description, sender, recipient, amount)
+    val description = sendButtonAccessibilityText(sender, recipient, amount)
     ActionButton(
         text = stringResource(R.string.design_send),
         onClick = onClick,
@@ -116,6 +117,21 @@ fun SendButton(
         style = DesignTypography.chip.copy(fontWeight = FontWeight.ExtraBold),
         descriptionProvided = true,
     )
+}
+
+internal fun sendButtonAccessibilityText(
+    sender: String,
+    recipient: String,
+    amount: String,
+): String {
+    val last = Normalizer.normalize(sender, Normalizer.Form.NFC).lastOrNull()
+    val particle =
+        when {
+            last == null || last !in '가'..'힣' -> "이(가)"
+            (last - '가') % 28 == 0 -> "가"
+            else -> "이"
+        }
+    return "$sender$particle ${recipient}에게 $amount 보내기"
 }
 
 @Composable

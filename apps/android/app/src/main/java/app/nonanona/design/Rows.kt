@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,7 +79,9 @@ fun ExpenseRow(
                     ExpenseAmount(amount, status, statusRole, Modifier.widthIn(max = amountWidth))
                 }
             }
-            supportingContent?.invoke()
+            if (supportingContent != null) {
+                Column(Modifier.padding(start = DesignTokens.Size.categoryIcon + Spacing.m)) { supportingContent() }
+            }
         }
     }
 }
@@ -193,6 +196,7 @@ fun MemberLine(
     ) {
         Text(
             stringResource(R.string.room_members),
+            modifier = Modifier.semantics { heading() },
             color = colors.contentSecondary,
             style = DesignTypography.supporting.copy(fontWeight = FontWeight.Bold),
         )

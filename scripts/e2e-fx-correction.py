@@ -134,12 +134,6 @@ def a_corrections_label(want):
     until(seen, 20, want)
 
 
-def a_open(line):
-    """장부에서 "날짜 · 원래 금액" 줄을 화면 안으로 가져와 그 지출 검토를 연다(지출 줄이 길어 반쯤 보이는 줄도 있다)."""
-    u.tap(reach("room_screen", text=line))
-    u.wait(id="expense_review_screen", timeout=10)
-
-
 def a_back_to_room():
     until(lambda: not u.find(id="expense_review_screen"), 15, "review closes")
     u.wait(id="room_screen", timeout=10)
@@ -190,7 +184,7 @@ def a_x3():
     i = s.a_expense_index("1,500 JPY")
     row = " ".join(u.texts_within(f"expense_{i}"))
     assert "고정 금액 유지를 골랐어요" in row and "예상 금액 13,554원" in row, row
-    a_open("2026-11-06 · 1,000 JPY")
+    s.a_open_expense("1,000 JPY")
     a_compare("9,044원", "2026-11-06 고시 · 100엔당 904.40원", "새 예상 금액 9,049원", "2026-11-06 고시 · 100엔당 904.90원",
               "차이 +5원")
     a_text_is("expense_review_screen", "review_even_summary", "다라 4,525원 · 가나 4,524원 · 합계 9,049원. 남는 1원은 결제자(다라)가 더 부담해요.")
@@ -202,7 +196,7 @@ def a_x3():
 def a_x4():
     s.a_refresh()
     a_corrections_label("환율 정정 결정 필요 2건")
-    a_open("2026-11-04 · 1,500 JPY")
+    s.a_open_expense("1,500 JPY")
     a_compare("13,554원", "2026-11-04 고시 · 100엔당 903.60원", "새 예상 금액 13,568원", "2026-11-04 고시 · 100엔당 904.50원",
               "차이 +14원")
     s.a_shot("android-fxc-repeat")
@@ -211,7 +205,7 @@ def a_x4():
 
 
 def a_x5():
-    a_open("2026-10-20 · 2,000 JPY")
+    s.a_open_expense("2,000 JPY")
     a_text_is("expense_review_screen", "review_fx_pinned_krw", "18,187원")
     a_text_is("expense_review_screen", "review_fx_new_none", "쓸 수 있는 기준환율 고시값이 없어요.")
     assert reach("expense_review_screen", id="review_fx_state").text.startswith("정정 뒤 이 날짜에 쓸 수 있는 기준환율이 없어")

@@ -1,6 +1,7 @@
 package app.nonanona.feature.trip
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -67,7 +69,11 @@ fun PendingInviteCard(
     ) {
         CategoryIcon(ExpenseCategory.Other)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            Text(stringResource(R.string.invite_card_title), style = DesignTypography.rowTitle)
+            Text(
+                stringResource(R.string.invite_card_title),
+                style = DesignTypography.rowTitle,
+                modifier = Modifier.semantics { heading() },
+            )
             Text(
                 stringResource(R.string.invite_card_body),
                 style = TextRoles.supporting,
@@ -142,7 +148,9 @@ fun InviteScreen(
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            illustration?.invoke()
+            if (illustration != null) {
+                Box(Modifier.clearAndSetSemantics {}) { illustration() }
+            }
             Text(
                 stringResource(R.string.invite_heading),
                 style = DesignTypography.heading,

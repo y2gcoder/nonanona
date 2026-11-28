@@ -20,8 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import app.nonanona.design.BottomBar
 import app.nonanona.design.Button
 import app.nonanona.design.ButtonVariant
@@ -108,12 +111,18 @@ fun HomeScreen(
             val latest = state.drafts.firstOrNull()
             if (latest != null) {
                 item {
+                    val title = stringResource(R.string.drafts_section)
                     val saved = stringResource(R.string.status_local_only)
                     SummaryCard(
-                        label = stringResource(R.string.drafts_section),
+                        label = title,
                         amount = pluralStringResource(R.plurals.draft_photo_count, latest.photos.size, latest.photos.size),
                         detail = "$saved · ${latest.createdAtText()}",
-                        modifier = Modifier.padding(Spacing.m).semantics(mergeDescendants = true) { heading() },
+                        modifier =
+                            Modifier.padding(Spacing.m).clearAndSetSemantics {
+                                // 사진 수, 상태, 시각은 바로 아래의 초안 행에서 읽는다.
+                                text = AnnotatedString(title)
+                                heading()
+                            },
                     )
                 }
             } else {

@@ -67,7 +67,7 @@ def ime_type(text):
         time.sleep(0.3)
 
 
-def find(nodes=None, *, id=None, text=None, contains=None, desc=None):
+def find(nodes=None, *, id=None, text=None, contains=None, desc=None, child_text=None):
     nodes = dump() if nodes is None else nodes
     for n in nodes:
         if id and not (n.id == id or n.id.endswith("/" + id)):
@@ -77,6 +77,8 @@ def find(nodes=None, *, id=None, text=None, contains=None, desc=None):
         if contains is not None and contains not in n.text:
             continue
         if desc is not None and n.desc != desc:
+            continue
+        if child_text is not None and child_text not in texts_in_bounds(nodes, n):
             continue
         return n
     return None
@@ -156,7 +158,9 @@ def texts_within(id):
     """Compose의 testTag 노드 안쪽에 그려진 글자들(상태 라벨처럼 글자가 자식 노드에 있는 경우)."""
     nodes = dump()
     box = find(nodes, id=id)
-    if not box:
-        return []
+    return texts_in_bounds(nodes, box) if box else []
+
+
+def texts_in_bounds(nodes, box):
     x1, y1, x2, y2 = box.bounds
     return [n.text for n in nodes if n.text and x1 <= n.bounds[0] and n.bounds[2] <= x2 and y1 <= n.bounds[1] and n.bounds[3] <= y2]

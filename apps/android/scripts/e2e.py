@@ -118,7 +118,8 @@ def capture_core_screen_variants():
         time.sleep(2.5)
         demo_status_bar(True)
         time.sleep(1)
-        assert u.find(id="pending_invite_card"), "state survives font scale change"
+        if not u.find(id="pending_invite_card"):
+            u.scroll_to(id="pending_invite_open")  # 큰 글자에서는 초대가 초안 목록 아래에 있을 수 있다.
         shot("android-home-large-text")
     finally:
         u.sh("settings put system font_scale 1.0")
@@ -167,7 +168,7 @@ def invite_failures_recover():
     u.back()
     u.wait(id="pending_invite_card", timeout=15)
     assert u.texts_within("account_status") == ["로그인 안 됨"] and u.find(id="draft_row")
-    u.tap(u.wait(id="pending_invite_open"))
+    u.tap(u.scroll_to(id="pending_invite_open"))
     u.tap(u.wait(id="invite_primary"))
     u.tap(u.wait(id="login_google", timeout=15))
     u.wait(id="room_status", timeout=20)
@@ -234,7 +235,7 @@ def main():
     capture_core_screen_variants()
 
     # 5) 테스트 로그인 → 초대받은 여행방.
-    u.tap(u.wait(id="pending_invite_open"))
+    u.tap(u.scroll_to(id="pending_invite_open"))
     u.tap(u.wait(id="invite_primary"))
     u.tap(u.wait(id="login_google", timeout=15))
     u.wait(id="room_status", timeout=20)

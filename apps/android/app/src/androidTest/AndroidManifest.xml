@@ -3,4 +3,7 @@
     <instrumentation
         android:name="app.nonanona.ItemRetranslationInstrumentation"
         android:targetPackage="app.nonanona" />
+    <instrumentation
+        android:name="app.nonanona.SectionHeadingsInstrumentation"
+        android:targetPackage="app.nonanona" />
 </manifest>

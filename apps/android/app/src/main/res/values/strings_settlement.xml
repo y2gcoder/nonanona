@@ -25,6 +25,9 @@
     <string name="room_finalized">정산 확정됨</string>
     <string name="room_pending">확인 필요 %1$d건</string>
     <string name="room_expenses">지출</string>
+    <plurals name="room_expense_count">
+        <item quantity="other">%1$d건</item>
+    </plurals>
     <string name="room_expenses_empty">아직 올라온 지출이 없어요.</string>
     <string name="room_expenses_host_hint">지출을 눌러 결제자·원화·부담을 확인하고 포함하거나 보류해 주세요.</string>
     <string name="room_open_preview">송금표 미리보기</string>

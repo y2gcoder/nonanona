@@ -166,7 +166,10 @@ fun LazyListScope.tripListItems(
         Text(
             stringResource(R.string.trips_section),
             style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
+            modifier =
+                Modifier
+                    .padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs)
+                    .semantics { heading() },
         )
     }
     if (trips.isEmpty()) {
@@ -299,11 +302,22 @@ fun RoomLedgerScreen(
                     Modifier.padding(horizontal = Spacing.m),
                     verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                 ) {
-                    Text(
-                        stringResource(R.string.room_expenses),
-                        style = DesignTypography.sectionTitle,
-                        modifier = Modifier.semantics { heading() },
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.m, Alignment.Start),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.room_expenses),
+                            style = DesignTypography.sectionTitle,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        Text(
+                            pluralStringResource(R.plurals.room_expense_count, ledger.expenses.size, ledger.expenses.size),
+                            style = TextRoles.supporting,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (ledger.expenses.isEmpty()) {
                         Text(stringResource(R.string.room_expenses_empty), style = TextRoles.supporting)
                     }

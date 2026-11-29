@@ -183,11 +183,13 @@ def hide_keyboard():
 def reach(screen, **query):
     """화면(screen) 목록 안에서 위아래로 넘겨 가리지 않는 자리로 가져온다."""
     hide_keyboard()
+    # 장부 목록의 범위는 상단 막대 아래에서 시작한다. 위쪽 경계에 잘린 항목만 제외한다.
+    top_inset = 1 if screen == "room_screen" else 150
     for direction in [1] * 8 + [-1] * 16:
         nodes = u.dump()
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
-        top = box.bounds[1] + 150 if box else 0
+        top = box.bounds[1] + top_inset if box else 0
         bottom = box.bounds[3] - 20 if box else 10**6
         if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
             return hit

@@ -879,6 +879,7 @@ struct SettlementView: View {
         ProgressView()
       }
     }
+    .id(final?.id)
     .refreshable { await onRefresh() }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if final == nil, let preview, ledger?.isHost == true {

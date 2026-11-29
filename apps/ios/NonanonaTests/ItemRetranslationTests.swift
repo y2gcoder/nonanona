@@ -62,6 +62,8 @@ struct ItemRetranslationTests {
         (0, "さくら食堂", 0.05), (1, "TEL 03-5550-0101", 0.12), (2, "2026年11月3日 12:41", 0.17),
         (3, "日替わり定食  980円", 0.3), (4, "緑茶  300円", 0.35), (5, "小計 1,280円", 0.4),
         (6, "消費税等 128円", 0.45), (7, "合計 1,408円", 0.5), (8, "カード番号 **** 4821", 0.55),
+        // 값이 없는 번호 라벨로 검토 필요 상태를 만든다. 재번역 상태 시험에서 Vision 재검사를 돌리지 않는다.
+        (9, "承認番号", 0.8),
       ]
       return OCRResult(
         pixelWidth: 1000, pixelHeight: 1000,
@@ -476,7 +478,7 @@ struct ItemRetranslationTests {
     #expect(try await launch.stored()?.state == .requested)
     translator.release([line.originalName: "오늘의 정식"])
     try await until("결과가 와야") { launch.session?.phase == .results }
-    #expect(launch.session?.canClose == true)
+    try await until("결과 저장이 끝나 닫을 수 있어야") { launch.session?.canClose == true }
     launch.model.close(launch.target)
     try await until("닫혀야") { launch.session == nil }
     #expect(try await launch.stored() == nil)

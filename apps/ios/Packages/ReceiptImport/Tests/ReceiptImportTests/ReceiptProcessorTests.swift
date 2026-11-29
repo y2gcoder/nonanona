@@ -101,38 +101,37 @@ private func overlappingNamePNG() throws -> Data {
   return data as Data
 }
 
-/// 정답의 줄 위치로 만든 결정적 OCR 대역. 호출을 세고, 정한 호출부터 풀어 줄 때까지 붙잡아 둘 수 있다.
+/// 정답의 줄 위치로 만든 결정적 OCR 대역. 호출을 세고, 지정한 사진을 풀어 줄 때까지 붙잡아 둘 수 있다.
 private final class TruthRecognizer: ReceiptRecognizer, @unchecked Sendable {
   private let lock = NSLock()
-  private let holdFromCall: Int?
+  private let heldPhotos: Set<String>
   private var released = false
   private(set) var calls: [String] = []
 
-  init(holdFromCall: Int? = nil) { self.holdFromCall = holdFromCall }
+  init(heldPhotos: Set<String> = []) { self.heldPhotos = heldPhotos }
 
   func release() { lock.withLock { released = true } }
 
   func recognize(_ url: URL) throws -> OCRResult {
-    let count = lock.withLock {
-      calls.append(url.lastPathComponent)
-      return calls.count
-    }
-    if let holdFromCall, count >= holdFromCall {
+    let file = url.lastPathComponent
+    lock.withLock { calls.append(file) }
+    if heldPhotos.contains(file) {
       while !lock.withLock({ released }) { Thread.sleep(forTimeInterval: 0.01) }
       throw ProcessingFailure.recognitionError
     }
     let data = try Data(contentsOf: url)
     let t = truths.first { (try? Data(contentsOf: fixtures.appending(path: $0.file))) == data }!
     if t.unreadable { return OCRResult(pixelWidth: t.width, pixelHeight: t.height, lines: []) }
-    return OCRResult(
-      pixelWidth: t.width, pixelHeight: t.height,
-      lines: t.lines.enumerated().map { i, line in
-        let w = Double(t.width)
-        let h = Double(t.height)
-        return OCRLine(
-          id: i, text: line.text, x: Double(line.rect[0]) / w, y: Double(line.rect[1]) / h,
-          width: Double(line.rect[2] - line.rect[0]) / w, height: Double(line.rect[3] - line.rect[1]) / h)
-      })
+    let lines = t.lines.enumerated().map { i, line in
+      let w = Double(t.width)
+      let h = Double(t.height)
+      return OCRLine(
+        id: i, text: line.text, x: Double(line.rect[0]) / w, y: Double(line.rect[1]) / h,
+        width: Double(line.rect[2] - line.rect[0]) / w, height: Double(line.rect[3] - line.rect[1]) / h)
+    }
+    // 값 없는 번호 라벨은 검토 필요로 분류된다. 대기열 복구·전송 경계 시험에서 사본의 실제 Vision 재검사를 피한다.
+    let unpairedLabel = OCRLine(id: lines.count, text: "承認番号", x: 0.85, y: 0.02, width: 0.12, height: 0.01)
+    return OCRResult(pixelWidth: t.width, pixelHeight: t.height, lines: lines + [unpairedLabel])
   }
 }
 
@@ -161,6 +160,7 @@ private func waitUntil(_ timeout: Duration = .seconds(60), _ condition: () async
     try await Task.sleep(for: .milliseconds(20))
   }
   Issue.record("timed out")
+  throw CancellationError()
 }
 
 struct ReceiptProcessorTests {
@@ -325,15 +325,23 @@ struct ReceiptProcessorTests {
     let root = tempRoot()
     let store = ReceiptDraftStore(root: root)
     let draft = try store.create(source: .share, photos: truths.map(photo))
-    let first = TruthRecognizer(holdFromCall: 5)
+    let first = TruthRecognizer(heldPhotos: Set(draft.photoFileNames.dropFirst(4)))
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: first)
     let run = Task { await processor.run() }
-    try await waitUntil {
-      let m = try? store.loadProcessing(draft.id)
-      return m?.items.filter { $0.state == .ready }.count == 4 && m?.items.filter { $0.state == .processing }.count == 2
-    }
     let copy = tempRoot()
-    try FileManager.default.copyItem(at: root, to: copy)
+    do {
+      try await waitUntil {
+        let m = try? store.loadProcessing(draft.id)
+        return m?.items.filter { $0.state == .ready }.count == 4
+          && m?.items.filter { $0.state == .processing }.count == 2
+      }
+      try FileManager.default.copyItem(at: root, to: copy)
+    } catch {
+      run.cancel()
+      first.release()
+      await run.value
+      throw error
+    }
     first.release()
     await run.value
 

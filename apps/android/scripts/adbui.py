@@ -23,6 +23,7 @@ class Node:
         self.text = e.get("text", "")
         self.id = e.get("resource-id", "")
         self.desc = e.get("content-desc", "")
+        self.class_name = e.get("class", "")
         self.enabled = e.get("enabled") == "true"
         self.checked = e.get("checked") == "true"
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", e.get("bounds", "[0,0][0,0]")))

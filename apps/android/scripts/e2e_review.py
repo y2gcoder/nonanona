@@ -238,7 +238,7 @@ def main():
     until(lambda: title() == f"사진 {failed_position}", 10, "failed photo opens")
     assert texts("review_status") == "읽지 못함"
     assert not u.find(id="review_confirm_next").enabled, "값이 없으면 확인할 수 없다"
-    assert reach("review_screen", id="review_date_problem"), "왜 확인할 수 없는지 보인다"
+    assert reach("review_screen", text="영수증에 적힌 날짜를 골라 주세요."), "왜 확인할 수 없는지 보인다"
     type_into("review_merchant", MERCHANT, ime=True)
     type_into("review_amount", "1760", ime=True)
     hide_keyboard()
@@ -246,10 +246,31 @@ def main():
     until(lambda: texts("review_status") in ("대기 중", "읽는 중"), 10, "retrying")
     base.shot("android-review-retrying")
     until(lambda: texts("review_status") == "읽지 못함", 60, "failed again")
-    assert reach("review_screen", id="review_amount").text == "1760", "다시 읽기를 지나도 입력이 남는다"
-    # 날짜 칸은 숫자 자판이다. 구분자 키 없이 숫자 8자리를 화면 자판으로 치면 2026-11-08로 받는다.
-    type_into("review_date", "20261108", ime=True)
-    assert not u.find(id="review_date_problem"), "숫자 8자리 날짜를 받아야 한다"
+    amount_field = reach("review_screen", id="review_amount")
+    assert amount_field.class_name == "android.widget.EditText" and not amount_field.desc
+    assert amount_field.text == "1760", "다시 읽기를 지나도 편집기에서 입력값을 읽을 수 있다"
+    assert "금액" in texts("review_amount"), "편집기 장식 안에 라벨도 있다"
+
+    # 열린 달력의 입력 모드에서 고정 날짜를 넣는다. 실행하는 달에 상관없이 같은 날을 확인한다(en-US 에뮬레이터).
+    u.tap(reach("review_screen", id="review_date"))
+    u.tap(u.wait(desc="Switch to text input mode"))
+    date_editor = until(
+        lambda: next((n for n in u.dump() if n.class_name == "android.widget.EditText"), None),
+        10, "date picker editor",
+    )
+    u.tap(date_editor)
+    u.sh("input text 11082026")
+    hide_keyboard()
+    date_confirm = u.wait(text="확인")
+    assert date_confirm.enabled, "달력이 고른 날짜를 확인할 수 있다"
+    u.tap(date_confirm)
+    assert "2026-11-08" in texts("review_date")
+    assert not u.find(text="영수증에 적힌 날짜를 골라 주세요.")
+
+    for code in ("USD", "JPY"):
+        u.tap(reach("review_screen", id="review_currency"))
+        u.tap(u.wait(text=code))
+        assert code in texts("review_currency")
     hide_keyboard()
     base.shot("android-review-manual-entry")
     nxt = confirm_next()
@@ -360,6 +381,15 @@ def main():
     u.sh("settings put system font_scale 2.0")
     adaptive.settle()
     assert title() == f"사진 {typed}"
+    reach("review_screen", id="review_merchant")
+    nodes = u.dump()
+    merchant = u.find(nodes, id="review_merchant")
+    date_field = u.find(nodes, id="review_date_field")
+    date_button = u.find(nodes, id="review_date")
+    assert merchant and date_field and date_button, "큰 글자에서 가게와 날짜 칸이 함께 보인다"
+    # 날짜 입력 틀은 위 라벨부터 시작한다.
+    assert merchant.bounds[3] <= date_field.bounds[1] < date_button.bounds[1], "날짜 라벨이 가게 상자와 겹치지 않는다"
+    adaptive.shot("android-review-large-text-date")
     assert reach("review_screen", id="review_amount").text == "999"
     assert reach("review_screen", id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]
     assert u.find(id="review_confirm_next").enabled

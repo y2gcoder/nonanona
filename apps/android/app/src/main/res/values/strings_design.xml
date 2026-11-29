@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="design_send">보내기</string>
-    <string name="design_send_description">보내는 사람 %1$s, 받는 사람 %2$s, %3$s 보내기</string>
+    <string name="design_choose_date">날짜 선택</string>
+    <string name="design_choose_currency">통화 선택</string>
+    <string name="design_picker_confirm">확인</string>
+    <string name="design_picker_cancel">취소</string>
 </resources>

@@ -37,12 +37,15 @@ enum DesignTokens {
     static let onInk = adaptive(light: rgb(0xFFFFFF), dark: rgb(0x101418))
     static let onMask = adaptive(light: rgb(0xFFFFFF), dark: rgb(0xFFFFFF))
     static let onPress = adaptive(light: rgb(0x191F28), dark: rgb(0x191F28))
+    static let onSettlementSummary = adaptive(light: rgb(0x1D2B45), dark: rgb(0x1D2B45))
+    static let onSettlementSummarySoft = adaptive(light: rgb(0x344A61), dark: rgb(0x344A61))
     static let planeWing = adaptive(light: rgb(0xD6ECFD), dark: rgb(0xD6ECFD))
     static let positive = adaptive(light: rgb(0x15803D), dark: rgb(0x4ADE80))
     static let positiveSoft = adaptive(light: rgb(0xE7F6EC), dark: rgb(0x143022))
     static let press = adaptive(light: rgb(0xD0FD5C), dark: rgb(0xD0FD5C))
-    static let pressEdge = adaptive(light: rgb(0x191F28, alpha: 0.14), dark: rgb(0x000000, alpha: 0.3))
     static let scrim = adaptive(light: rgb(0x191F28, alpha: 0.42), dark: rgb(0x000000, alpha: 0.6))
+    static let settlementSummary = adaptive(light: rgb(0xA8DBFF), dark: rgb(0x80BFF0))
+    static let settlementSummaryChip = adaptive(light: rgb(0xEAF6FF), dark: rgb(0xEAF6FF))
     static let sky = adaptive(light: rgb(0x4FB0F5), dark: rgb(0x4FB0F5))
 
     private static func adaptive(light: UIColor, dark: UIColor) -> Color {

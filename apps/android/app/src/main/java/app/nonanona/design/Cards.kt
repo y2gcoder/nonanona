@@ -36,19 +36,23 @@ fun SummaryCard(
     detail: String? = null,
     emphasizesDetail: Boolean = false,
     status: String? = null,
+    settlement: Boolean = false,
     illustration: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.designColors
+    val fill = if (settlement) colors.settlementSummary else colors.brand
+    val foreground = if (settlement) colors.onSettlementSummary else colors.onBrand
+    val supporting = if (settlement) colors.onSettlementSummarySoft else colors.onBrandSoft
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = colors.brand,
-        contentColor = colors.onBrand,
+        color = fill,
+        contentColor = foreground,
         shape = RoundedCornerShape(DesignTokens.Radius.radiusXl),
     ) {
         BoxWithConstraints(Modifier.padding(Spacing.m)) {
             val fitsDecoration = maxWidth >= 280.dp && LocalDensity.current.fontScale < 1.5f
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Text(label, style = DesignTypography.supporting, color = colors.onBrandSoft)
+                Text(label, style = DesignTypography.supporting, color = supporting)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -63,13 +67,13 @@ fun SummaryCard(
                     Text(
                         it,
                         style = if (emphasizesDetail) DesignTypography.bodyStrong else DesignTypography.body,
-                        color = if (emphasizesDetail) colors.onBrand else colors.onBrandSoft,
+                        color = if (emphasizesDetail) foreground else supporting,
                     )
                 }
                 status?.let {
                     Surface(
-                        color = colors.onBrandSoft,
-                        contentColor = colors.brand,
+                        color = if (settlement) colors.settlementSummaryChip else supporting,
+                        contentColor = if (settlement) foreground else fill,
                         shape = RoundedCornerShape(DesignTokens.Radius.radiusS),
                     ) {
                         Text(
@@ -86,7 +90,8 @@ fun SummaryCard(
 
 // 디자인 시안의 장식용 비행기. Canvas에는 접근성 이름을 붙이지 않는다.
 @Composable
-private fun PlaneFriend(colors: DesignTokens.Colors) {
+internal fun PlaneFriend() {
+    val colors = MaterialTheme.designColors
     Canvas(Modifier.size(width = 96.dp, height = 68.dp)) {
         withTransform({ scale(size.width / 136f, size.height / 96f, pivot = Offset.Zero) }) {
             drawPath(PlaneFarWing, colors.planeWing)
@@ -147,7 +152,7 @@ internal fun SummaryCardPreview() {
             amount = "519,551원",
             detail = "확인 필요 1건 · 보류 1건",
             status = "미리보기 · 아직 확정 전",
-            illustration = { PlaneFriend(MaterialTheme.designColors) },
+            illustration = { PlaneFriend() },
         )
     }
 }

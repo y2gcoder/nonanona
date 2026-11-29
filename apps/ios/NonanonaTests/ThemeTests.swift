@@ -17,6 +17,8 @@ struct ThemeTests {
 
   @Test(arguments: [
     ("brand", Palette.brand, UInt32(0x1769B8), UInt32(0x1B5FA3)),
+    ("settlementSummary", Palette.settlementSummary, 0xA8DBFF, 0x80BFF0),
+    ("onSettlementSummary", Palette.onSettlementSummary, 0x1D2B45, 0x1D2B45),
     ("press", Palette.press, 0xD0FD5C, 0xD0FD5C),
     ("onPress", Palette.onPress, 0x191F28, 0x191F28),
     ("ink", Palette.ink, 0x1D2B45, 0xC9D6EE),

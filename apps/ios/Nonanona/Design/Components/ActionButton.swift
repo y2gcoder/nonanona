@@ -25,7 +25,9 @@ struct ActionButtonStyle: ButtonStyle {
         .padding(.horizontal, Spacing.m)
         .frame(maxWidth: .infinity, minHeight: Size.buttonHeight)
         .background(isEnabled ? (kind == .primary ? Palette.press : Palette.container) : Palette.background, in: shape)
-        .overlay { shape.strokeBorder(edge, lineWidth: 1) }
+        .overlay {
+          if !isEnabled { shape.strokeBorder(Palette.line, lineWidth: 1) }
+        }
         .contentShape(shape)
         .opacity(configuration.isPressed ? 0.8 : 1)
     case .text:
@@ -36,11 +38,6 @@ struct ActionButtonStyle: ButtonStyle {
         .contentShape(.rect)
         .opacity(configuration.isPressed ? 0.6 : 1)
     }
-  }
-
-  private var edge: Color {
-    if !isEnabled { return Palette.line }
-    return kind == .primary ? Palette.pressEdge : .clear
   }
 }
 

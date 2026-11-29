@@ -49,7 +49,7 @@ fun Button(
     val (fill, foreground, edge) =
         when {
             !enabled -> Triple(colors.background, colors.contentSecondary, colors.line)
-            variant == ButtonVariant.Primary -> Triple(colors.press, colors.onPress, colors.pressEdge)
+            variant == ButtonVariant.Primary -> Triple(colors.press, colors.onPress, null)
             variant == ButtonVariant.Secondary -> Triple(colors.container, colors.content, null)
             else -> Triple(Color.Transparent, colors.ink, null)
         }
@@ -111,7 +111,7 @@ fun SendButton(
         enabled = true,
         fill = colors.press,
         foreground = colors.onPress,
-        edge = colors.pressEdge,
+        edge = null,
         minHeight = DesignTokens.Size.touchMin,
         radius = DesignTokens.Radius.radiusPill,
         style = DesignTypography.chip.copy(fontWeight = FontWeight.ExtraBold),

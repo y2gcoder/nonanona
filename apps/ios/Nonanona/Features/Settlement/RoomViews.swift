@@ -881,6 +881,10 @@ struct SettlementView: View {
     }
     .id(final?.id)
     .refreshable { await onRefresh() }
+    .adaptiveContentMargins()
+    .navigationTitle(final == nil ? "송금표 미리보기" : "확정된 송금표")
+    .navigationBarTitleDisplayMode(.inline)
+    .accessibilityIdentifier("settlement-screen")
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if final == nil, let preview, ledger?.isHost == true {
         BottomBar(note: "확정하면 이 송금표가 고정되고 지출을 더하거나 고칠 수 없어요.") {
@@ -890,10 +894,6 @@ struct SettlementView: View {
         }
       }
     }
-    .adaptiveContentMargins()
-    .navigationTitle(final == nil ? "송금표 미리보기" : "확정된 송금표")
-    .navigationBarTitleDisplayMode(.inline)
-    .accessibilityIdentifier("settlement-screen")
   }
 
   private func settlementSummary(total: Int) -> some View {

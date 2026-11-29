@@ -15,6 +15,8 @@ class DesignFoundationTest {
     fun materialRolesUseTheActivePalette() {
         for (darkTheme in listOf(false, true)) {
             val (scheme, tokens) = themeColors(darkTheme)
+            assertEquals(if (darkTheme) Color(0xFF80BFF0) else Color(0xFFA8DBFF), tokens.settlementSummary)
+            assertEquals(Color(0xFF1D2B45), tokens.onSettlementSummary)
             assertEquals(tokens.background, scheme.surface)
             assertEquals(tokens.ink, scheme.primary)
             assertEquals(tokens.onInk, scheme.onPrimary)

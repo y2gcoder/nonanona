@@ -867,8 +867,10 @@ struct SettlementView: View {
   var body: some View {
     List {
       if let final {
+        settlementSummary(total: final.includedTotalKRW)
         finalSections(final)
       } else if let preview, let ledger {
+        settlementSummary(total: preview.includedTotalKRW)
         previewSections(preview, ledger)
       } else if case .failed(let failure) = state {
         Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
@@ -877,11 +879,33 @@ struct SettlementView: View {
         ProgressView()
       }
     }
+    .id(final?.id)
     .refreshable { await onRefresh() }
     .adaptiveContentMargins()
     .navigationTitle(final == nil ? "송금표 미리보기" : "확정된 송금표")
     .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("settlement-screen")
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if final == nil, let preview, ledger?.isHost == true {
+        BottomBar(note: "확정하면 이 송금표가 고정되고 지출을 더하거나 고칠 수 없어요.") {
+          Button(state == .finalizing ? "확정하는 중…" : "정산 확정", action: onFinalize)
+            .disabled(!preview.ready || state == .finalizing)
+            .accessibilityIdentifier("settlement-finalize")
+        }
+      }
+    }
+  }
+
+  private func settlementSummary(total: Int) -> some View {
+    SummaryCard(label: "함께 쓴 돈", amount: Won.text(total), settlement: true) {
+      Image(systemName: "airplane")
+        .font(.system(size: 32, weight: .semibold))
+        .foregroundStyle(Palette.onSettlementSummarySoft)
+    }
+    .accessibilityIdentifier("settlement-total")
+    .listRowBackground(Color.clear)
+    .listRowSeparator(.hidden)
+    .listRowInsets(EdgeInsets(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m))
   }
 
   @ViewBuilder private func previewSections(_ preview: SettlementPreview, _ ledger: RoomLedger) -> some View {
@@ -908,7 +932,7 @@ struct SettlementView: View {
     .listRowBackground(Color.clear)
     .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
     correctionSection(preview.fxCorrectionIDs, ledger)
-    transfersSection(preview.transfers, total: preview.includedTotalKRW, estimated: preview.estimatedTotalKRW) {
+    transfersSection(preview.transfers, estimated: preview.estimatedTotalKRW) {
       ledger.name(of: $0)
     }
     conversionSection(
@@ -920,18 +944,7 @@ struct SettlementView: View {
     excludedSection(preview.excluded) { id in
       ledger.expenses.first { $0.id == id }.map { ($0.merchant, $0.date, Won.original($0.amountMinor, $0.currency)) }
     }
-    if ledger.isHost {
-      Section {
-        Button(state == .finalizing ? "확정하는 중…" : "정산 확정", action: onFinalize)
-          .buttonStyle(.primaryAction)
-          .disabled(!preview.ready || state == .finalizing)
-          .accessibilityIdentifier("settlement-finalize")
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-      } footer: {
-        Text("확정하면 이 송금표가 고정되고 지출을 더하거나 고칠 수 없어요.").textRole(.supporting)
-      }
-    } else {
+    if !ledger.isHost {
       Section {
         Text("방장이 확정하면 이 송금표가 고정돼요.").textRole(.supporting)
       }
@@ -993,7 +1006,7 @@ struct SettlementView: View {
     }
     .listRowBackground(Color.clear)
     .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
-    transfersSection(final.transfers, total: final.includedTotalKRW, estimated: final.estimatedTotalKRW) {
+    transfersSection(final.transfers, estimated: final.estimatedTotalKRW) {
       final.name(of: $0)
     }
     conversionSection(
@@ -1052,7 +1065,7 @@ struct SettlementView: View {
   }
 
   @ViewBuilder private func transfersSection(
-    _ transfers: [Transfer], total: Int, estimated: Int, name: @escaping (MemberID) -> String
+    _ transfers: [Transfer], estimated: Int, name: @escaping (MemberID) -> String
   ) -> some View {
     Section {
       if transfers.isEmpty {
@@ -1067,13 +1080,6 @@ struct SettlementView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("transfer-\(index + 1)")
       }
-      HStack {
-        Text("함께 쓴 돈").textRole(.supporting)
-        Spacer()
-        Text(Won.text(total)).textRole(.supporting).monospacedDigit()
-      }
-      .accessibilityElement(children: .combine)
-      .accessibilityIdentifier("settlement-total")
       if estimated > 0 {
         HStack {
           Text("이 중 예상 금액(기준환율)").textRole(.supporting)

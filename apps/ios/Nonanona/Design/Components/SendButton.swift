@@ -15,7 +15,6 @@ struct SendButton: View {
         .padding(.horizontal, Spacing.m)
         .frame(minHeight: Size.touchMin)
         .background(Palette.press, in: .capsule)
-        .overlay { Capsule().strokeBorder(Palette.pressEdge, lineWidth: 1) }
         .contentShape(.capsule)
     }
     .buttonStyle(.plain)

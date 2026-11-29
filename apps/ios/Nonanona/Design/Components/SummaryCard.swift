@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 화면 맨 위의 진한 하늘 요약 카드. 화면당 한 장, 핵심 금액 하나를 흰 글자로 크게 보여 준다.
+/// 화면 맨 위에서 핵심 금액 하나를 크게 보여 주는 요약 카드.
 /// 금액이 확정 전 예상값을 포함하면 `label`이나 `detail`에 "예상 포함"을 글자로 쓴다.
 struct SummaryCard<Artwork: View>: View {
   let label: String
@@ -10,16 +10,21 @@ struct SummaryCard<Artwork: View>: View {
   var emphasizesDetail = false
   /// 카드 안 상태 칩: "미리보기 · 아직 확정 전".
   var status: String?
+  var settlement = false
   /// 오른쪽 위 그림 자리(폭 약 96, 비행기 친구). 꾸밈이라 화면 읽기에서 숨기고, 아주 큰 글자에서는 빼서 금액 자리를 넓힌다.
   @ViewBuilder var artwork: Artwork
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+  private var fill: Color { settlement ? Palette.settlementSummary : Palette.brand }
+  private var foreground: Color { settlement ? Palette.onSettlementSummary : Palette.onBrand }
+  private var supporting: Color { settlement ? Palette.onSettlementSummarySoft : Palette.onBrandSoft }
+
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.xs) {
-      Text(label).textRole(.supporting).foregroundStyle(Palette.onBrandSoft)
+      Text(label).textRole(.supporting).foregroundStyle(supporting)
       HStack(alignment: .top, spacing: Spacing.s) {
-        Text(amount).textRole(.amountHero).foregroundStyle(Palette.onBrand)
+        Text(amount).textRole(.amountHero).foregroundStyle(foreground)
         Spacer(minLength: 0)
         if !dynamicTypeSize.isAccessibilitySize {
           artwork.frame(maxWidth: 96).accessibilityHidden(true)
@@ -28,28 +33,34 @@ struct SummaryCard<Artwork: View>: View {
       if let detail {
         Text(detail)
           .textRole(emphasizesDetail ? .bodyStrong : .body)
-          .foregroundStyle(emphasizesDetail ? Palette.onBrand : Palette.onBrandSoft)
+          .foregroundStyle(emphasizesDetail ? foreground : supporting)
       }
       if let status {
         Text(status)
           .textRole(.status)
-          .foregroundStyle(Palette.brand)
+          .foregroundStyle(settlement ? foreground : fill)
           .padding(.horizontal, Spacing.s)
           .padding(.vertical, Spacing.xs)
-          .background(Palette.onBrandSoft, in: .rect(cornerRadius: Radius.radiusS))
+          .background(settlement ? Palette.settlementSummaryChip : supporting, in: .rect(cornerRadius: Radius.radiusS))
           .padding(.top, Spacing.xs)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Spacing.m)
-    .background(Palette.brand, in: .rect(cornerRadius: Radius.radiusXl))
+    .background(fill, in: .rect(cornerRadius: Radius.radiusXl))
     .accessibilityElement(children: .combine)
   }
 }
 
 extension SummaryCard where Artwork == EmptyView {
-  init(label: String, amount: String, detail: String? = nil, emphasizesDetail: Bool = false, status: String? = nil) {
-    self.init(label: label, amount: amount, detail: detail, emphasizesDetail: emphasizesDetail, status: status) {
+  init(
+    label: String, amount: String, detail: String? = nil, emphasizesDetail: Bool = false, status: String? = nil,
+    settlement: Bool = false
+  ) {
+    self.init(
+      label: label, amount: amount, detail: detail, emphasizesDetail: emphasizesDetail, status: status,
+      settlement: settlement
+    ) {
       EmptyView()
     }
   }

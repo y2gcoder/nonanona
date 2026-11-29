@@ -241,7 +241,7 @@ def a_install():
         u.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/NonanonaSettle/{name}")
     a_launch()
     account = "host" if HOST_PLATFORM == "android" else "member"
-    abase.run_as(f'printf "localAccount={account}\\n" > files/debug-processing.properties')
+    abase.run_as(f'mkdir -p files && printf "localAccount={account}\\n" > files/debug-processing.properties')
     u.sh(f"am force-stop {PKG}")
     a_launch()
 

@@ -7,6 +7,7 @@ import UIKit
 
 /// 흰 바탕 목록은 `Section` 머리를 쓰지 않는다. 화면 읽기가 실제로 받는 접근성 요소에서
 /// 섹션 제목이 제목 특성을 갖는지, 합쳐 읽는 지출 행이 제목 → 금액·상태 → 근거 순서인지 본다.
+@Suite(.serialized)
 @MainActor
 struct ListAccessibilityTests {
   private static let host = LedgerMember(id: MemberID(value: "h"), displayName: "다라", isHost: true)
@@ -24,7 +25,10 @@ struct ListAccessibilityTests {
     ])
 
   @Test func ledgerSectionTitlesAreHeaders() async throws {
-    let nodes = try await accessibilityNodes {
+    let nodes = try await accessibilityNodes(until: { nodes in
+      let labels = nodes.map(\.label)
+      return labels.contains("일행") && labels.contains("지출")
+    }) {
       NavigationStack {
         RoomLedgerView(
           ledger: Self.ledger, localDraftCount: 0, loading: false, failure: nil, onReview: { _ in },
@@ -38,22 +42,24 @@ struct ListAccessibilityTests {
 
   @Test func tripListTitleIsHeader() async throws {
     let trip = TripSummary(id: TripID(value: "t"), name: "가상 여행", isHost: true, isFinalized: false)
-    let nodes = try await accessibilityNodes {
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label == "여행방" } }) {
       List { TripListSection(trips: [trip], failure: nil, onOpen: { _ in }) }.plainDesignList()
     }
     #expect(nodes.contains { $0.label == "여행방" && $0.traits.contains(.header) }, "\(nodes.map(\.label))")
   }
 
   @Test func expenseRowReadsAmountAndStatusBeforePayerAndShares() async throws {
-    let nodes = try await accessibilityNodes {
+    let title = "가상 라멘"
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix(title) } }) {
       NavigationStack {
         RoomLedgerView(
           ledger: Self.ledger, localDraftCount: 0, loading: false, failure: nil, onReview: { _ in },
           onSettlement: {}, onRefresh: {})
       }
     }
-    let row = try #require(nodes.first { $0.label.hasPrefix("가상 라멘") }, "\(nodes.map(\.label))").label
-    let order = ["가상 라멘", "3,500 JPY", "포함", "2026-11-08", "결제 다라", "부담 다라"].map {
+    let row = try #require(nodes.first { $0.label.hasPrefix(title) }, "\(nodes.map(\.label))").label
+    let amount = 3500.formatted(.number.grouping(.automatic))
+    let order = [title, "\(amount) JPY", "포함", "2026-11-08", "결제 다라", "부담 다라"].map {
       row.range(of: $0)?.lowerBound
     }
     #expect(!order.contains(nil), "\(row)")
@@ -69,7 +75,10 @@ struct AccessibilityNode {
 /// 창에 띄운 SwiftUI 화면에서 화면 읽기가 받는 접근성 요소를 모은다.
 /// SwiftUI는 보조 기술이 켜졌을 때만 접근성 요소를 만든다. 테스트 프로세스에서 앱 접근성을 켠다.
 @MainActor
-func accessibilityNodes(@ViewBuilder _ content: () -> some View) async throws -> [AccessibilityNode] {
+private func accessibilityNodes(
+  until isReady: ([AccessibilityNode]) -> Bool,
+  @ViewBuilder _ content: () -> some View
+) async throws -> [AccessibilityNode] {
   try enableApplicationAccessibility()
   let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
   window.rootViewController = UIHostingController(rootView: content().nonanonaTheme())
@@ -80,7 +89,7 @@ func accessibilityNodes(@ViewBuilder _ content: () -> some View) async throws ->
     try await Task.sleep(for: .milliseconds(100))
     window.layoutIfNeeded()
     nodes = collect(window)
-    if !nodes.isEmpty { break }
+    if isReady(nodes) { break }
   }
   return nodes
 }

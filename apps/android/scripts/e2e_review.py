@@ -381,6 +381,9 @@ def main():
     u.sh("settings put system font_scale 2.0")
     adaptive.settle()
     assert title() == f"사진 {typed}"
+    reach("review_screen", id="review_merchant")
+    assert u.find(id="review_date"), "큰 글자에서 가게와 날짜 칸이 함께 보인다"
+    adaptive.shot("android-review-large-text-date")
     assert reach("review_screen", id="review_amount").text == "999"
     assert reach("review_screen", id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]
     assert u.find(id="review_confirm_next").enabled

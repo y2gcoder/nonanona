@@ -382,7 +382,13 @@ def main():
     adaptive.settle()
     assert title() == f"사진 {typed}"
     reach("review_screen", id="review_merchant")
-    assert u.find(id="review_date"), "큰 글자에서 가게와 날짜 칸이 함께 보인다"
+    nodes = u.dump()
+    merchant = u.find(nodes, id="review_merchant")
+    date_field = u.find(nodes, id="review_date_field")
+    date_button = u.find(nodes, id="review_date")
+    assert merchant and date_field and date_button, "큰 글자에서 가게와 날짜 칸이 함께 보인다"
+    # 날짜 입력 틀은 위 라벨부터 시작한다.
+    assert merchant.bounds[3] <= date_field.bounds[1] < date_button.bounds[1], "날짜 라벨이 가게 상자와 겹치지 않는다"
     adaptive.shot("android-review-large-text-date")
     assert reach("review_screen", id="review_amount").text == "999"
     assert reach("review_screen", id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]

@@ -134,6 +134,7 @@ struct AdaptiveStateTests {
     let (model, draft) = try model(processingDelay: .milliseconds(200))
     await model.load()
     model.selection = .draft(draft.id)
+    try await until("사진 처리 시작이 확인") { model.processing[draft.id]?.items.contains { $0.state == .processing } == true }
     for _ in 0..<5 {
       model.reloadDrafts()
       try await Task.sleep(for: .milliseconds(20))

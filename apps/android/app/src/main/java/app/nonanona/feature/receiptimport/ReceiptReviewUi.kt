@@ -504,9 +504,10 @@ private fun Fields(
             label = stringResource(R.string.review_date),
             date = ReviewForm.validDate(content.review.date)?.let(LocalDate::parse),
             onDateChange = { actions.edit(ReviewEdit.Date(it.toString())) },
-            modifier = Modifier.testTag("review_date"),
+            modifier = Modifier.testTag("review_date_field"),
             errorMessage = problem(content, FieldProblem.Date),
             yearRange = ReviewForm.dateYears,
+            buttonModifier = Modifier.testTag("review_date"),
         )
         InputField(
             label = stringResource(R.string.review_amount),
@@ -528,8 +529,8 @@ private fun Fields(
             code = content.review.currency,
             codes = ReviewForm.currencies.map { it.first },
             onCodeChange = { actions.edit(ReviewEdit.Currency(it)) },
-            modifier = Modifier.testTag("review_currency"),
             errorMessage = problem(content, FieldProblem.Currency),
+            buttonModifier = Modifier.testTag("review_currency"),
         )
         Text(stringResource(R.string.review_currency_note), style = TextRoles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

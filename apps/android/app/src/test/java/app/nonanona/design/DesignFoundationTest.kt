@@ -1,5 +1,6 @@
 package app.nonanona.design
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -7,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import app.nonanona.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.text.Normalizer
 
 class DesignFoundationTest {
     @Test
@@ -94,24 +96,31 @@ class DesignFoundationTest {
     fun sendButtonUsesTheKoreanSubjectParticle() {
         assertEquals("가나가 다라에게 136,030원 보내기", sendButtonAccessibilityText("가나", "다라", "136,030원"))
         assertEquals("수빈이 다라에게 136,030원 보내기", sendButtonAccessibilityText("수빈", "다라", "136,030원"))
-        assertEquals("수빈이 다라에게 136,030원 보내기", sendButtonAccessibilityText("수빈", "다라", "136,030원"))
-        assertEquals("가나가 다라에게 136,030원 보내기", sendButtonAccessibilityText("가나", "다라", "136,030원"))
+        for ((name, particle) in listOf("수빈" to "이", "가나" to "가")) {
+            val decomposed = Normalizer.normalize(name, Normalizer.Form.NFD)
+            assertEquals("$decomposed$particle 다라에게 136,030원 보내기", sendButtonAccessibilityText(decomposed, "다라", "136,030원"))
+        }
         assertEquals("Alex이(가) 다라에게 136,030원 보내기", sendButtonAccessibilityText("Alex", "다라", "136,030원"))
         assertEquals("이(가) 다라에게 136,030원 보내기", sendButtonAccessibilityText("", "다라", "136,030원"))
     }
 
     @Test
-    fun inputBorderUsesInkWhenActiveAndAlwaysShowsErrorsFirst() {
-        assertEquals(1.dp, InputBorder.width)
-        assertEquals(InputBorder.None, InputBorder.forState(isActive = false, hasError = false))
-        val active = InputBorder.forState(isActive = true, hasError = false)
-        assertEquals(InputBorder.Active, active)
-        assertEquals(InputBorder.Error, InputBorder.forState(isActive = false, hasError = true))
-        val invalid = InputBorder.forState(isActive = true, hasError = true)
-        assertEquals(InputBorder.Error, invalid)
+    fun inputBorderDistinguishesKeyboardFocusAndKeepsErrorColor() {
         for (palette in listOf(DesignTokens.lightColors, DesignTokens.darkColors)) {
-            assertEquals(palette.ink, active.color(palette))
-            assertEquals(palette.error, invalid.color(palette))
+            fun border(
+                active: Boolean,
+                keyboard: Boolean,
+                error: Boolean,
+            ) = InputBorder.forState(palette, isActive = active, keyboardFocused = keyboard, hasError = error)
+
+            assertEquals(InputBorder(Color.Transparent, 1.dp), border(active = false, keyboard = false, error = false))
+            assertEquals(InputBorder(palette.error, 1.dp), border(active = false, keyboard = false, error = true))
+            assertEquals(InputBorder(palette.ink, 1.dp), border(active = true, keyboard = false, error = false))
+            assertEquals(InputBorder(palette.error, 1.dp), border(active = true, keyboard = false, error = true))
+            assertEquals(InputBorder(palette.focus, 2.dp), border(active = true, keyboard = true, error = false))
+            assertEquals(InputBorder(palette.error, 2.dp), border(active = true, keyboard = true, error = true))
+            assertEquals(InputBorder(palette.focus, 2.dp), border(active = false, keyboard = true, error = false))
+            assertEquals(InputBorder(palette.error, 2.dp), border(active = false, keyboard = true, error = true))
         }
     }
 

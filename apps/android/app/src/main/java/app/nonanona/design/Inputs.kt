@@ -45,6 +45,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +70,7 @@ internal fun InputFrame(
     label: String,
     errorMessage: String?,
     isActive: Boolean,
+    keyboardFocused: Boolean,
     modifier: Modifier = Modifier,
     boxModifier: Modifier = Modifier,
     horizontalPadding: Dp = Spacing.m,
@@ -76,7 +79,7 @@ internal fun InputFrame(
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.designColors
-    val edge = InputBorder.forState(isActive, hasError = errorMessage != null)
+    val edge = InputBorder.forState(colors, isActive, keyboardFocused, hasError = errorMessage != null)
     val shape = RoundedCornerShape(DesignTokens.Radius.radiusM)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
@@ -92,7 +95,7 @@ internal fun InputFrame(
                     .heightIn(min = DesignTokens.Size.inputHeight)
                     .clip(shape)
                     .background(colors.container)
-                    .border(InputBorder.width, edge.color(colors), shape)
+                    .border(edge.width, edge.color, shape)
                     .then(boxModifier)
                     .padding(horizontal = horizontalPadding, vertical = Spacing.s),
             contentAlignment = Alignment.CenterStart,
@@ -110,31 +113,26 @@ internal fun InputFrame(
     }
 }
 
-internal enum class InputBorder {
-    None,
-    Active,
-    Error,
-    ;
-
-    fun color(colors: DesignTokens.Colors): Color =
-        when (this) {
-            None -> Color.Transparent
-            Active -> colors.ink
-            Error -> colors.error
-        }
-
+internal data class InputBorder(
+    val color: Color,
+    val width: Dp,
+) {
     companion object {
-        val width = 1.dp
-
         fun forState(
+            colors: DesignTokens.Colors,
             isActive: Boolean,
+            keyboardFocused: Boolean,
             hasError: Boolean,
-        ): InputBorder =
-            when {
-                hasError -> Error
-                isActive -> Active
-                else -> None
-            }
+        ): InputBorder {
+            val color =
+                when {
+                    hasError -> colors.error
+                    keyboardFocused -> colors.focus
+                    isActive -> colors.ink
+                    else -> Color.Transparent
+                }
+            return InputBorder(color, width = if (keyboardFocused) 2.dp else 1.dp)
+        }
     }
 }
 
@@ -151,6 +149,7 @@ fun InputField(
 ) {
     val colors = MaterialTheme.designColors
     var focused by remember { mutableStateOf(false) }
+    val keyboardFocused = focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val amount = kind == InputFieldKind.Amount
     BasicTextField(
         value = value,
@@ -174,7 +173,7 @@ fun InputField(
         cursorBrush = SolidColor(colors.ink),
         decorationBox = { input ->
             // 라벨을 편집기의 장식 안에 둔다. contentDescription이 입력값을 가리는 것을 피하고 편집 동작을 보존한다.
-            InputFrame(label, errorMessage, isActive = focused, hideError = true) {
+            InputFrame(label, errorMessage, isActive = focused, keyboardFocused = keyboardFocused, hideError = true) {
                 Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { input() }
             }
         },
@@ -190,6 +189,7 @@ fun DateInputField(
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
     yearRange: IntRange = DatePickerDefaults.YearRange,
+    buttonModifier: Modifier = Modifier,
 ) {
     var picking by rememberSaveable { mutableStateOf(false) }
     PickerInputFrame(
@@ -199,6 +199,7 @@ fun DateInputField(
         expanded = picking,
         onClick = { picking = true },
         modifier = modifier,
+        buttonModifier = buttonModifier,
         icon = R.drawable.ic_design_calendar,
         tabularFigures = true,
     )
@@ -238,6 +239,7 @@ fun CurrencyInputField(
     onCodeChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
+    buttonModifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
     PickerInputFrame(
@@ -247,6 +249,7 @@ fun CurrencyInputField(
         expanded = expanded,
         onClick = { expanded = true },
         modifier = modifier,
+        buttonModifier = buttonModifier,
         icon = R.drawable.ic_design_chevron,
         iconModifier = Modifier.rotate(90f),
         horizontalPadding = 12.dp,
@@ -274,6 +277,7 @@ private fun PickerInputFrame(
     expanded: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
+    buttonModifier: Modifier,
     icon: Int,
     iconModifier: Modifier = Modifier,
     horizontalPadding: Dp = Spacing.m,
@@ -282,12 +286,15 @@ private fun PickerInputFrame(
 ) {
     val colors = MaterialTheme.designColors
     var focused by remember { mutableStateOf(false) }
+    val keyboardFocused = focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard
     InputFrame(
         label,
         errorMessage,
-        isActive = expanded || focused,
+        isActive = expanded,
+        keyboardFocused = keyboardFocused,
+        modifier = modifier,
         boxModifier =
-            modifier
+            buttonModifier
                 .onFocusChanged { focused = it.isFocused }
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = "$label, $value" },

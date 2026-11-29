@@ -183,8 +183,8 @@ def hide_keyboard():
 def reach(screen, **query):
     """화면(screen) 목록 안에서 위아래로 넘겨 가리지 않는 자리로 가져온다."""
     hide_keyboard()
-    # 장부 목록의 범위는 상단 막대 아래에서 시작한다. 위쪽 경계에 잘린 항목만 제외한다.
-    top_inset = 1 if screen == "room_screen" else 150
+    # 장부와 송금표 목록의 범위는 상단 막대 아래에서 시작한다. 위쪽 경계에 잘린 항목만 제외한다.
+    top_inset = 1 if screen in ("room_screen", "settlement_screen") else 150
     for direction in [1] * 8 + [-1] * 16:
         nodes = u.dump()
         hit = u.find(nodes, **query)
@@ -480,16 +480,17 @@ def a_preview():
     u.tap(u.wait(id="open_settlement"))
     until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"], 15, "transfer 1")
     assert u.texts_within("settlement_total") == ["함께 쓴 돈", "51,377원"]
-    assert any("보류: 원화 청구액 확인 대기" in t for t in u.texts_within("excluded_1"))
     a_shot("android-settlement-preview")
+    reach("settlement_screen", id="excluded_1")
+    assert any("보류: 원화 청구액 확인 대기" in t for t in u.texts_within("excluded_1"))
 
 
 def a_finalize_stale_then_ok():
-    u.tap(reach("settlement_screen", id="settlement_finalize"))
+    u.tap(u.wait(id="settlement_finalize", timeout=10))
     u.tap(u.wait(id="finalize_confirm", timeout=10))
     u.wait(id="settlement_refreshed", timeout=15)
     assert u.find(id="settlement_pending")
-    assert not reach("settlement_screen", id="settlement_finalize").enabled
+    assert not u.wait(id="settlement_finalize", timeout=10).enabled
     a_shot("android-settlement-finalize-stale")
     u.back()
     u.wait(id="room_screen", timeout=10)

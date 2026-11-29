@@ -219,8 +219,9 @@ final class SettlementUITests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)["transfer-1"].waitForExistence(timeout: 15))
     XCTAssertEqual(app.descendants(matching: .any)["transfer-1"].label, "가나 → 다라, 25,688원")
     XCTAssertEqual(app.descendants(matching: .any)["settlement-total"].label, "함께 쓴 돈, 51,377원")
-    XCTAssertTrue(app.descendants(matching: .any)["excluded-1"].label.contains("보류: 원화 청구액 확인 대기"))
     snapshot("ios-settlement-preview")
+    let excluded = scrollTo(app.descendants(matching: .any)["excluded-1"])
+    XCTAssertTrue(excluded.label.contains("보류: 원화 청구액 확인 대기"))
   }
 
   /// 미리보기 뒤 회원 지출이 들어와 확정이 거절되고(오래된 revision), 새 미리보기에 확인 필요 1건이 보인다.

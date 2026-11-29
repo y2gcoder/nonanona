@@ -211,7 +211,7 @@ def a_f5():
     u.tap(u.wait(id="open_settlement"))
     a_totals()
     s.a_shot("android-fx-preview")
-    u.tap(reach("settlement_screen", id="settlement_finalize"))
+    u.tap(u.wait(id="settlement_finalize", timeout=10))
     u.tap(u.wait(id="finalize_confirm", timeout=10))
     until(lambda: u.texts_within("settlement_status") == ["정산 확정됨"], 20, "finalized")
 

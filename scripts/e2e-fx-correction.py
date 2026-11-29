@@ -147,12 +147,12 @@ def a_x1():
     u.tap(u.wait(id="open_settlement"))
     until(lambda: u.find(id="transfer_1"), 15, "preview")
     assert not u.find(id="settlement_fx_blocked")
-    assert reach("settlement_screen", id="settlement_finalize").enabled
+    assert u.wait(id="settlement_finalize", timeout=10).enabled
     s.a_shot("android-fxc-preview-before")
 
 
 def a_x2():
-    u.tap(reach("settlement_screen", id="settlement_finalize"))
+    u.tap(u.wait(id="settlement_finalize", timeout=10))
     u.tap(u.wait(id="finalize_confirm", timeout=10))
     until(lambda: u.find(id="settlement_fx_1"), 20, "blocked list")
     a_text_is("settlement_screen", "settlement_failure",
@@ -165,7 +165,7 @@ def a_x2():
     assert "1,500 JPY" in second and "고정 13,554원 → 새 13,563원" in second, second
     reach("settlement_screen", id="settlement_fx_3")
     assert "고정 9,044원 → 새 9,049원" in s.a_texts("settlement_fx_3")
-    assert not reach("settlement_screen", id="settlement_finalize").enabled
+    assert not u.wait(id="settlement_finalize", timeout=10).enabled
     s.a_shot("android-fxc-blocked")
     u.tap(reach("settlement_screen", id="settlement_fx_2"))
     u.wait(id="expense_review_screen", timeout=10)
@@ -231,7 +231,7 @@ def a_x6():
     assert "예상 금액 13,554원" in first and "100엔당 903.60원" in first, first
     second = a_block("converted_2")
     assert "예상 금액 9,049원" in second and "100엔당 904.90원" in second, second
-    u.tap(reach("settlement_screen", id="settlement_finalize"))
+    u.tap(u.wait(id="settlement_finalize", timeout=10))
     u.tap(u.wait(id="finalize_confirm", timeout=10))
     until(lambda: u.texts_within("settlement_status") == ["정산 확정됨"], 20, "finalized")
     final = a_block("converted_1")

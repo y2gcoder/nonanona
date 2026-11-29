@@ -1316,8 +1316,14 @@ fun SettlementScreen(
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
     ) { padding ->
         LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + Spacing.l),
-            modifier = Modifier.fillMaxSize().readableWidth().testTag("settlement_screen"),
+            contentPadding = PaddingValues(bottom = Spacing.l),
+            modifier =
+                Modifier
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .fillMaxSize()
+                    .readableWidth()
+                    .testTag("settlement_screen"),
         ) {
             when {
                 final != null -> {

@@ -116,7 +116,7 @@ def open_two_photo_draft():
         if u.find(id="home_screen"):
             break
         u.back()
-    u.tap(scroll_in("home_screen", contains="사진 2장"))
+    u.tap(scroll_in("home_screen", id="draft_row", child_text="사진 2장"))
     u.wait(id="draft_screen", timeout=10)
     assert "/2" in summary(), summary()
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -34,7 +36,7 @@ fun SummaryCard(
     detail: String? = null,
     emphasizesDetail: Boolean = false,
     status: String? = null,
-    showPlane: Boolean = false,
+    illustration: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.designColors
     Surface(
@@ -44,7 +46,7 @@ fun SummaryCard(
         shape = RoundedCornerShape(DesignTokens.Radius.radiusXl),
     ) {
         BoxWithConstraints(Modifier.padding(Spacing.m)) {
-            val showDecoration = showPlane && maxWidth >= 280.dp && LocalDensity.current.fontScale < 1.5f
+            val fitsDecoration = maxWidth >= 280.dp && LocalDensity.current.fontScale < 1.5f
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(label, style = DesignTypography.supporting, color = colors.onBrandSoft)
                 Row(
@@ -53,7 +55,9 @@ fun SummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(amount, modifier = Modifier.weight(1f), style = DesignTypography.amountHero)
-                    if (showDecoration) PlaneFriend(colors)
+                    if (fitsDecoration && illustration != null) {
+                        Box(Modifier.widthIn(max = 96.dp).clearAndSetSemantics {}) { illustration() }
+                    }
                 }
                 detail?.let {
                     Text(
@@ -143,7 +147,7 @@ internal fun SummaryCardPreview() {
             amount = "519,551원",
             detail = "확인 필요 1건 · 보류 1건",
             status = "미리보기 · 아직 확정 전",
-            showPlane = true,
+            illustration = { PlaneFriend(MaterialTheme.designColors) },
         )
     }
 }

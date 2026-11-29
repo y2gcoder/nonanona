@@ -183,11 +183,13 @@ def hide_keyboard():
 def reach(screen, **query):
     """화면(screen) 목록 안에서 위아래로 넘겨 가리지 않는 자리로 가져온다."""
     hide_keyboard()
+    # 장부 목록의 범위는 상단 막대 아래에서 시작한다. 위쪽 경계에 잘린 항목만 제외한다.
+    top_inset = 1 if screen == "room_screen" else 150
     for direction in [1] * 8 + [-1] * 16:
         nodes = u.dump()
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
-        top = box.bounds[1] + 150 if box else 0
+        top = box.bounds[1] + top_inset if box else 0
         bottom = box.bounds[3] - 20 if box else 10**6
         if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
             return hit
@@ -348,7 +350,7 @@ def a_member_sees_without_host_actions():
     u.tap(reach("room_screen", id=f"expense_{a_expense_index('38,000 KRW')}"))
     time.sleep(1)
     assert not u.find(id="expense_review_screen"), "회원은 지출 검토를 열 수 없다"
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     u.wait(id="settlement_status", timeout=15)
     assert not u.find(id="settlement_finalize"), "회원에게는 확정 버튼이 없다"
     a_shot("android-settlement-member-preview")
@@ -475,7 +477,7 @@ def a_host_review():
 
 
 def a_preview():
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"], 15, "transfer 1")
     assert u.texts_within("settlement_total") == ["함께 쓴 돈", "51,377원"]
     assert any("보류: 원화 청구액 확인 대기" in t for t in u.texts_within("excluded_1"))
@@ -495,7 +497,7 @@ def a_finalize_stale_then_ok():
     u.tap(reach("expense_review_screen", id="review_hold"))
     u.tap(u.wait(id="hold_reason_2", timeout=10))
     until(lambda: not u.find(id="expense_review_screen"), 15, "review closes")
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     until(lambda: (lambda b: b if b and b.enabled else None)(u.find(id="settlement_finalize")), 15, "finalize enabled")
     assert u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"]
     u.tap(u.find(id="settlement_finalize"))
@@ -509,7 +511,7 @@ def a_final(prefix, shot):
     a_open_trip()
     a_refresh()
     u.wait(id="room_finalized", timeout=20)
-    u.tap(reach("room_screen", id="open_settlement"))
+    u.tap(u.wait(id="open_settlement"))
     node = u.wait(id="settlement_final_id", timeout=20)
     assert node.text.startswith(f"확정 번호 {prefix}"), node.text
     assert u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"]

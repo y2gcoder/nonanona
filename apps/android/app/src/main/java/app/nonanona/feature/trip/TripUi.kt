@@ -1,24 +1,20 @@
 package app.nonanona.feature.trip
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -31,8 +27,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import app.nonanona.design.BottomBar
+import app.nonanona.design.Button
+import app.nonanona.design.ButtonVariant
+import app.nonanona.design.CategoryIcon
+import app.nonanona.design.DesignTypography
+import app.nonanona.design.ExpenseCategory
+import app.nonanona.design.MemberLine
+import app.nonanona.design.MemberLineEntry
 import app.nonanona.design.NavigateBackButton
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
@@ -55,17 +63,29 @@ fun PendingInviteCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    Row(
         modifier = modifier.fillMaxWidth().testTag("pending_invite_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        CategoryIcon(ExpenseCategory.Other)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Text(
+                stringResource(R.string.invite_card_title),
+                style = DesignTypography.rowTitle,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                stringResource(R.string.invite_card_body),
+                style = TextRoles.supporting,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             StatusLabel(stringResource(R.string.status_invite_pending), StatusRole.Attention)
-            Text(stringResource(R.string.invite_card_title), style = TextRoles.sectionTitle)
-            Text(stringResource(R.string.invite_card_body), style = TextRoles.supporting)
-            FilledTonalButton(onClick = onOpen, modifier = Modifier.testTag("pending_invite_open")) {
-                Text(stringResource(R.string.invite_card_action))
-            }
+            Button(
+                text = stringResource(R.string.invite_card_action),
+                onClick = onOpen,
+                modifier = Modifier.testTag("pending_invite_open"),
+                variant = ButtonVariant.Secondary,
+            )
         }
     }
 }
@@ -73,17 +93,45 @@ fun PendingInviteCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InviteScreen(
-    signedIn: Boolean,
+    signedInName: String?,
     join: JoinState,
     snackbarHostState: SnackbarHostState?,
     onLogin: () -> Unit,
     onJoin: () -> Unit,
     /** 목록 옆에 보일 때(두 칸)는 null. */
     onBack: (() -> Unit)?,
+    illustration: (@Composable () -> Unit)? = null,
 ) {
+    val signedIn = signedInName != null
+    val failure = (join as? JoinState.Failed)?.failure
+    val terminalStatus =
+        when (failure) {
+            InviteAcceptFailure.InviteExpired -> R.string.status_invite_expired
+            InviteAcceptFailure.InviteInvalid -> R.string.status_invite_invalid
+            InviteAcceptFailure.RoomFinalized -> R.string.status_invite_room_finalized
+            else -> null
+        }
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(stringResource(R.string.invite_title)) }, navigationIcon = { onBack?.let { NavigateBackButton(it) } })
+        },
+        bottomBar = {
+            if (terminalStatus == null) {
+                val (label, action) =
+                    when {
+                        !signedIn && failure == InviteAcceptFailure.SessionExpired -> R.string.invite_action_relogin to onLogin
+                        !signedIn -> R.string.invite_action_login to onLogin
+                        failure != null -> R.string.action_retry to onJoin
+                        else -> R.string.invite_action_join to onJoin
+                    }
+                BottomBar(
+                    buttonText = stringResource(label),
+                    onClick = action,
+                    guidance = signedInName?.let { stringResource(R.string.account_signed_in, it) },
+                    enabled = join != JoinState.Joining,
+                    buttonModifier = Modifier.testTag("invite_primary"),
+                )
+            }
         },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
     ) { padding ->
@@ -92,33 +140,32 @@ fun InviteScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .consumeWindowInsets(padding)
                     .readableWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(Spacing.m)
+                    .padding(horizontal = Spacing.m, vertical = Spacing.l)
                     .testTag("invite_screen"),
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            when ((join as? JoinState.Failed)?.failure) {
-                InviteAcceptFailure.InviteExpired -> {
-                    StatusLabel(stringResource(R.string.status_invite_expired), StatusRole.Error, Modifier.testTag("invite_status"))
-                }
-
-                InviteAcceptFailure.InviteInvalid -> {
-                    StatusLabel(stringResource(R.string.status_invite_invalid), StatusRole.Error, Modifier.testTag("invite_status"))
-                }
-
-                InviteAcceptFailure.RoomFinalized -> {
-                    StatusLabel(stringResource(R.string.status_invite_room_finalized), StatusRole.Error, Modifier.testTag("invite_status"))
-                }
-
-                else -> {
-                    StatusLabel(stringResource(R.string.status_invite_pending), StatusRole.Attention, Modifier.testTag("invite_status"))
-                }
+            if (illustration != null) {
+                Box(Modifier.clearAndSetSemantics {}) { illustration() }
             }
-            Text(stringResource(R.string.invite_heading), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                stringResource(R.string.invite_heading),
+                style = DesignTypography.heading,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
             Text(
                 stringResource(if (signedIn) R.string.invite_body_signed_in else R.string.invite_body_signed_out),
                 style = TextRoles.body,
+                textAlign = TextAlign.Center,
+            )
+            StatusLabel(
+                stringResource(terminalStatus ?: R.string.status_invite_pending),
+                if (terminalStatus == null) StatusRole.Attention else StatusRole.Error,
+                Modifier.testTag("invite_status"),
             )
             when (join) {
                 JoinState.Joining -> {
@@ -133,30 +180,12 @@ fun InviteScreen(
                         stringResource(join.failure.messageRes()),
                         style = TextRoles.supporting,
                         color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("invite_failed"),
                     )
                 }
 
                 JoinState.Idle -> {}
-            }
-            val failure = (join as? JoinState.Failed)?.failure
-            // 만료되거나 쓸 수 없는 초대, 확정된 방은 다시 시도해도 소용없으므로 버튼을 두지 않는다.
-            val dead = setOf(InviteAcceptFailure.InviteExpired, InviteAcceptFailure.InviteInvalid, InviteAcceptFailure.RoomFinalized)
-            if (failure !in dead) {
-                val (label, action) =
-                    when {
-                        !signedIn && failure == InviteAcceptFailure.SessionExpired -> R.string.invite_action_relogin to onLogin
-                        !signedIn -> R.string.invite_action_login to onLogin
-                        failure != null -> R.string.action_retry to onJoin
-                        else -> R.string.invite_action_join to onJoin
-                    }
-                Button(
-                    onClick = action,
-                    enabled = join != JoinState.Joining,
-                    modifier = Modifier.fillMaxWidth().testTag("invite_primary"),
-                ) {
-                    Text(stringResource(label))
-                }
             }
         }
     }
@@ -183,32 +212,30 @@ fun TripRoomScreen(
     onBack: (() -> Unit)?,
 ) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text(room.name) }, navigationIcon = { onBack?.let { NavigateBackButton(it) } }) },
+        topBar = {
+            if (onBack != null) TopAppBar(title = {}, navigationIcon = { NavigateBackButton(onBack) })
+        },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
     ) { padding ->
         LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + Spacing.l),
-            modifier = Modifier.fillMaxSize().readableWidth().testTag("room_screen"),
+            contentPadding = PaddingValues(bottom = Spacing.l),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .readableWidth()
+                    .testTag("room_screen"),
         ) {
             item {
                 Column(
                     Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
                     verticalArrangement = Arrangement.spacedBy(Spacing.m),
                 ) {
+                    Text(room.name, style = DesignTypography.screenTitle, modifier = Modifier.semantics { heading() })
                     StatusLabel(stringResource(R.string.room_status_joined), StatusRole.Positive, Modifier.testTag("room_status"))
-                    Text(stringResource(R.string.room_members), style = TextRoles.sectionTitle)
+                    MemberLine(room.members.map { MemberLineEntry(it.displayName, it.isHost, it.isMe && !it.isHost) })
                 }
-            }
-            items(room.members) { member ->
-                ListItem(
-                    headlineContent = { Text(member.displayName) },
-                    trailingContent = {
-                        when {
-                            member.isHost -> StatusLabel(stringResource(R.string.room_member_host), StatusRole.Neutral)
-                            member.isMe -> StatusLabel(stringResource(R.string.room_member_me), StatusRole.Neutral)
-                        }
-                    },
-                )
             }
             if (localDraftCount > 0) {
                 item {

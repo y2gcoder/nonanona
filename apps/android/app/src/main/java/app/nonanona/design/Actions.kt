@@ -75,6 +75,7 @@ fun BottomBar(
     modifier: Modifier = Modifier,
     guidance: String? = null,
     enabled: Boolean = true,
+    buttonModifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.designColors
     Surface(
@@ -83,11 +84,11 @@ fun BottomBar(
         contentColor = colors.content,
     ) {
         Column(
-            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(Spacing.m),
+            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).readableWidth().padding(Spacing.m),
             verticalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             guidance?.let { Text(it, style = DesignTypography.supporting, color = colors.contentSecondary) }
-            Button(buttonText, onClick, Modifier.fillMaxWidth(), enabled = enabled)
+            Button(buttonText, onClick, buttonModifier.fillMaxWidth(), enabled = enabled)
         }
     }
 }

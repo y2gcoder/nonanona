@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,14 +47,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import app.nonanona.design.BottomBar
+import app.nonanona.design.ButtonVariant
+import app.nonanona.design.DesignTypography
+import app.nonanona.design.ExpenseCategory
+import app.nonanona.design.ExpenseRow
+import app.nonanona.design.MemberLine
+import app.nonanona.design.MemberLineEntry
 import app.nonanona.design.NavigateBackButton
+import app.nonanona.design.SectionBand
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
 import app.nonanona.design.StatusRole
@@ -66,6 +77,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import app.nonanona.design.Button as DesignButton
 
 // 여행방 장부, 방장 검토, 송금표(미리보기·확정본). 계산은 서버가 하고 화면은 서버 값을 그린다.
 // 장부는 목록·상세의 상세 칸, 검토와 송금표는 세 번째 칸(extra)에 붙는다. 각 화면은 한 열이라 접힘 피하기를 칸 배치에 맡긴다.
@@ -154,7 +166,10 @@ fun LazyListScope.tripListItems(
         Text(
             stringResource(R.string.trips_section),
             style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
+            modifier =
+                Modifier
+                    .padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs)
+                    .semantics { heading() },
         )
     }
     if (trips.isEmpty()) {
@@ -202,45 +217,72 @@ fun RoomLedgerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(ledger.name) },
+                title = {},
                 navigationIcon = { onBack?.let { NavigateBackButton(it) } },
                 actions = {
-                    TextButton(
+                    DesignButton(
+                        text = stringResource(R.string.room_refresh),
                         onClick = onRefresh,
                         modifier = Modifier.testTag("room_refresh"),
-                    ) { Text(stringResource(R.string.room_refresh)) }
+                        variant = ButtonVariant.Text,
+                    )
                 },
+            )
+        },
+        bottomBar = {
+            BottomBar(
+                buttonText = stringResource(if (ledger.isFinalized) R.string.room_open_final else R.string.room_open_preview),
+                onClick = onSettlement,
+                guidance =
+                    if (localDraftCount > 0) {
+                        pluralStringResource(R.plurals.room_drafts_note, localDraftCount, localDraftCount)
+                    } else {
+                        null
+                    },
+                buttonModifier = Modifier.testTag("open_settlement"),
             )
         },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
     ) { padding ->
         LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + Spacing.l),
-            modifier = Modifier.fillMaxSize().readableWidth().testTag("room_screen"),
+            contentPadding = PaddingValues(bottom = Spacing.l),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .readableWidth()
+                    .testTag("room_screen"),
         ) {
             item {
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Column(
                     Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.m),
                 ) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    Text(ledger.name, style = DesignTypography.screenTitle, modifier = Modifier.semantics { heading() })
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    ) {
                         StatusLabel(stringResource(R.string.room_status_joined), StatusRole.Positive, Modifier.testTag("room_status"))
                         if (ledger.isFinalized) {
                             StatusLabel(stringResource(R.string.room_finalized), StatusRole.Positive, Modifier.testTag("room_finalized"))
-                        } else if (pending > 0) {
-                            StatusLabel(
-                                stringResource(R.string.room_pending, pending),
-                                StatusRole.Attention,
-                                Modifier.testTag("room_pending"),
-                            )
-                        }
-                        if (!ledger.isFinalized && corrections > 0) {
-                            StatusLabel(
-                                stringResource(R.string.room_fx_correction, corrections),
-                                StatusRole.Attention,
-                                Modifier.testTag("room_fx_correction"),
-                            )
+                        } else {
+                            if (pending > 0) {
+                                StatusLabel(
+                                    stringResource(R.string.room_pending, pending),
+                                    StatusRole.Attention,
+                                    Modifier.testTag("room_pending"),
+                                )
+                            }
+                            if (corrections > 0) {
+                                StatusLabel(
+                                    stringResource(R.string.room_fx_correction, corrections),
+                                    StatusRole.Attention,
+                                    Modifier.testTag("room_fx_correction"),
+                                )
+                            }
                         }
                     }
                     failure?.let {
@@ -251,41 +293,42 @@ fun RoomLedgerScreen(
                             modifier = Modifier.testTag("room_failure"),
                         )
                     }
-                    Text(stringResource(R.string.room_members), style = TextRoles.sectionTitle)
+                    MemberLine(ledger.members.map { MemberLineEntry(it.displayName, it.isHost, it.id == ledger.me && !it.isHost) })
                 }
             }
-            itemsIndexed(ledger.members, key = { _, m -> "member-" + m.id.value }) { _, member ->
-                ListItem(
-                    headlineContent = { Text(member.displayName) },
-                    trailingContent = {
-                        when {
-                            member.isHost -> StatusLabel(stringResource(R.string.room_member_host), StatusRole.Neutral)
-                            member.id == ledger.me -> StatusLabel(stringResource(R.string.room_member_me), StatusRole.Neutral)
-                        }
-                    },
-                )
-            }
             item {
-                Text(
-                    stringResource(R.string.room_expenses),
-                    style = TextRoles.sectionTitle,
-                    modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
-                )
-                if (ledger.expenses.isEmpty()) {
-                    Text(
-                        stringResource(R.string.room_expenses_empty),
-                        style = TextRoles.supporting,
-                        modifier = Modifier.padding(horizontal = Spacing.m),
-                    )
+                SectionBand(Modifier.padding(vertical = Spacing.s))
+                Column(
+                    Modifier.padding(horizontal = Spacing.m),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.m, Alignment.Start),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.room_expenses),
+                            style = DesignTypography.sectionTitle,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        Text(
+                            pluralStringResource(R.plurals.room_expense_count, ledger.expenses.size, ledger.expenses.size),
+                            style = TextRoles.supporting,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (ledger.expenses.isEmpty()) {
+                        Text(stringResource(R.string.room_expenses_empty), style = TextRoles.supporting)
+                    }
                 }
             }
             itemsIndexed(ledger.expenses, key = { _, e -> "expense-" + e.id }) { index, expense ->
-                ExpenseRow(
+                LedgerExpenseRow(
                     expense,
                     ledger,
-                    modifier =
-                        (if (canReview) Modifier.clickable { onReview(expense.id) } else Modifier)
-                            .testTag("expense_${index + 1}"),
+                    modifier = Modifier.padding(horizontal = Spacing.m).testTag("expense_${index + 1}"),
+                    onClick = if (canReview) ({ onReview(expense.id) }) else null,
                 )
                 val sent = expense.shareProposal
                 if (!canReview && sent != null && expense.uploadedBy == ledger.me) {
@@ -297,29 +340,21 @@ fun RoomLedgerScreen(
                     )
                 }
                 if (!canReview && canPropose(expense)) {
-                    TextButton(
+                    DesignButton(
+                        text = stringResource(R.string.proposal_open),
                         onClick = { onPropose(expense.id) },
                         modifier = Modifier.padding(horizontal = Spacing.s).testTag("propose_items_${index + 1}"),
-                    ) { Text(stringResource(R.string.proposal_open)) }
+                        variant = ButtonVariant.Text,
+                    )
                 }
-                HorizontalDivider()
             }
-            item {
-                Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                    if (canReview && ledger.expenses.isNotEmpty()) {
-                        Text(stringResource(R.string.room_expenses_host_hint), style = TextRoles.supporting)
-                    }
-                    Button(onClick = onSettlement, modifier = Modifier.fillMaxWidth().testTag("open_settlement")) {
-                        Text(stringResource(if (ledger.isFinalized) R.string.room_open_final else R.string.room_open_preview))
-                    }
-                    if (localDraftCount > 0) {
-                        Text(
-                            androidx.compose.ui.res
-                                .pluralStringResource(R.plurals.room_drafts_note, localDraftCount, localDraftCount),
-                            style = TextRoles.supporting,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (canReview && ledger.expenses.isNotEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.room_expenses_host_hint),
+                        style = TextRoles.supporting,
+                        modifier = Modifier.padding(Spacing.m),
+                    )
                 }
             }
         }
@@ -327,90 +362,99 @@ fun RoomLedgerScreen(
 }
 
 @Composable
-private fun ExpenseRow(
+private fun LedgerExpenseRow(
     expense: LedgerExpense,
     ledger: RoomLedger,
     modifier: Modifier,
+    onClick: (() -> Unit)?,
 ) {
-    ListItem(
-        headlineContent = { Text(expense.merchant ?: stringResource(R.string.expense_no_merchant)) },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Text("${expense.date} · ${originalAmount(expense.amountMinor, expense.currency)}")
-                Text(
-                    stringResource(
-                        R.string.expense_uploaded_by,
-                        ledger.nameOf(expense.uploadedBy),
-                        stringResource(if (expense.isManual) R.string.expense_manual else R.string.expense_masked),
-                    ),
-                    style = TextRoles.caption,
-                )
-                val krw = expense.krwAmount
-                if (expense.status == ExpenseStatus.Included && krw != null) {
-                    // 실제 청구액이 아니면 기준 이름을 금액 옆에 붙인다(예: "예상 금액 12,746원").
-                    val amount = basisLabel(expense.krwBasis)?.let { "$it ${wonText(krw)}" } ?: wonText(krw)
-                    Text(
-                        stringResource(
-                            R.string.expense_paid,
-                            ledger.nameOf(expense.payer),
-                            amount,
-                            expense.shares.map { "${ledger.nameOf(it.member)} ${wonText(it.krw)}" }.joinToString(", "),
-                        ),
-                        style = TextRoles.caption,
-                    )
-                    basisDetail(expense.krwBasis, expense.fx, expense.acquisition, expense.currency).forEach {
-                        Text(it, style = TextRoles.caption)
-                    }
-                    val correction = expense.fxCorrection
-                    if (correction != null) {
-                        Text(
-                            stringResource(correction.rowNoteRes()),
-                            style = TextRoles.caption,
-                            color = if (correction.blocksFinalize) MaterialTheme.colorScheme.error else Color.Unspecified,
-                        )
-                    } else if (expense.fxSuperseded) {
-                        Text(
-                            stringResource(R.string.expense_fx_superseded),
-                            style = TextRoles.caption,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                (expense.status as? ExpenseStatus.Held)?.let {
-                    Text(stringResource(R.string.expense_hold_reason, it.reason), style = TextRoles.caption)
-                }
-                if (ledger.isHost && expense.shareProposal?.state == ShareProposal.State.Current) {
-                    Text(
-                        stringResource(R.string.proposal_host_row_note),
-                        style = TextRoles.caption,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+    val (statusRes, statusRole) =
+        when (expense.status) {
+            ExpenseStatus.Pending -> {
+                R.string.expense_status_pending to StatusRole.Attention
+            }
+
+            is ExpenseStatus.Held -> {
+                R.string.expense_status_held to StatusRole.Neutral
+            }
+
+            ExpenseStatus.Included -> {
+                when {
+                    expense.fxCorrection?.blocksFinalize == true -> R.string.expense_status_included_correction to StatusRole.Attention
+                    expense.krwBasis == KrwBasis.ReferenceEstimate -> R.string.expense_status_included_estimate to StatusRole.Attention
+                    else -> R.string.expense_status_included to StatusRole.Positive
                 }
             }
-        },
-        trailingContent = {
-            when (expense.status) {
-                ExpenseStatus.Pending -> {
-                    StatusLabel(stringResource(R.string.expense_status_pending), StatusRole.Attention)
-                }
-
-                ExpenseStatus.Included -> {
-                    if (expense.fxCorrection?.blocksFinalize == true) {
-                        StatusLabel(stringResource(R.string.expense_status_included_correction), StatusRole.Attention)
-                    } else if (expense.krwBasis == KrwBasis.ReferenceEstimate) {
-                        StatusLabel(stringResource(R.string.expense_status_included_estimate), StatusRole.Attention)
-                    } else {
-                        StatusLabel(stringResource(R.string.expense_status_included), StatusRole.Positive)
-                    }
-                }
-
-                is ExpenseStatus.Held -> {
-                    StatusLabel(stringResource(R.string.expense_status_held), StatusRole.Neutral)
-                }
-            }
-        },
+        }
+    ExpenseRow(
+        category = ExpenseCategory.Other,
+        title = expense.merchant ?: stringResource(R.string.expense_no_merchant),
+        detail = expense.date,
+        amount = originalAmount(expense.amountMinor, expense.currency),
+        status = stringResource(statusRes),
+        statusRole = statusRole,
         modifier = modifier,
+        onClick = onClick,
+        supportingContent = { LedgerExpenseDetails(expense, ledger) },
     )
+}
+
+@Composable
+private fun LedgerExpenseDetails(
+    expense: LedgerExpense,
+    ledger: RoomLedger,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Text(
+            stringResource(
+                R.string.expense_uploaded_by,
+                ledger.nameOf(expense.uploadedBy),
+                stringResource(if (expense.isManual) R.string.expense_manual else R.string.expense_masked),
+            ),
+            style = TextRoles.caption,
+        )
+        val krw = expense.krwAmount
+        if (expense.status == ExpenseStatus.Included && krw != null) {
+            // 실제 청구액이 아니면 기준 이름을 금액 옆에 붙인다(예: "예상 금액 12,746원").
+            val amount = basisLabel(expense.krwBasis)?.let { "$it ${wonText(krw)}" } ?: wonText(krw)
+            Text(
+                stringResource(
+                    R.string.expense_paid,
+                    ledger.nameOf(expense.payer),
+                    amount,
+                    expense.shares.map { "${ledger.nameOf(it.member)} ${wonText(it.krw)}" }.joinToString(", "),
+                ),
+                style = TextRoles.caption,
+            )
+            basisDetail(expense.krwBasis, expense.fx, expense.acquisition, expense.currency).forEach {
+                Text(it, style = TextRoles.caption)
+            }
+            val correction = expense.fxCorrection
+            if (correction != null) {
+                Text(
+                    stringResource(correction.rowNoteRes()),
+                    style = TextRoles.caption,
+                    color = if (correction.blocksFinalize) MaterialTheme.colorScheme.error else Color.Unspecified,
+                )
+            } else if (expense.fxSuperseded) {
+                Text(
+                    stringResource(R.string.expense_fx_superseded),
+                    style = TextRoles.caption,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        (expense.status as? ExpenseStatus.Held)?.let {
+            Text(stringResource(R.string.expense_hold_reason, it.reason), style = TextRoles.caption)
+        }
+        if (ledger.isHost && expense.shareProposal?.state == ShareProposal.State.Current) {
+            Text(
+                stringResource(R.string.proposal_host_row_note),
+                style = TextRoles.caption,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 }
 
 /**

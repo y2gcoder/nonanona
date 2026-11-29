@@ -69,7 +69,7 @@ import java.util.Locale
 
 private val timeFormat = DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN)
 
-private fun ReceiptDraft.createdAtText(): String =
+internal fun ReceiptDraft.createdAtText(): String =
     timeFormat.format(Instant.ofEpochMilli(createdAtEpochMillis).atZone(ZoneId.systemDefault()))
 
 @Composable

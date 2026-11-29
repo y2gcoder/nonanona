@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,6 +42,7 @@ fun ExpenseRow(
     statusRole: StatusRole,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.designColors
     BoxWithConstraints(
@@ -51,27 +54,33 @@ fun ExpenseRow(
             .padding(vertical = Spacing.s),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val stackAmount = maxWidth < 260.dp || (maxWidth < 400.dp && LocalDensity.current.fontScale >= 1.5f)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-            verticalAlignment = if (stackAmount) Alignment.Top else Alignment.CenterVertically,
-        ) {
-            CategoryIcon(category)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Text(
-                    title,
-                    color = colors.content,
-                    style = DesignTypography.rowTitle,
-                    maxLines = if (stackAmount) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(detail, color = colors.contentSecondary, style = DesignTypography.supporting)
-                if (stackAmount) {
-                    ExpenseAmount(amount, status, statusRole, Modifier.align(Alignment.End))
+        val stackAmount = maxWidth < 260.dp || LocalDensity.current.fontScale >= 1.5f
+        val amountWidth = maxWidth * 0.44f
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+                verticalAlignment = if (stackAmount) Alignment.Top else Alignment.CenterVertically,
+            ) {
+                CategoryIcon(category)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(
+                        title,
+                        color = colors.content,
+                        style = DesignTypography.rowTitle,
+                        maxLines = if (stackAmount) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(detail, color = colors.contentSecondary, style = DesignTypography.supporting)
+                    if (stackAmount) {
+                        ExpenseAmount(amount, status, statusRole, Modifier.align(Alignment.End))
+                    }
+                }
+                if (!stackAmount) {
+                    ExpenseAmount(amount, status, statusRole, Modifier.widthIn(max = amountWidth))
                 }
             }
-            if (!stackAmount) {
-                ExpenseAmount(amount, status, statusRole)
+            if (supportingContent != null) {
+                Column(Modifier.padding(start = DesignTokens.Size.categoryIcon + Spacing.m)) { supportingContent() }
             }
         }
     }
@@ -187,6 +196,7 @@ fun MemberLine(
     ) {
         Text(
             stringResource(R.string.room_members),
+            modifier = Modifier.semantics { heading() },
             color = colors.contentSecondary,
             style = DesignTypography.supporting.copy(fontWeight = FontWeight.Bold),
         )

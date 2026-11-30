@@ -147,8 +147,9 @@ final class ProposalUITests: XCTestCase {
   // MARK: - 도우미
 
   /// 막대의 단추로 동의 창을 열고 보낸다. 결과(보냄, 보내지 못함)는 단추 바로 위 막대 안내로 보여야 한다.
-  /// `P_FAULT=1`이면 스크립트의 기록 프록시가 첫 보내기를 늦게 서버에 넘기고 응답 없이 연결을 끊는다(느린 연결 뒤 끊김):
-  /// 보내는 동안 단추는 "보내는 중…"으로 막혀 다시 눌러도 또 보내지 않고, 끊긴 뒤 실패 문장이 보이며, 다시 보내면 보낸다.
+  /// `P_FAULT=1`이면 스크립트의 기록 프록시가 첫 보내기를 늦게(8초) 서버에 넘기고 응답 없이 연결을 끊는다(느린 연결 뒤 끊김):
+  /// 보내는 동안 단추는 "보내는 중…"으로 막혀 다시 눌러도, 화면을 닫았다 다시 열어 눌러도 또 보내지 않는다. 끊긴 뒤 실패 문장이
+  /// 보이고, 다시 보내면 같은 요청 키로 보낸다(스크립트가 키를 본다).
   private func send(firstAttemptDropped: Bool = false) {
     let button = scrollTo(app.buttons["items-propose"])
     consentAndSend(button)
@@ -158,9 +159,20 @@ final class ProposalUITests: XCTestCase {
       snapshot("ios-proposal-sending")
       button.tap()
       XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1.5), "보내는 중에는 다시 눌러도 동의 창이 뜨지 않는다")
+      // 보내는 중에 화면을 닫았다 다시 열어도 그 보내기는 남는다. 단추는 여전히 막혀 같은 지출을 또 보내지 않는다.
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(app.descendants(matching: .any)["room-screen"].waitForExistence(timeout: 10))
+      scrollTo(app.buttons["propose-items-1"]).tap()
+      XCTAssertTrue(app.descendants(matching: .any)["item-split-screen"].waitForExistence(timeout: 15))
+      let reopened = scrollTo(app.buttons["items-propose"])
+      XCTAssertEqual(reopened.label, "보내는 중…", "다시 연 화면도 보내는 중인 보내기를 안다")
+      XCTAssertFalse(reopened.isEnabled)
+      reopened.tap()
+      XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1.5), "다시 연 화면에서 눌러도 또 보내지 않는다")
+      snapshot("ios-proposal-sending-reopened")
       let failed = app.staticTexts["items-proposal-failed"]
       waitFor(timeout: 30) { failed.exists }
-      XCTAssertTrue(isClearOfBars(failed), "실패가 단추 바로 위에 보인다: \(failed.frame) between \(visibleBand())")
+      XCTAssertTrue(isClearOfBars(failed), "실패가 단추 바로 위에 보인다: \(failed.frame) in \(visibleArea())")
       XCTAssertEqual(failed.label, "인터넷에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.")
       XCTAssertEqual(button.label, "방장에게 제안 보내기")
       XCTAssertTrue(button.isEnabled)
@@ -169,7 +181,7 @@ final class ProposalUITests: XCTestCase {
     }
     let sent = app.staticTexts["items-proposal-sent"]
     waitFor(timeout: 20) { sent.exists }
-    XCTAssertTrue(isClearOfBars(sent), "보낸 결과가 단추 바로 위에 보인다: \(sent.frame) between \(visibleBand())")
+    XCTAssertTrue(isClearOfBars(sent), "보낸 결과가 단추 바로 위에 보인다: \(sent.frame) in \(visibleArea())")
     XCTAssertFalse(app.staticTexts["items-proposal-failed"].exists)
   }
 
@@ -262,21 +274,22 @@ final class ProposalUITests: XCTestCase {
 
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
+    let ids = ["item-split-screen", "expense-review-screen"]
     for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
-      if isClearOfBars(element) { return element }
+      let list = self.list(containing: element, preferring: ids)
+      if isClearOfBars(element, in: list) { return element }
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
         continue
       }
-      let list =
-        ["item-split-screen", "expense-review-screen"].lazy
-        .map { self.app.collectionViews[$0] }.first { $0.exists } ?? app.collectionViews.firstMatch
       if !drag(toward: element, in: list) {
         scrollStep(list, up: direction)
       }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClearOfBars(element), "\(element) not reachable: \(element.frame) between \(visibleBand())")
+    let list = self.list(containing: element, preferring: ids)
+    XCTAssertTrue(
+      isClearOfBars(element, in: list), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list))")
     return element
   }
 

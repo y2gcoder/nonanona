@@ -288,22 +288,23 @@ final class ItemSplitUITests: XCTestCase {
 
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
+    let ids = ["item-split-screen", "expense-review-screen"]
     for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
-      if isClearOfBars(element) { return element }
+      let list = self.list(containing: element, preferring: ids)
+      if isClearOfBars(element, in: list) { return element }
       // 자판이 목록 아래를 가리면 닫고 다시 본다.
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
         continue
       }
-      let list =
-        ["item-split-screen", "expense-review-screen"].lazy.map { self.app.collectionViews[$0] }.first { $0.exists }
-        ?? app.collectionViews.firstMatch
       if !drag(toward: element, in: list) {
         scrollStep(list, up: direction)
       }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClearOfBars(element), "\(element) not reachable: \(element.frame) between \(visibleBand())")
+    let list = self.list(containing: element, preferring: ids)
+    XCTAssertTrue(
+      isClearOfBars(element, in: list), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list))")
     return element
   }
 

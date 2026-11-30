@@ -115,6 +115,7 @@ log "inject storage failure: draft saves (largest text, landscape)"
 run_test testV8b_LargestLandscapeSaveFailure TEST_RUNNER_TYPED_POSITION="$TYPED_POSITION"
 rm -f "$FAULTS"
 run_test testV8c_LargestLandscapeRetryAndCurrency
+inspect saved --position "$TYPED_POSITION" --amount 777 --currency KRW  # 다시 저장한 금액과 바꾼 통화가 기기에 남았다
 xcrun simctl ui "$UDID" content_size large
 
 run_test testV9_NoDestinationThenJoinAndStopAtFinalConfirmation

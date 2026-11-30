@@ -229,4 +229,64 @@ struct ProposalFlowTests {
     await rooms.propose(b, target: target)
     #expect(rooms.proposalStatus(target, current: b) == .sent(replayed: false))
   }
+
+  /// 느린 보내기 A → 화면을 닫았다 다시 연다 → 같은 값·바뀐 값으로 다시 눌러도 A가 끝날 때까지 보내지 않는다.
+  /// A의 응답은 A에만 붙는다: 같은 값이면 "보냄", 바뀐 값이나 보낼 값이 없으면 붙이지 않는다. 그 뒤 바뀐 값은 새 키로 보낸다.
+  @Test func reopeningWhileSendingKeepsTheSendAndBlocksDuplicates() async throws {
+    let settlement = Settlement()
+    let rooms = await model(Trips(Self.ledger(version: 1)), settlement)
+    let a = try #require(Self.request(rooms.ledgers[Self.trip], host: 3000))
+    let b = try #require(Self.request(rooms.ledgers[Self.trip], host: 4000))
+    settlement.hold = true
+    let first = Task { await rooms.propose(a, target: target) }
+    for _ in 0..<200 where settlement.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    rooms.proposalScreenOpened(target)
+    #expect(rooms.proposalStatus(target, current: a) == .sending, "reopening keeps the send in flight")
+    #expect(rooms.proposalStatus(target, current: b) == .sending)
+    await rooms.propose(a, target: target)
+    await rooms.propose(b, target: target)
+    #expect(settlement.operations.count == 1, "no second send for the same expense while A is in flight")
+    settlement.hold = false
+    settlement.release()
+    await first.value
+    #expect(rooms.proposalStatus(target, current: a) == .sent(replayed: false))
+    #expect(rooms.proposalStatus(target, current: b) == nil, "A's success is not B's")
+    #expect(rooms.proposalStatus(target, current: nil) == nil, "no success without values to send")
+    rooms.proposalScreenOpened(target)
+    #expect(rooms.proposalStatus(target, current: a) == .sent(replayed: false), "reopening still shows A was sent")
+    await rooms.propose(b, target: target)
+    let ops = settlement.operations
+    #expect(ops.map(\.request) == [a, b] && ops[0].requestID != ops[1].requestID)
+    #expect(rooms.proposalStatus(target, current: b) == .sent(replayed: false))
+  }
+
+  /// 느린 보내기가 끊겨(서버가 받았는지 모름) 실패한다 → 화면을 다시 열면 지난 실패 안내는 지운다 → 같은 값으로 다시 보내면
+  /// 같은 요청 키를 쓴다. 바뀐 값이면 새 키다.
+  @Test func droppedSendRetriedAfterReopeningUsesTheSameKey() async throws {
+    let settlement = Settlement()
+    let rooms = await model(Trips(Self.ledger(version: 1)), settlement)
+    let a = try #require(Self.request(rooms.ledgers[Self.trip], host: 3000))
+    let b = try #require(Self.request(rooms.ledgers[Self.trip], host: 4000))
+    settlement.hold = true
+    settlement.failNext = .network
+    let first = Task { await rooms.propose(a, target: target) }
+    for _ in 0..<200 where settlement.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    rooms.proposalScreenOpened(target)
+    await rooms.propose(a, target: target)
+    settlement.hold = false
+    settlement.release()
+    await first.value
+    #expect(rooms.proposalStatus(target, current: a) == .failed(.network))
+    rooms.proposalScreenOpened(target)
+    #expect(rooms.proposalStatus(target, current: a) == nil, "the last visit's failure is not shown again")
+    await rooms.propose(a, target: target)
+    var ops = settlement.operations
+    #expect(ops.count == 2 && ops[0].requestID == ops[1].requestID, "retry of the dropped send keeps its key")
+    #expect(rooms.proposalStatus(target, current: a) == .sent(replayed: false))
+    settlement.failNext = .network
+    await rooms.propose(b, target: target)
+    await rooms.propose(a, target: target)
+    ops = settlement.operations
+    #expect(ops[3].requestID != ops[2].requestID, "a different request after a drop gets a new key")
+  }
 }

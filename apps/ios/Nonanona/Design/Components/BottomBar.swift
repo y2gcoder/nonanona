@@ -38,6 +38,9 @@ struct BottomBar<Note: View, Action: View>: View {
         .shadow(color: pinned ? Elevation.sheetColor : .clear, radius: Elevation.sheetRadius, y: Elevation.sheetY)
         .ignoresSafeArea(edges: .bottom)
     }
+    // 막대 묶음. 안의 안내·단추는 각자 읽히고 묶음 자체는 읽지 않는다. UI 테스트가 막대의 실제 프레임을 읽는다.
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier(pinned ? "bottom-bar" : "bottom-bar-inline")
   }
 }
 

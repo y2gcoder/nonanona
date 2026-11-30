@@ -20,7 +20,8 @@
 두 앱의 백엔드 주소는 빌드할 때 정해진다. 빌드하는 동안만 앱 설정 파일(gitignore)의 포트를 기록 프록시(54399)로 바꾸고 곧 되돌린다.
 
 사전 조건: mise run local:up, 부팅한 iOS 시뮬레이터, 실행 중인 Android 에뮬레이터(여럿이면 ANDROID_SERIAL로 고른다).
-사용: python3 -I scripts/e2e-proposals.py <iOS 시뮬레이터 UDID> <올린 회원 기기: ios|android> [증거 폴더]
+사용: python3 -I scripts/e2e-proposals.py <iOS 시뮬레이터 UDID> <올린 회원 기기: ios|android|ios-only> [증거 폴더]
+  ios-only: Android 없이 iOS 한 대. iOS가 회원으로 사본·첫 제안(U3)을 보내고, 두 번째 제안은 API로 보낸 뒤 iOS 방장이 H1·H2를 돈다.
 """
 
 import datetime
@@ -41,8 +42,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UDID, UPLOADER = sys.argv[1], sys.argv[2]
-assert UPLOADER in ("ios", "android")
+# ios-only: Android 없이 iOS 한 대. iOS가 회원으로 사본을 올리고 첫 제안(U3, 끊김·다시 열기 포함)을 보낸다. 기준환율 정정 뒤
+# 회원의 두 번째 제안과 회원 쪽 상태는 스크립트가 가상 회원 계정으로 API에서 하고, 앱을 다시 설치해 방장으로 H1·H2를 돈다.
+assert UPLOADER in ("ios", "android", "ios-only")
 HOST_PLATFORM = "android" if UPLOADER == "ios" else "ios"
+API = {}  # 가상 회원·방장 호출(main이 채운다)
 OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(tempfile.mkdtemp(prefix="nonanona-proposals-"))
 WORK = Path(tempfile.mkdtemp(prefix="nonanona-proposals-work-"))
 (OUT / "screens").mkdir(parents=True, exist_ok=True)
@@ -109,7 +113,7 @@ TRAFFIC = []
 TRAFFIC_LOCK = threading.Lock()
 # iOS 올린 회원의 다음 제안 보내기 하나를 늦게(초) 서버에 넘기고 응답 없이 연결을 끊는다. 서버는 받았지만 앱은 결과를 모른다
 # (느린 연결 뒤 끊김). 앱은 "보내는 중…"으로 단추를 막고, 실패를 보인 뒤 같은 요청 키로 다시 보낸다.
-DROP_NEXT_IOS_PROPOSE = {"armed": False, "delay": 4.0}
+DROP_NEXT_IOS_PROPOSE = {"armed": False, "delay": 8.0}
 PROPOSE_PATH = "/rest/v1/rpc/propose_expense_shares"
 
 
@@ -271,13 +275,18 @@ def no_item_text_anywhere():
     # 끊겨(DROP_NEXT_IOS_PROPOSE) 같은 요청 키로 한 번 더 간다(불확실한 재시도만 같은 키).
     ids = [p["p_request_id"] for p in proposes]
     dropped = [i for i, t in enumerate(t for t in traffic if t["path"] == PROPOSE_PATH) if t.get("dropped_before_response")]
-    if UPLOADER == "ios":
+    if UPLOADER in ("ios", "ios-only"):
         assert dropped == [0] and ids[0] == ids[1], (dropped, ids)
         ids = ids[1:]
-    assert not dropped or UPLOADER == "ios", dropped
-    assert len(ids) == 4 and len(set(ids)) == 4, ids
+    assert not dropped or UPLOADER in ("ios", "ios-only"), dropped
     clients = {t["client"] for t in traffic}
-    assert {"ios", "android"} <= clients, f"both apps went through the recording proxy: {clients}"
+    if UPLOADER == "ios-only":
+        # 앱이 보낸 것은 첫 제안 두 번뿐이다(두 번째 제안은 API).
+        assert len(ids) == 2 and len(set(ids)) == 2, ids
+        assert "ios" in clients, f"the iOS app went through the recording proxy: {clients}"
+    else:
+        assert len(ids) == 4 and len(set(ids)) == 4, ids
+        assert {"ios", "android"} <= clients, f"both apps went through the recording proxy: {clients}"
     assert "/rest/v1/rpc/propose_expense_shares" in rpc_paths and "/rest/v1/rpc/get_room_ledger" in rpc_paths
 
 
@@ -579,16 +588,19 @@ def a_host_fill_include(host_basis, rows):
 
 # ---------------------------------------------------------------- 시나리오
 FIRST = {"basis": "예상 금액 31,575원", "remainder": "가나", "preview": "보낼 몫: 다라 20,005원 · 가나 11,570원",
-         "consent": "다라 20,005원, 가나 11,570원 (합계 31,575원, 기준환율 예상 금액)"}
+         "consent": "다라 20,005원, 가나 11,570원 (합계 31,575원, 기준환율 예상 금액)", "host": 20005, "member": 11570}
 SECOND = {"basis": "예상 금액 31,610원", "remainder": "다라", "preview": "보낼 몫: 다라 20,028원 · 가나 11,582원",
-          "consent": "다라 20,028원, 가나 11,582원 (합계 31,610원, 기준환율 예상 금액)"}
+          "consent": "다라 20,028원, 가나 11,582원 (합계 31,610원, 기준환율 예상 금액)", "host": 20028, "member": 11582}
+# ios-only에서 회원 쪽 상태 문장 대신 API로 보는 장부의 제안 상태.
+UPLOADER_STATE_CODES = {}
 STALE_HOST = "제안 뒤 원화 기준(기준환율)이 바뀌어 쓸 수 없어요. 올린 사람이 다시 보내야 해요."
 STALE_UPLOADER = "보낸 제안: 원화 기준(기준환율)이 바뀌어 방장이 쓸 수 없어요. 새 값으로 다시 보내 주세요."
 APPLIED_UPLOADER = "보낸 제안과 같은 몫으로 방장이 포함했어요."
+UPLOADER_STATE_CODES.update({STALE_UPLOADER: "stale_basis", APPLIED_UPLOADER: "applied"})
 
 
 def uploader_upload():
-    if UPLOADER == "ios":
+    if UPLOADER in ("ios", "ios-only"):
         ios_launch("member")
         ios_test("testU1_ShareI01")
         ios_launch("member")
@@ -598,20 +610,35 @@ def uploader_upload():
 
 
 def uploader_propose(v, shot, drop_first=False):
-    if UPLOADER == "ios":
+    if UPLOADER == "ios" or (UPLOADER == "ios-only" and shot == "first"):
         ios_launch("member")
         with TRAFFIC_LOCK:
             DROP_NEXT_IOS_PROPOSE["armed"] = drop_first
         ios_test("testU3_ProposeWithExplicitRemainder", P_BASIS=v["basis"], P_REMAINDER=v["remainder"],
                  P_PREVIEW=v["preview"], P_CONSENT=v["consent"], P_FAULT="1" if drop_first else "0")
         assert not DROP_NEXT_IOS_PROPOSE["armed"], "the armed drop was used by the first send"
+    elif UPLOADER == "ios-only":
+        # 앱처럼 같은 값을 두 번 동의해 보낸다(보내기마다 새 요청 키).
+        member, host = API["member"], API["host"]
+        e = member.rpc("get_room_ledger", p_trip=API["trip"])[1]["expenses"][0]
+        for _ in range(2):
+            st, body, _ = member.rpc("propose_expense_shares", p_expense=e["expense_id"], p_expected_version=e["version"],
+                                     p_request_id=str(uuid.uuid4()), p_krw_basis="reference_rate_estimate",
+                                     p_krw_total=v["host"] + v["member"], p_fx_quote_id=e["fx"]["quote_id"],
+                                     p_shares=[{"user_id": host.uid, "krw": v["host"]}, {"user_id": member.uid, "krw": v["member"]}])
+            assert st == 200, (st, body)
+        log(f"member proposed through the API ({shot}): {v['host']} / {v['member']}")
     else:
         a_account("member")
         a_propose(v["basis"], v["remainder"], v["preview"], v["consent"], shot)
 
 
 def uploader_state(expected, no_propose=False, shot="state"):
-    if UPLOADER == "ios":
+    if UPLOADER == "ios-only":
+        e = API["member"].rpc("get_room_ledger", p_trip=API["trip"])[1]["expenses"][0]
+        assert e["share_proposal"]["state"] == UPLOADER_STATE_CODES[expected], e["share_proposal"]
+        log(f"member ledger proposal state ({shot}): {e['share_proposal']['state']}")
+    elif UPLOADER == "ios":
         ios_launch("member")
         ios_test("testU4_UploaderSeesState", P_STATE=expected, P_NO_PROPOSE="1" if no_propose else "0", P_SHOT=shot)
     else:
@@ -621,6 +648,8 @@ def uploader_state(expected, no_propose=False, shot="state"):
 
 def host_stale():
     if HOST_PLATFORM == "ios":
+        if UPLOADER == "ios-only":
+            ios_install()  # 회원으로 로그인한 세션을 지우고 방장으로 연다
         ios_launch("host")
         ios_test("testH1_HostSeesStaleProposal", P_STATE=STALE_HOST)
     else:
@@ -657,9 +686,10 @@ def main():
     host, member = Fresh("host"), Fresh("member")
     set_fx("902.15")
     trip = new_trip(host.uid, member.uid)
+    API.update(host=host, member=member, trip=trip)
     proxy = start_proxy()
     try:
-        with_proxy_configs(lambda: (ios_build(), a_build()))
+        with_proxy_configs(lambda: (ios_build(), a_build() if UPLOADER != "ios-only" else None))
         ios_install()
         run(["xcrun", "simctl", "addmedia", UDID, str(FIXTURES / "receipt-i01.png")])
         for _ in range(30):
@@ -667,13 +697,14 @@ def main():
                                                      "com.apple.share-services"], capture_output=True, text=True).stdout:
                 break
             time.sleep(1)
-        a_install()
+        if UPLOADER != "ios-only":
+            a_install()
 
         uploader_upload()
         def uploaded(r):
             assert [(e["status"], e["uploaded_by"], e["shares"]) for e in r["expenses"]] == [("pending", "가나", None)], r
         base = server("uploaded", trip, uploaded)
-        uploader_propose(FIRST, "first", drop_first=UPLOADER == "ios")
+        uploader_propose(FIRST, "first", drop_first=UPLOADER in ("ios", "ios-only"))
 
         def first_sent(r):
             # 같은 내용을 두 번 동의해 보냈다: 행 둘(같은 값), 가장 최근도 같은 값.

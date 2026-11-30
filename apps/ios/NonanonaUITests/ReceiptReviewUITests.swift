@@ -195,6 +195,18 @@ final class ReceiptReviewUITests: XCTestCase {
       XCTAssertTrue(app.staticTexts["account-status"].isHittable, "넓은 창: 목록 옆에 검토 화면")
     }
     snapshot("ios-review-landscape")
+    // 보통 글자·가로: 금액 칸을 누르면 키보드가 뜬 동안 고정 막대가 내려가 칸이 보이고, 키보드를 닫으면 막대가 돌아온다.
+    let amountField = scrollTo(app.textFields["review-amount"])
+    tapAtTextEnd(amountField)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    waitFor(timeout: 5) { !self.app.buttons["review-confirm-next"].exists }
+    XCTAssertTrue(amountField.isHittable, "키보드가 떠 있어도 고치는 칸이 보인다")
+    snapshot("ios-review-landscape-keyboard")
+    dismissKeyboard()
+    let confirm = app.buttons["review-confirm-next"]
+    waitFor(timeout: 5) { confirm.exists }
+    XCTAssertTrue(isClear(confirm), "키보드를 닫으면 막대가 돌아온다")
+    XCTAssertEqual(amountField.value as? String, "999")
     XCUIDevice.shared.orientation = .portrait
     waitFor(timeout: 10) { self.app.windows.firstMatch.frame.width < self.app.windows.firstMatch.frame.height }
     XCTAssertEqual(currentTitle(), title)
@@ -232,21 +244,24 @@ final class ReceiptReviewUITests: XCTestCase {
     snapshot("ios-review-largest-landscape-save-failed")
   }
 
-  /// 저장 실패 주입을 거둔 뒤(가장 큰 글자·가로): "다시 저장"으로 저장하고, 통화 메뉴를 열어 고른다(같은 통화를 다시 고른다).
-  /// 입력은 V7이 남긴 값(999)으로 되돌리고 세로 목록으로 돌아간다.
+  /// 저장 실패 주입을 거둔 뒤(가장 큰 글자·가로): "다시 저장"으로 저장하고, 통화 메뉴에서 실제로 다른 통화(KRW)를 고른다.
+  /// 금액 입력(777)은 그대로 남고 저장 실패가 없다. 스크립트가 기기의 검토 입력이 777 KRW인지 본다. 세로 목록으로 돌아간다.
   func testV8c_LargestLandscapeRetryAndCurrency() throws {
     app.activate()
     scrollTo(app.buttons["review-save-retry"]).tap()
     waitFor(timeout: 10) { !self.app.staticTexts["review-save-error"].exists }
+    XCTAssertEqual(scrollTo(app.textFields["review-amount"]).value as? String, "777")
     let currency = scrollTo(app.buttons["review-currency"])
-    let code = try XCTUnwrap(currency.value as? String)
+    XCTAssertEqual(currency.value as? String, "JPY")
     currency.tap()
-    XCTAssertTrue(app.buttons["KRW"].firstMatch.waitForExistence(timeout: 5), "통화 메뉴가 열린다")
+    let krw = app.buttons["KRW"].firstMatch
+    XCTAssertTrue(krw.waitForExistence(timeout: 5), "통화 메뉴가 열린다")
     snapshot("ios-review-largest-landscape-currency")
-    app.buttons[code].firstMatch.tap()
-    waitFor(timeout: 5) { (currency.value as? String) == code }
-    replaceText(app.textFields["review-amount"], "999")
-    dismissKeyboard()
+    krw.tap()
+    waitFor(timeout: 5) { (currency.value as? String) == "KRW" }
+    XCTAssertEqual(scrollTo(app.textFields["review-amount"]).value as? String, "777", "통화를 바꿔도 금액 입력은 남는다")
+    XCTAssertFalse(app.staticTexts["review-save-error"].exists, "바꾼 통화를 저장했다")
+    snapshot("ios-review-largest-landscape-currency-changed")
     rotate(.portrait)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.navigationBars["초안"].waitForExistence(timeout: 10))
@@ -343,25 +358,26 @@ final class ReceiptReviewUITests: XCTestCase {
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
     if isClear(element) { return element }
     dismissKeyboard()
-    let list = app.collectionViews.firstMatch
     for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
       if isClear(element) { return element }
+      let list = self.list(containing: element, preferring: Self.lists)
       // 자리를 알면 모자란 만큼만 끈다(큰 글자에서 한 번 넘기기가 틈을 건너뛰지 않게).
-      if !drag(toward: element, in: list, nav: reviewNav) {
-        scrollStep(list, up: direction, nav: reviewNav)
+      if !drag(toward: element, in: list) {
+        scrollStep(list, up: direction)
       }
       // 목록이 멈춘 뒤에 누른다(움직이는 목록의 첫 탭은 스크롤만 멈춘다).
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) between \(visibleBand(nav: reviewNav))")
+    let list = self.list(containing: element, preferring: Self.lists)
+    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list))")
     return element
   }
 
-  private func isClear(_ element: XCUIElement) -> Bool { isClearOfBars(element, nav: reviewNav) }
+  /// 검토 화면과 초안 목록. 넓은 창에서는 초안 목록 옆 상세 열에 검토 화면이 있다.
+  private static let lists = ["review-screen", "draft-screen"]
 
-  /// 넓은 창에서는 목록 쪽 막대도 있다. 검토 화면("사진 N")의 막대를 쓴다.
-  private var reviewNav: XCUIElement {
-    app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch
+  private func isClear(_ element: XCUIElement) -> Bool {
+    isClearOfBars(element, in: list(containing: element, preferring: Self.lists))
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

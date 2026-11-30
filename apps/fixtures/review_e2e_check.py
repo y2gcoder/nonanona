@@ -8,6 +8,7 @@
   edited --position N [--suffix S]  고친 값(금액 +10, 가게 끝 "(수정)")으로 확인했는지
   masked --position N       그 사진의 가린 사본이 정답의 민감한 줄을 모두 가렸는지(check_artifact.py)
   typed                     확인하지 않은 입력(금액 999)이 남은 사진 번호 TYPED_POSITION
+  saved --position N --amount A --currency C   그 사진의 확인하지 않은 입력이 기기에 그 금액·통화로 저장됐는지
   states --label L          사진별 상태·시도 횟수·직접 입력 여부·검토 입력 파일 유무(내용은 내지 않음)
   received --received D --report R --checker C   서버가 받은 사본·지출 필드가 확인한 것과 같고 원본·직접 입력은 없는지
 OCR 전문과 원본 내용은 출력하지 않는다(줄 ID·위치·해시·판정만).
@@ -95,6 +96,8 @@ def main():
     ap.add_argument("--bounds")
     ap.add_argument("--merchant", default="ゆきみ茶屋", help="직접 입력한 가게 이름(Android E2E는 adb로 ASCII만 칠 수 있다)")
     ap.add_argument("--suffix", default="(수정)", help="고친 가게 이름 끝에 붙인 글자")
+    ap.add_argument("--amount")
+    ap.add_argument("--currency")
     args = ap.parse_args()
     d, m, items = load(args)
     result = None
@@ -178,6 +181,15 @@ def main():
         assert len(hits) == 1, hits
         print(f"TYPED_POSITION={hits[0]}")
         return
+
+    elif args.command == "saved":
+        it = item_at(items, args.position)
+        f = d / "reviews" / f"{it['id']}.json"
+        saved = norm(json.loads(f.read_text())) if f.exists() else {}
+        result = {"check": "saved-input", "position": args.position, "state": it["state"],
+                  "amount": saved.get("amount"), "currency": saved.get("currency")}
+        result["pass"] = (it["state"] != "confirmed" and saved.get("amount") == args.amount
+                          and saved.get("currency") == args.currency)
 
     elif args.command == "states":
         result = {

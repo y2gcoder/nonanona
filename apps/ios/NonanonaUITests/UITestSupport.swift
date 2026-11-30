@@ -46,97 +46,100 @@ extension XCTestCase {
     XCTAssertTrue(nonanona.staticTexts["여행방에 초대받았어요"].waitForExistence(timeout: 15))
   }
 
-  /// 하단 막대(`BottomBar`) 안에 있는 단추와 안내. 막대 바탕은 접근성 요소가 아니라 프레임을 직접 읽을 수 없다.
-  static let bottomBarElements = [
-    "bottom-bar-note", "pick-photos", "open-settlement", "settlement-finalize", "invite-primary",
-    "review-confirm-error", "review-save-error",
-    "review-save-retry", "review-confirm-hint", "review-confirm-next", "items-bar-note",
-    "items-proposal-consent-changed", "items-proposal-failed", "items-proposal-sent", "items-apply", "items-propose",
-  ]
-  /// `BottomBar`의 위 여백(`Spacing.m`). 막대 바탕은 맨 위 요소보다 이만큼 위에서 시작한다.
-  static let bottomBarTopPadding: CGFloat = 16
-  /// 맨 위 요소가 글자일 때 더 올리는 거리. 글자 역할은 첫 줄 위에 행간 절반을 접근성 프레임 밖에 더한다(`TextRoleModifier`).
-  /// 가장 큰 글자의 안내 문장에서 4pt였다(가로 AX5: 안내 프레임 윗변 187.3, 화면 기록의 막대 바탕 윗변 167.3). 넉넉히 6으로 둔다.
-  static let bottomBarTextLeading: CGFloat = 6
+  /// 화면 아래에 고정한 하단 막대(`BottomBar`)들의 실제 프레임. 막대 바탕 전체가 `bottom-bar` 묶음이다. 목록 끝 행으로 둔
+  /// 막대(`bottom-bar-inline`)는 목록 내용이라 여기 없다. 넓은 창에서는 목록 열과 상세 열에 막대가 하나씩 있을 수 있다.
+  func pinnedBottomBars() -> [CGRect] {
+    nonanona.descendants(matching: .any).matching(identifier: "bottom-bar").allElementsBoundByIndex.map(\.frame)
+  }
 
-  /// 하단 막대 바탕의 윗변(창 좌표). 막대가 없으면(키보드에 밀려 내려갔을 때 포함) nil.
-  func bottomBarTop() -> CGFloat? {
-    let bar = nonanona.descendants(matching: .any).matching(
-      NSPredicate(format: "identifier IN %@", Self.bottomBarElements))
-    let tops = bar.allElementsBoundByIndex.map {
-      $0.frame.minY - Self.bottomBarTopPadding - ($0.elementType == .staticText ? Self.bottomBarTextLeading : 0)
+  /// 요소가 속한 목록. 넓은 창에서는 목록 열과 상세 열에 목록이 하나씩 있다. 요소의 가로 가운데를 품은 목록을 고르고(`ids`의
+  /// 목록을 먼저 본다), 요소를 아직 모르면(목록이 행을 만들기 전) `ids` 중 있는 목록, 없으면 첫 목록이다.
+  func list(containing element: XCUIElement, preferring ids: [String]) -> XCUIElement {
+    let preferred = ids.map { nonanona.collectionViews[$0] }.filter(\.exists)
+    if element.exists {
+      let mid = element.frame.midX
+      let lists = preferred + nonanona.collectionViews.allElementsBoundByIndex
+      if let owner = lists.first(where: { $0.frame.minX <= mid && mid <= $0.frame.maxX }) { return owner }
     }
-    return tops.min()
+    return preferred.first ?? nonanona.collectionViews.firstMatch
   }
 
-  /// 상단 막대 아래부터 하단 막대 바탕 위까지(창 좌표). 막대가 없는 쪽은 창 끝까지. 넓은 창처럼 상단 막대가 여럿이면
-  /// 그 화면의 막대를 `nav`로 넘긴다.
-  func visibleBand(nav: XCUIElement? = nil) -> (top: CGFloat, bottom: CGFloat) {
+  /// `list`가 내용을 보이는 영역(창 좌표): 그 목록의 프레임 안에서, 목록과 가로로 겹치는 상단 막대 아래부터 고정 하단 막대
+  /// 위까지. 넓은 창의 상세 목록은 상세 열의 막대만 따진다. `list`가 없으면 창 전체를 목록으로 본다.
+  func visibleArea(of list: XCUIElement? = nil) -> CGRect {
     let window = nonanona.windows.firstMatch.frame
-    let nav = nav ?? nonanona.navigationBars.firstMatch
-    // 막대가 목록 끝 행이면(가로·큰 글자) 화면 밖에 있을 때도 프레임이 있다. 창 끝보다 아래면 막대가 없는 것과 같다.
-    return (nav.exists ? nav.frame.maxY : window.minY, min(bottomBarTop() ?? window.maxY, window.maxY))
+    var area = (list.flatMap { $0.exists ? $0.frame : nil } ?? window).intersection(window)
+    func overlaps(_ frame: CGRect) -> Bool { frame.minX < area.maxX && frame.maxX > area.minX }
+    let navBottom = nonanona.navigationBars.allElementsBoundByIndex.map(\.frame).filter(overlaps).map(\.maxY).max()
+    let barTop = pinnedBottomBars().filter(overlaps).map(\.minY).min()
+    let top = max(area.minY, navBottom ?? area.minY)
+    let bottom = min(area.maxY, barTop ?? area.maxY)
+    area = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
+    return area
   }
 
-  /// 상단 막대와 하단 막대에 가리지 않았는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면 막대가 눌린다
-  /// (위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 막대의 단추가 눌린다). 막대 안의 요소 자신은 그대로 누를 수 있다.
-  func isClearOfBars(_ element: XCUIElement, nav: XCUIElement? = nil) -> Bool {
+  /// 상단 막대와 고정 하단 막대에 가리지 않고 눌 수 있는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면
+  /// 막대가 눌린다(위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 막대의 단추가 눌린다).
+  /// 고정 막대 안의 안내·단추는 그 막대가 창 안에 다 있을 때 누를 수 있다. 나머지는 `list`가 보이는 영역 안에 다 들어와야 한다.
+  func isClearOfBars(_ element: XCUIElement, in list: XCUIElement? = nil) -> Bool {
     guard element.exists, element.isHittable else { return false }
-    if Self.bottomBarElements.contains(element.identifier) { return true }
-    let band = visibleBand(nav: nav)
-    return element.frame.minY >= band.top - 0.5 && element.frame.maxY <= band.bottom + 0.5
+    let frame = element.frame
+    let window = nonanona.windows.firstMatch.frame
+    if let bar = pinnedBottomBars().first(where: { $0.insetBy(dx: -0.5, dy: -0.5).contains(frame) }) {
+      return window.insetBy(dx: -0.5, dy: -0.5).contains(bar)
+    }
+    return visibleArea(of: list).insetBy(dx: -0.5, dy: -0.5).contains(frame)
   }
 
-  /// 요소가 막대 밑에 있으면 행 왼쪽 여백을 눌러 모자란 만큼 끌고 놓는다(놓을 때 멈춰 있어 더 미끄러지지 않는다).
+  /// `list`를 끄는 손가락의 가로 자리. 가로 화면의 왼쪽 끝은 안전 영역 밖(센서 자리)이라 거기서 시작한 끌기는 목록을
+  /// 움직이지 않는다(부품 모음 가로 실험: x 6·39는 0pt, 70·100·437은 90pt). 가로는 그 목록 영역의 가운데, 세로는 목록 왼쪽
+  /// 여백(행 내용 바깥)을 끈다.
+  private func dragX(in area: CGRect) -> CGFloat {
+    let window = nonanona.windows.firstMatch.frame
+    return window.width > window.height ? area.midX : area.minX + 6
+  }
+
+  /// 요소가 막대 밑에 있으면 모자란 만큼 끌고 놓는다(놓을 때 멈춰 있어 더 미끄러지지 않는다).
   /// 큰 글자에서는 한 번 넘기는 거리가 요소가 들어갈 틈(두 막대 사이 − 요소 높이)보다 길어 건너뛸 수 있다.
-  /// 끌었으면 true, 자리를 모르거나(목록이 아직 만들지 않은 행) 이미 보이면 false.
-  func drag(toward element: XCUIElement, in list: XCUIElement, nav: XCUIElement? = nil) -> Bool {
+  /// 끌었으면 true, 자리를 모르거나(목록이 아직 만들지 않은 행) 이미 보이면 false. 손가락은 보이는 영역의 위아래 10% 안쪽에
+  /// 두어 상태 막대·홈 표시 막대 자리에서 시작하지 않는다.
+  func drag(toward element: XCUIElement, in list: XCUIElement) -> Bool {
     guard element.exists, list.exists else { return false }
-    let band = visibleBand(nav: nav)
+    let area = visibleArea(of: list)
     let frame = element.frame
-    guard frame.height <= band.bottom - band.top else { return false }
-    // 끄는 손가락은 창 아래 34pt(홈 표시 막대 자리) 위에 둔다. 거기서 시작한 끌기는 시스템이 가져가 목록이 움직이지 않는다
-    // (막대가 목록 끝에 있는 가로·큰 글자에서는 두 막대 사이가 창 끝까지 내려온다).
-    let lower = min(band.bottom, nonanona.windows.firstMatch.frame.maxY - 34)
-    let room = lower - band.top - 24
+    guard frame.height <= area.height else { return false }
+    let margin = area.height * 0.1
+    let room = area.height - 2 * margin
     guard room > 0 else { return false }
     let shift: CGFloat
-    if frame.maxY > band.bottom {
-      shift = -min(frame.maxY - band.bottom + 12, room)
-    } else if frame.minY < band.top {
-      shift = min(band.top - frame.minY + 12, room)
+    if frame.maxY > area.maxY {
+      shift = -min(frame.maxY - area.maxY + 12, room)
+    } else if frame.minY < area.minY {
+      shift = min(area.minY - frame.minY + 12, room)
     } else {
       return false
     }
-    // 가로 화면의 왼쪽 끝은 안전 영역 밖(센서 자리)이라 거기서 시작한 끌기는 목록에 닿지 않는다(x 6, 39에서 움직이지 않았다).
-    // 가로는 `scrollStep`과 같이 창 폭의 10%를 끈다.
-    let window = nonanona.windows.firstMatch.frame
-    let x = window.width > window.height ? window.width * 0.1 : list.frame.minX + 6
-    let origin = nonanona.coordinate(withNormalizedOffset: .zero)
-    let start = origin.withOffset(CGVector(dx: x, dy: (band.top + lower - shift) / 2))
+    let start = nonanona.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: dragX(in: area), dy: area.midY - shift / 2))
     start.press(
       forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: shift)), withVelocity: .slow,
       thenHoldForDuration: 0.4)
     return true
   }
 
-  /// 목록을 한 번 넘긴다(`up`이면 아래 내용으로). 세로 화면은 목록의 swipe를 쓴다. 가로 화면은 swipe를 거듭해도 요소가 두 막대
-  /// 사이로 오지 않은 실패가 있어(가로 AX5의 영수증 검토·품목 나누기), 두 막대 사이의 60%만큼 손가락으로 튕긴다. 손가락은 창 폭의
-  /// 10%(안전 영역 안 행 왼쪽 여백)에 둔다.
-  func scrollStep(_ list: XCUIElement, up: Bool, nav: XCUIElement? = nil) {
+  /// 목록을 한 번 넘긴다(`up`이면 아래 내용으로). 세로 화면은 목록의 swipe를 쓴다. 가로 화면은 목록의 swipe가 목록을 움직이지
+  /// 않아(부품 모음 가로 실험: 0pt) 보이는 영역의 60%만큼 손가락으로 튕긴다(관성으로 더 넘기고, 자리를 알면 `drag`가 맞춘다).
+  func scrollStep(_ list: XCUIElement, up: Bool) {
     let window = nonanona.windows.firstMatch.frame
     guard window.width > window.height else {
       if up { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
       return
     }
-    let band = visibleBand(nav: nav)
-    let lower = min(band.bottom, window.maxY - 34)
-    let distance = (lower - band.top) * 0.6
+    let area = visibleArea(of: list)
+    let distance = area.height * 0.6
     guard distance > 0 else { return }
-    let mid = (band.top + lower) / 2
     let start = nonanona.coordinate(withNormalizedOffset: .zero)
-      .withOffset(CGVector(dx: window.width * 0.1, dy: mid + (up ? distance : -distance) / 2))
-    // 멈추지 않고 놓아 관성으로 더 넘긴다(긴 목록의 아래쪽 행은 만들어져야 자리를 알고, 자리를 알면 `drag`가 맞춘다).
+      .withOffset(CGVector(dx: dragX(in: area), dy: area.midY + (up ? distance : -distance) / 2))
     start.press(
       forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -distance : distance)),
       withVelocity: .fast, thenHoldForDuration: 0)

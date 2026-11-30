@@ -61,12 +61,15 @@ struct SensitiveLines {
       // 가장 가까운 다음 행이 다른 항목이면 그 너머의 숫자를 끌어오지 않는다.
       // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다.
       // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
+      // 라벨 폭 안에 든 다음 행 값(표의 열 머리 라벨)은 바로 옆(글자 높이 2배 안) 필드명만 가진다. 떨어진 칸은 표의 다른 열이다(#74, Android와 같다).
       func ownedByRowLabel(_ candidate: Row) -> Bool {
         let left = rows.filter { other in
           other.line.id != candidate.line.id && other.line.id != label.line.id && candidate.sameRow(as: other)
             && other.right.x <= candidate.left.x + candidate.height * 0.5
         }.max { $0.right.x < $1.right.x }
-        return left?.text.hasFieldName == true
+        guard let left, left.text.hasFieldName else { return false }
+        let underLabel = label.left.x <= candidate.left.x && candidate.right.x <= label.right.x
+        return !underLabel || candidate.left.x - left.right.x <= candidate.height * 2
       }
       let below = neighbors.filter {
         !label.sameRow(as: $0) && label.verticalOffset(to: $0) > 0 && label.isAligned(with: $0)

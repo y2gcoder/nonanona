@@ -789,15 +789,18 @@ internal object MaskSelector {
                 val other = o.line.text
                 if (SensitiveText.isLabel(other) || SensitiveText.hasDate(other)) continue
                 // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다(iOS와 같다).
-                val (vl, _) = o.uRange(theta)
+                val (vl, vr) = o.uRange(theta)
                 val (vt, vb) = o.vRange(theta)
                 // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
+                // 라벨 폭 안에 든 다음 행 값(표의 열 머리 라벨)은 바로 옆(글자 높이 2배 안) 필드명만 가진다. 떨어진 칸은 표의 다른 열이다(#74, iOS와 같다).
                 val leftNeighbor =
                     geometry
                         .filter { b -> b !== o && b !== g && sameRow(o, b, theta) && b.uRange(theta).second <= vl + 0.5 * (vb - vt) }
                         .maxByOrNull { it.uRange(theta).second }
+                val underLabel = vl >= left && vr <= right
                 val ownedByRowLabel =
-                    leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } }
+                    leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } } &&
+                        (!underLabel || vl - leftNeighbor.uRange(theta).second <= 2 * (vb - vt))
                 if (ownedByRowLabel) continue
                 val aligned = below.any { it.first === o }
                 if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {

@@ -57,11 +57,17 @@ class KoreanOcrRulesTest {
                     }
                 val ocr = OcrResult(width.toInt(), height.toInt(), lines)
                 val expect = case.getJSONObject("expect")
+
+                // 가림 후보여야 하는 줄 번호(masked)와 아니어야 하는 줄 번호(unmasked).
+                fun indexes(key: String) = expect.optJSONArray(key)?.let { a -> (0 until a.length()).map(a::getInt) }.orEmpty()
+                val checked = indexes("masked") + indexes("unmasked")
                 val actual =
                     try {
                         val proposal = OcrProposal.fromJson(ProposalBuilder.make(ocr).toJson())
                         val fields = proposal.fields
-                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}"
+                        val masks =
+                            checked.joinToString("") { if (it in proposal.suggestedMaskLineIds) " masked $it" else " unmasked $it" }
+                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}$masks"
                     } catch (e: ProcessingException) {
                         e.failure.wire()
                     }
@@ -71,7 +77,9 @@ class KoreanOcrRulesTest {
                     } else {
                         "${expect.getLong(
                             "amount",
-                        )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}"
+                        )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}" +
+                            indexes("masked").joinToString("") { " masked $it" } +
+                            indexes("unmasked").joinToString("") { " unmasked $it" }
                     }
                 "${case.getString("id")}: expected $expected, got $actual".takeIf { actual != expected }
             }

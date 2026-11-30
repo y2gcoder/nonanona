@@ -39,6 +39,13 @@ struct KoreanOCRRulesTests {
     let date: String?
     let failure: String?
     let needsTotalReview: Bool?
+    /// 가림 후보여야 하는 줄 번호와 아니어야 하는 줄 번호.
+    let masked: [Int]?
+    let unmasked: [Int]?
+
+    var maskSuffix: String {
+      (masked ?? []).map { " masked \($0)" }.joined() + (unmasked ?? []).map { " unmasked \($0)" }.joined()
+    }
   }
 
   private struct FieldCase: Decodable {
@@ -90,13 +97,19 @@ struct KoreanOCRRulesTests {
         let proposal = try ProposalBuilder.make(ocr)
         let stored = try JSONDecoder().decode(OCRProposal.self, from: JSONEncoder().encode(proposal))
         let fields = stored.fields
-        actual = "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)"
+        let ids = Set(stored.suggestedMaskLineIDs)
+        let maskSuffix =
+          (entry.expect.masked ?? []).map { ids.contains($0) ? " masked \($0)" : " unmasked \($0)" }.joined()
+          + (entry.expect.unmasked ?? []).map { ids.contains($0) ? " masked \($0)" : " unmasked \($0)" }.joined()
+        actual =
+          "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)" + maskSuffix
       } catch let error as ProcessingFailure {
         actual = error.rawValue
       }
       let expected =
         entry.expect.failure
         ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "") \(entry.expect.needsTotalReview == true)"
+        + entry.expect.maskSuffix
       if actual != expected { wrong.append("\(entry.id): expected \(expected), got \(actual)") }
     }
     #expect(wrong.isEmpty, "\(wrong)")

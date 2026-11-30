@@ -448,7 +448,7 @@ def a_open_item_split(amount, krw):
 def person(line, name):
     reach("item_split_screen", id=f"item_{line}_person_1")
     chip = a_chip("item_split_screen", f"item_{line}_person", name)
-    assert chip.class_name == "android.widget.CheckBox", chip
+    assert chip.checkable, chip
     u.tap(chip)
     until(lambda: (node := u.find(id=chip.id)) and node.checked != chip.checked, 5, f"{chip.id} toggled")
 

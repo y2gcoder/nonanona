@@ -1,5 +1,6 @@
 package app.nonanona.design
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ internal fun ExpenseCategory.appearance(colors: DesignTokens.Colors): CategoryAp
 fun CategoryIcon(
     category: ExpenseCategory,
     modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
 ) {
     val appearance = category.appearance(MaterialTheme.designColors)
     Box(
@@ -47,7 +49,7 @@ fun CategoryIcon(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painterResource(appearance.icon),
+            painterResource(icon ?: appearance.icon),
             contentDescription = null,
             modifier = Modifier.size(20.dp),
             tint = appearance.foreground,

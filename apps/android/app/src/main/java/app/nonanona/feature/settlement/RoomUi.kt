@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +52,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -60,19 +63,21 @@ import androidx.compose.ui.unit.dp
 import app.nonanona.R
 import app.nonanona.design.BottomBar
 import app.nonanona.design.ButtonVariant
+import app.nonanona.design.CategoryIcon
+import app.nonanona.design.DesignTokens
 import app.nonanona.design.DesignTypography
 import app.nonanona.design.ExpenseCategory
 import app.nonanona.design.ExpenseRow
+import app.nonanona.design.InfoRow
 import app.nonanona.design.MemberLine
 import app.nonanona.design.MemberLineEntry
 import app.nonanona.design.NavigateBackButton
-import app.nonanona.design.PlaneFriend
 import app.nonanona.design.SectionBand
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
 import app.nonanona.design.StatusRole
-import app.nonanona.design.SummaryCard
 import app.nonanona.design.TextRoles
+import app.nonanona.design.TransferPass
 import app.nonanona.design.readableWidth
 import app.nonanona.feature.trip.RoomLoadFailure
 import app.nonanona.feature.trip.TripSummary
@@ -1299,7 +1304,12 @@ fun SettlementScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (final == null) R.string.settlement_preview_title else R.string.settlement_final_title)) },
+                title = {
+                    Text(
+                        stringResource(if (final == null) R.string.settlement_preview_title else R.string.settlement_final_title),
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
                 navigationIcon = { onBack?.let { NavigateBackButton(it) } },
             )
         },
@@ -1330,10 +1340,9 @@ fun SettlementScreen(
         ) {
             when {
                 final != null -> {
-                    settlementSummary(final.includedTotalKrw)
+                    settlementPass(final.includedTotalKrw, final.transfers, ledger?.me, finalized = true, name = final::nameOf)
                     item {
                         Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                            StatusLabel(stringResource(R.string.room_finalized), StatusRole.Positive, Modifier.testTag("settlement_status"))
                             Text(
                                 stringResource(
                                     R.string.settlement_final_version,
@@ -1350,7 +1359,8 @@ fun SettlementScreen(
                             )
                         }
                     }
-                    transfers(final.transfers, final.estimatedTotalKrw) { final.nameOf(it) }
+                    transfers(final.transfers, final::nameOf)
+                    settlementTotals(final.includedTotalKrw, final.estimatedTotalKrw)
                     converted(
                         final.expenses.filter { it.kind == "shared" || it.kind == "personal" }.map {
                             Converted(it.merchant, it.date, it.amountMinor, it.currency, it.krwAmount, it.krwBasis, it.fx, it.acquisition)
@@ -1362,49 +1372,47 @@ fun SettlementScreen(
                 }
 
                 preview != null && ledger != null -> {
-                    settlementSummary(preview.includedTotalKrw)
-                    item {
-                        Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                            StatusLabel(
-                                stringResource(R.string.settlement_preview_status),
-                                StatusRole.Attention,
-                                Modifier.testTag("settlement_status"),
-                            )
-                            if (preview.pendingCount > 0) {
-                                Text(
-                                    stringResource(R.string.settlement_pending, preview.pendingCount),
-                                    style = TextRoles.supporting,
-                                    modifier = Modifier.testTag("settlement_pending"),
-                                )
-                            }
-                            if (preview.fxCorrectionIds.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.settlement_fx_blocked, preview.fxCorrectionIds.size),
-                                    style = TextRoles.supporting,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("settlement_fx_blocked"),
-                                )
-                            }
-                            val failed = (state as? SettlementScreenState.Failed)?.failure
-                            if (refreshed) {
-                                Text(
-                                    stringResource(R.string.settlement_refreshed),
-                                    style = TextRoles.supporting,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("settlement_refreshed"),
-                                )
-                            } else if (failed != null) {
-                                Text(
-                                    stringResource(failed.messageRes()),
-                                    style = TextRoles.supporting,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("settlement_failure"),
-                                )
+                    settlementPass(preview.includedTotalKrw, preview.transfers, ledger.me, finalized = false, name = ledger::nameOf)
+                    val failed = (state as? SettlementScreenState.Failed)?.failure
+                    if (preview.pendingCount > 0 || preview.fxCorrectionIds.isNotEmpty() || refreshed || failed != null) {
+                        item {
+                            Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                                if (preview.pendingCount > 0) {
+                                    Text(
+                                        stringResource(R.string.settlement_pending, preview.pendingCount),
+                                        style = TextRoles.supporting,
+                                        modifier = Modifier.testTag("settlement_pending"),
+                                    )
+                                }
+                                if (preview.fxCorrectionIds.isNotEmpty()) {
+                                    Text(
+                                        stringResource(R.string.settlement_fx_blocked, preview.fxCorrectionIds.size),
+                                        style = TextRoles.supporting,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("settlement_fx_blocked"),
+                                    )
+                                }
+                                if (refreshed) {
+                                    Text(
+                                        stringResource(R.string.settlement_refreshed),
+                                        style = TextRoles.supporting,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("settlement_refreshed"),
+                                    )
+                                } else if (failed != null) {
+                                    Text(
+                                        stringResource(failed.messageRes()),
+                                        style = TextRoles.supporting,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("settlement_failure"),
+                                    )
+                                }
                             }
                         }
                     }
                     corrections(preview.fxCorrectionIds, ledger, onOpenExpense)
-                    transfers(preview.transfers, preview.estimatedTotalKrw) { ledger.nameOf(it) }
+                    transfers(preview.transfers, ledger::nameOf)
+                    settlementTotals(preview.includedTotalKrw, preview.estimatedTotalKrw)
                     converted(
                         ledger.expenses.filter { it.status == ExpenseStatus.Included }.map {
                             Converted(it.merchant, it.date, it.amountMinor, it.currency, it.krwAmount, it.krwBasis, it.fx, it.acquisition)
@@ -1456,13 +1464,7 @@ private fun LazyListScope.corrections(
     onOpenExpense: (String) -> Unit,
 ) {
     if (ids.isEmpty()) return
-    item {
-        Text(
-            stringResource(R.string.settlement_fx_title),
-            style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
-        )
-    }
+    settlementSection(R.string.settlement_fx_title)
     itemsIndexed(ids, key = { _, id -> "fx-$id" }) { i, id ->
         val expense = ledger.expenses.firstOrNull { it.id == id }
         ListItem(
@@ -1508,13 +1510,7 @@ private class Converted(
 private fun LazyListScope.converted(all: List<Converted>) {
     val converted = all.filter { it.basis == KrwBasis.ReferenceEstimate || it.basis == KrwBasis.AcquisitionCost }
     if (converted.isEmpty()) return
-    item {
-        Text(
-            stringResource(R.string.settlement_converted),
-            style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
-        )
-    }
+    settlementSection(R.string.settlement_converted)
     itemsIndexed(converted) { i, x ->
         ListItem(
             headlineContent = { Text(x.merchant ?: stringResource(R.string.expense_no_merchant)) },
@@ -1539,55 +1535,128 @@ private fun LazyListScope.converted(all: List<Converted>) {
     }
 }
 
-private fun LazyListScope.settlementSummary(total: Long) {
+private fun LazyListScope.settlementPass(
+    total: Long,
+    transfers: List<Transfer>,
+    me: MemberId?,
+    finalized: Boolean,
+    name: (MemberId) -> String,
+) {
+    val mine = me?.let { MyTransfers(transfers, it) }
     item {
-        SummaryCard(
-            label = stringResource(R.string.settlement_total),
-            amount = wonText(total),
-            modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("settlement_total"),
-            settlement = true,
-            illustration = { PlaneFriend() },
+        val detail =
+            when {
+                mine == null -> {
+                    null
+                }
+
+                mine.recipients.isEmpty() -> {
+                    stringResource(R.string.settlement_none)
+                }
+
+                else -> {
+                    stringResource(
+                        if (finalized) R.string.settlement_send_detail else R.string.settlement_recipient_detail,
+                        mine.recipients.joinToString(" · ", transform = name),
+                    )
+                }
+            }
+        TransferPass(
+            status = stringResource(if (finalized) R.string.room_finalized else R.string.settlement_preview_status),
+            label = stringResource(if (mine == null) R.string.settlement_total else R.string.settlement_my_send),
+            amount = wonText(mine?.totalKrw ?: total),
+            detail = detail,
+            modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
+            statusModifier = Modifier.testTag("settlement_status"),
+            amountModifier = Modifier.testTag("settlement_mine"),
         )
     }
 }
 
 private fun LazyListScope.transfers(
     transfers: List<Transfer>,
-    estimated: Long,
     name: (MemberId) -> String,
 ) {
-    item {
-        Text(
-            stringResource(R.string.settlement_transfers),
-            style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.s, bottom = Spacing.xs),
-        )
-        if (transfers.isEmpty()) {
+    settlementSection(R.string.settlement_transfers)
+    if (transfers.isEmpty()) {
+        item {
             Text(
                 stringResource(R.string.settlement_none),
                 style = TextRoles.body,
-                modifier = Modifier.padding(horizontal = Spacing.m).testTag("transfer_none"),
+                modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("transfer_none"),
             )
         }
     }
     itemsIndexed(transfers) { i, t ->
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.settlement_transfer, name(t.from), name(t.to))) },
-            trailingContent = { Text(wonText(t.krw), style = TextRoles.body) },
-            modifier = Modifier.testTag("transfer_${i + 1}"),
+        val route = stringResource(R.string.settlement_transfer, name(t.from), name(t.to))
+        val amount = wonText(t.krw)
+        val announcement = stringResource(R.string.settlement_transfer_a11y, route, amount)
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DesignTokens.Size.rowMin)
+                    .padding(horizontal = Spacing.m, vertical = Spacing.s)
+                    .testTag("transfer_${i + 1}")
+                    .clearAndSetSemantics { contentDescription = announcement },
+            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CategoryIcon(ExpenseCategory.Other, icon = R.drawable.ic_design_transfer)
+            Column {
+                Text(amount, style = DesignTypography.amount)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(
+                        route,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = DesignTypography.supporting,
+                    )
+                    Text(
+                        stringResource(R.string.settlement_transfer_order, i + 1, transfers.size),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = DesignTypography.routeCode,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.settlementTotals(
+    total: Long,
+    estimated: Long,
+) {
+    item { SectionBand() }
+    item {
+        InfoRow(
+            name = stringResource(R.string.settlement_total),
+            value = wonText(total),
+            modifier = Modifier.padding(horizontal = Spacing.m).testTag("settlement_total"),
+            isAmount = true,
+            showDivider = estimated > 0,
         )
     }
     if (estimated > 0) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs).testTag("settlement_estimated"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(stringResource(R.string.settlement_estimated), style = TextRoles.supporting)
-                Text(wonText(estimated), style = TextRoles.supporting)
-            }
+            InfoRow(
+                name = stringResource(R.string.settlement_estimated),
+                value = wonText(estimated),
+                modifier = Modifier.padding(horizontal = Spacing.m).testTag("settlement_estimated"),
+                isAmount = true,
+                showDivider = false,
+            )
         }
+    }
+}
+
+private fun LazyListScope.settlementSection(title: Int) {
+    item { SectionBand() }
+    item {
+        Text(
+            stringResource(title),
+            style = TextRoles.sectionTitle,
+            modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs).semantics { heading() },
+        )
     }
 }
 
@@ -1596,13 +1665,7 @@ private fun LazyListScope.excluded(
     describe: (String) -> Triple<String?, String, String>?,
 ) {
     if (excluded.isEmpty()) return
-    item {
-        Text(
-            stringResource(R.string.settlement_excluded),
-            style = TextRoles.sectionTitle,
-            modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.m, bottom = Spacing.xs),
-        )
-    }
+    settlementSection(R.string.settlement_excluded)
     itemsIndexed(excluded) { i, x ->
         val d = describe(x.expenseId)
         ListItem(

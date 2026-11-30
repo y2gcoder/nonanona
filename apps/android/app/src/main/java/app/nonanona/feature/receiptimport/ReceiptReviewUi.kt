@@ -310,22 +310,7 @@ private fun ImageArea(
             }
 
             content.showsMaskedPreview && item.state == ItemState.Ready -> {
-                LaunchedEffect(content.preview == null) { if (content.preview == null) actions.requestPreview() }
-                val preview = content.preview
-                if (preview != null) {
-                    ReceiptImageFrame {
-                        PngImage(
-                            preview.pngBytes,
-                            stringResource(R.string.review_preview_description, preview.maskCount),
-                            Modifier.testTag("review_preview"),
-                        )
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                        CircularProgressIndicator()
-                        Text(stringResource(R.string.review_preview_loading))
-                    }
-                }
+                MaskedPreview(content, actions)
             }
 
             else -> {
@@ -345,6 +330,42 @@ private fun ImageArea(
         }
     }
 }
+
+@Composable
+private fun MaskedPreview(
+    content: ReceiptReviewContent,
+    actions: ReceiptReviewActions,
+) {
+    val preview = content.preview
+    LaunchedEffect(preview == null) { if (preview == null) actions.requestPreview() }
+    ReceiptImageFrame {
+        // 가림을 고쳐 사본을 다시 그리는 동안에도 조작 위치가 움직이지 않게 사진 자리를 유지한다.
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(content.proposal?.ocr.imageAspect()),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (preview != null) {
+                PngImage(
+                    preview.pngBytes,
+                    stringResource(R.string.review_preview_description, preview.maskCount),
+                    Modifier.testTag("review_preview"),
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    modifier = Modifier.padding(Spacing.s),
+                ) {
+                    CircularProgressIndicator()
+                    Text(stringResource(R.string.review_preview_loading))
+                }
+            }
+        }
+    }
+}
+
+private fun OcrResult?.imageAspect(): Float =
+    if (this != null && pixelWidth > 0 && pixelHeight > 0) pixelWidth.toFloat() / pixelHeight else 0.75f
 
 @Composable
 private fun ReceiptImageFrame(content: @Composable () -> Unit) {
@@ -710,7 +731,7 @@ private fun OriginalPhoto(
 ) {
     val bitmap by produceState<ImageBitmap?>(null, file) { value = withContext(Dispatchers.IO) { decodeSampled(file, 1600) } }
     val image = bitmap
-    val aspect = image?.let { it.width.toFloat() / it.height } ?: 0.75f
+    val aspect = image?.let { it.width.toFloat() / it.height } ?: proposal?.ocr.imageAspect()
     val shapes = overlayShapes(proposal, masked)
     Box(
         Modifier

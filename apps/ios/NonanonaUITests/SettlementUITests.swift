@@ -648,7 +648,7 @@ final class SettlementUITests: XCTestCase {
       if !drag(toward: element, in: list()) { scrollStep(list(), up: direction) }
       Thread.sleep(forTimeInterval: 0.5)
     }
-    XCTAssertTrue(clear(), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list()))")
+    XCTAssertTrue(clear(), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list(), for: element))")
     return element
   }
 

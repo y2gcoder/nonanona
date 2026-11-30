@@ -289,7 +289,8 @@ final class ProposalUITests: XCTestCase {
     }
     let list = self.list(containing: element, preferring: ids)
     XCTAssertTrue(
-      isClearOfBars(element, in: list), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list))")
+      isClearOfBars(element, in: list),
+      "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
     return element
   }
 

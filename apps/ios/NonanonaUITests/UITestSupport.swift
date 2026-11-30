@@ -64,18 +64,19 @@ extension XCTestCase {
     return preferred.first ?? nonanona.collectionViews.firstMatch
   }
 
-  /// `list`가 내용을 보이는 영역(창 좌표): 그 목록의 프레임 안에서, 목록과 가로로 겹치는 상단 막대 아래부터 고정 하단 막대
-  /// 위까지. 넓은 창의 상세 목록은 상세 열의 막대만 따진다. `list`가 없으면 창 전체를 목록으로 본다.
-  func visibleArea(of list: XCUIElement? = nil) -> CGRect {
+  /// `list`가 내용을 보이는 영역(창 좌표): 그 목록의 프레임 안에서 상단 막대 아래부터 고정 하단 막대 위까지. 막대는 대상
+  /// `element`와 가로로 겹치는 것만 따진다(요소를 모르면 목록과 겹치는 것). 넓은 창에서는 상세 목록이 창 폭 전체이고 목록 열이
+  /// 그 위에 떠 있어, 목록 열의 막대("사진 고르기")는 상세 열의 요소를 가리지 않는다. `list`가 없으면 창 전체를 목록으로 본다.
+  func visibleArea(of list: XCUIElement? = nil, for element: XCUIElement? = nil) -> CGRect {
     let window = nonanona.windows.firstMatch.frame
-    var area = (list.flatMap { $0.exists ? $0.frame : nil } ?? window).intersection(window)
-    func overlaps(_ frame: CGRect) -> Bool { frame.minX < area.maxX && frame.maxX > area.minX }
+    let area = (list.flatMap { $0.exists ? $0.frame : nil } ?? window).intersection(window)
+    let column = element.flatMap { $0.exists ? $0.frame : nil } ?? area
+    func overlaps(_ frame: CGRect) -> Bool { frame.minX < column.maxX && frame.maxX > column.minX }
     let navBottom = nonanona.navigationBars.allElementsBoundByIndex.map(\.frame).filter(overlaps).map(\.maxY).max()
     let barTop = pinnedBottomBars().map(\.frame).filter(overlaps).map(\.minY).min()
     let top = max(area.minY, navBottom ?? area.minY)
     let bottom = min(area.maxY, barTop ?? area.maxY)
-    area = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
-    return area
+    return CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
   }
 
   /// 상단 막대와 고정 하단 막대에 가리지 않고 눌 수 있는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면
@@ -90,7 +91,7 @@ extension XCTestCase {
     if !id.isEmpty, let bar = pinnedBottomBars().first(where: { $0.descendants(matching: .any)[id].exists }) {
       return window.contains(bar.frame) && bar.frame.insetBy(dx: -0.5, dy: -0.5).contains(frame)
     }
-    return visibleArea(of: list).insetBy(dx: -0.5, dy: -0.5).contains(frame)
+    return visibleArea(of: list, for: element).insetBy(dx: -0.5, dy: -0.5).contains(frame)
   }
 
   /// `list`를 끄는 손가락의 가로 자리. 가로 화면의 왼쪽 끝은 안전 영역 밖(센서 자리)이라 거기서 시작한 끌기는 목록을
@@ -107,7 +108,7 @@ extension XCTestCase {
   /// 두어 상태 막대·홈 표시 막대 자리에서 시작하지 않는다.
   func drag(toward element: XCUIElement, in list: XCUIElement) -> Bool {
     guard element.exists, list.exists else { return false }
-    let area = visibleArea(of: list)
+    let area = visibleArea(of: list, for: element)
     let frame = element.frame
     guard frame.height <= area.height else { return false }
     let margin = area.height * 0.1

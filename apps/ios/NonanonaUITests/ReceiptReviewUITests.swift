@@ -376,7 +376,8 @@ final class ReceiptReviewUITests: XCTestCase {
       Thread.sleep(forTimeInterval: 0.8)
     }
     let list = self.list(containing: element, preferring: Self.lists)
-    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list))")
+    XCTAssertTrue(
+      isClear(element), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
     return element
   }
 

@@ -344,7 +344,7 @@ final class ReceiptReviewUITests: XCTestCase {
     if isClear(element) { return element }
     dismissKeyboard()
     let list = app.collectionViews.firstMatch
-    for direction in Array(repeating: true, count: 12) + Array(repeating: false, count: 24) {
+    for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
       if isClear(element) { return element }
       // 자리를 알면 모자란 만큼만 끈다(큰 글자에서 한 번 넘기기가 틈을 건너뛰지 않게).
       if !drag(toward: element, in: list, nav: reviewNav) {

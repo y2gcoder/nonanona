@@ -121,7 +121,7 @@ extension XCTestCase {
   }
 
   /// 목록을 한 번 넘긴다(`up`이면 아래 내용으로). 세로 화면은 목록의 swipe를 쓴다. 가로 화면은 swipe를 거듭해도 요소가 두 막대
-  /// 사이로 오지 않은 실패가 있어(가로 AX5의 영수증 검토·품목 나누기), 두 막대 사이의 60%만큼 손가락으로 끈다. 손가락은 창 폭의
+  /// 사이로 오지 않은 실패가 있어(가로 AX5의 영수증 검토·품목 나누기), 두 막대 사이의 60%만큼 손가락으로 튕긴다. 손가락은 창 폭의
   /// 10%(안전 영역 안 행 왼쪽 여백)에 둔다.
   func scrollStep(_ list: XCUIElement, up: Bool, nav: XCUIElement? = nil) {
     let window = nonanona.windows.firstMatch.frame
@@ -136,9 +136,10 @@ extension XCTestCase {
     let mid = (band.top + lower) / 2
     let start = nonanona.coordinate(withNormalizedOffset: .zero)
       .withOffset(CGVector(dx: window.width * 0.1, dy: mid + (up ? distance : -distance) / 2))
+    // 멈추지 않고 놓아 관성으로 더 넘긴다(긴 목록의 아래쪽 행은 만들어져야 자리를 알고, 자리를 알면 `drag`가 맞춘다).
     start.press(
       forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -distance : distance)),
-      withVelocity: .slow, thenHoldForDuration: 0.3)
+      withVelocity: .fast, thenHoldForDuration: 0)
   }
 
   /// 글자 칸의 오른쪽 끝을 눌러 커서를 글자 끝에 둔다. 금액 칸은 오른쪽 정렬이라, 가운데를 누르면 커서가 글자 앞에 가서

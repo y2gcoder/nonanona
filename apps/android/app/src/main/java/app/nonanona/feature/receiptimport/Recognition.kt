@@ -123,31 +123,49 @@ object ProposalBuilder {
     private val datePattern = Regex("([0-9]{4})$WS*[-/.年년]$WS*([0-9]{1,2})$WS*[-/.月월]$WS*([0-9]{1,2})")
     private val digitGap = Regex("(?<=[0-9])$WS+(?=[0-9])")
 
+    /** 결제일 라벨 바로 뒤나 값 상자 맨 앞의 날짜 앞에 올 수 있는 글자: 공백, 구분 부호, 괄호, `DATE`. */
+    private const val DATE_LEAD = "^(?:$WS|[:：.\\-–—(（\\[])*(?:DATE)?(?:$WS|[:：.\\-–—(（\\[])*"
+    private val leadingFullDate = Regex(DATE_LEAD + datePattern.pattern, RegexOption.IGNORE_CASE)
+
     /**
      * 카드 전표의 두 자리 연도(`26年11月15日`, `26/11/15`). 결제일 라벨 바로 뒤나 값 상자 맨 앞에 있을 때만 20YY로 읽는다. 숫자 사이
      * 공백을 접지 않고 끝 뒤에 숫자가 이어지면 받지 않아, 뒤의 시각(`26/11/1 20:55`)이나 전표 번호(`26/11/1507`)를 삼키지 않는다.
      */
     private val shortYearDate =
         Regex(
-            "^(?:$WS|[:：.\\-–—])*(?:DATE)?(?:$WS|[:：.\\-–—])*([0-9]{2})$WS*[年/]$WS*([0-9]{1,2})$WS*[月/]$WS*([0-9]{1,2})(?![0-9/])",
+            "$DATE_LEAD([0-9]{2})$WS*[年/]$WS*([0-9]{1,2})$WS*[月/]$WS*([0-9]{1,2})(?![0-9/])",
             RegexOption.IGNORE_CASE,
         )
 
     /** 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"·"총액"·"총요금"과 영수증의 "합계"를 포함한다(ADR-0013). */
-    private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제\\s*금액|총\\s*금액|총액|총\\s*요금"
+    private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제$WS*금액|총$WS*금액|총액|총$WS*요금"
 
     /**
      * 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다)과 숙박 앱의
-     * `지금 결제`(`지금 결제하면 … 할인`은 아니다). [TOTAL] 라벨이 하나라도 있으면 쓰지 않는다.
+     * `지금 결제`(`지금 결제하면 … 할인`, `지금 결제 시 … 할인`은 아니다). [TOTAL] 라벨이 하나라도 있으면 쓰지 않는다.
      */
-    private const val WEAK_TOTAL = "^(?:$WS|\\p{P})*金$WS*額(?!\\p{L})|지금$WS*결제(?![가-힣])"
+    private const val WEAK_TOTAL = "^(?:$WS|\\p{P})*金$WS*額(?!\\p{L})|지금$WS*결제(?!$WS*[가-힣])"
 
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
 
-    /** 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄에서 지운 나머지로 합계를 찾는다. */
+    /**
+     * 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄에서 지운 나머지로 합계를 찾는다.
+     * 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
+     */
     private val taxOrCount =
-        Regex("(?:税額合計|内消費税|合計\\s*税抜|合計\\s*点数)[^0-9)）]*(?:[0-9][0-9,，.]*\\s*(?:円|点)?)?")
+        Regex("(?:税額合計|内消費税等?(?:合計)?|合計$WS*税抜|合計$WS*点数)[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?")
+
+    /**
+     * 합계 라벨로 시작해 금액 하나로 끝나는 상자(`金額 120000`). 이런 상자만 가림 후보에서 뺀다(ADR-0013의 합계 보존). 다른 숫자열·민감
+     * 라벨·별표 번호가 하나라도 있거나 값이 다른 상자에 있으면 main처럼 가린다. 10자리 이상은 금액으로 보지 않는다.
+     */
+    private val totalOnlyBox =
+        Regex(
+            "^(?:$WS|\\p{P})*(?:$TOTAL|金$WS*額|지금$WS*결제)(?:$WS|[:：])*(?:[¥￥₩]|JPY|KRW)?$WS*([0-9][0-9,，.]*)$WS*" +
+                "(?:円|원|JPY|KRW)?(?:$WS|\\p{P})*$",
+            RegexOption.IGNORE_CASE,
+        )
 
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)
@@ -156,14 +174,12 @@ object ProposalBuilder {
         val date = date(rows) ?: throw ProcessingException(ProcessingFailure.MissingDate)
         // 민감 라벨 줄과 같은 기울기 행·다음 행의 번호 조각, 라벨 없는 번호 형식(MaskCheck.kt).
         val selection = MaskSelector.select(ocr)
-        // 합계로 고른 값은 가리지 않는다(ADR-0013의 합계 보존). 통화 표시 없는 6자리 이상 합계는 번호 형식으로 골라지기 때문이다. 그 줄에
-        // 합계 말고도 민감한 글자가 남으면 그대로 가린다.
-        val totalLine = ocr.lines.first { it.id == total.lineId }
+        // 통화 표시 없는 6자리 이상 합계(`金額 120000`)는 번호 형식으로 골라진다. 합계로 읽은 상자가 라벨과 그 금액뿐일 때만 뺀다.
         val maskIds =
-            if (SensitiveText.isSensitive(totalLine.text.replaceFirst(total.digits, ""))) {
-                selection.lineIds
-            } else {
+            if (isTotalOnlyBox(ocr.lines.first { it.id == total.lineId }.text, total.amount)) {
                 selection.lineIds - total.lineId
+            } else {
+                selection.lineIds
             }
         val skew = selection.skew?.let(MaskSelector::degrees)
         val spread = selection.spread?.let(MaskSelector::degrees)
@@ -190,18 +206,18 @@ object ProposalBuilder {
     }
 
     /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다, ご利用日). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다. */
-    private val paymentDateLabel = Regex("결제\\s*(?:일시|일자|일)(?![가-힣])|ご利用日")
+    private val paymentDateLabel = Regex("결제$WS*(?:일시|일자|일)(?![가-힣])|ご利用日")
 
     /**
-     * 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 같은 행 오른쪽 상자의 날짜(가까운 순), 없으면 라벨 높이 안쪽으로 엇갈린 오른쪽 상자의
-     * 날짜(카드 전표는 값을 라벨보다 반 줄쯤 낮게 찍는다), 결제일 라벨이 없거나 날짜를 못 찾으면 위에서부터 첫 날짜.
+     * 지출 날짜: 결제일 라벨 바로 뒤의 날짜, 그 줄의 다른 날짜, 같은 행 오른쪽 상자의 날짜(가까운 순), 라벨 높이 안쪽으로 엇갈린
+     * 오른쪽 상자의 날짜(카드 전표는 값을 라벨보다 반 줄쯤 낮게 찍는다) 순이다. 결제일 라벨이 없거나 날짜를 못 찾으면 위에서부터 첫 날짜.
      */
     private fun date(rows: ProposalRows): String? {
         val labels = rows.lines.filter { paymentDateLabel.containsMatchIn(it.text) }
-        val valueBox = { line: OcrLine -> isoDate(line.text) ?: shortYear(line.text) }
+        val valueBox = { line: OcrLine -> leadingDate(line.text) ?: isoDate(line.text) }
         for (line in labels) {
+            leadingDate(line.text.substring(paymentDateLabel.find(line.text)!!.range.last + 1))?.let { return it }
             isoDate(line.text)?.let { return it }
-            shortYear(line.text.substring(paymentDateLabel.find(line.text)!!.range.last + 1))?.let { return it }
             val sameRow = rows.observedRightOf(line)
             sameRow
                 .sortedBy { it.x }
@@ -222,7 +238,11 @@ object ProposalBuilder {
         return validDate(y.toInt(), mo.toInt(), d.toInt())
     }
 
-    private fun shortYear(text: String): String? {
+    /** 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도). */
+    private fun leadingDate(text: String): String? {
+        leadingFullDate.find(text.replace(digitGap, ""))?.destructured?.let { (y, mo, d) ->
+            return validDate(y.toInt(), mo.toInt(), d.toInt())
+        }
         val (y, mo, d) = shortYearDate.find(text)?.destructured ?: return null
         return validDate(2000 + y.toInt(), mo.toInt(), d.toInt())
     }
@@ -233,18 +253,17 @@ object ProposalBuilder {
         d: Int,
     ): String? = if (mo in 1..12 && d in 1..31) "%04d-%02d-%02d".format(y, mo, d) else null
 
-    /** 합계 금액, 그 금액을 읽은 줄과 글자(통화 판정용), 읽은 숫자 조각(가림 후보에서 뺄 때 쓴다). */
+    /** 합계 금액, 그 금액을 읽은 줄과 글자(통화 판정용). */
     private data class Total(
         val amount: Long,
         val text: String,
         val lineId: Int,
-        val digits: String,
         val needsReview: Boolean = false,
     )
 
     // 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다. 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는 건너뛴다.
-    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*\\s*点)"
-    private const val SKIP = "(?:[^0-9]|[0-9][0-9,，.]*\\s*点)*?"
+    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*$WS*点)"
+    private const val SKIP = "(?:[^0-9]|[0-9][0-9,，.]*$WS*点)*?"
     private val firstNumber = Regex(AMOUNT)
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
@@ -262,7 +281,7 @@ object ProposalBuilder {
         val labels = rows.lines.filter { label.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         for (line in labels) {
             val text = withoutTax(line.text)
-            labeledNumber.find(text)?.let { return amountAt(it, text, line) }
+            labeledNumber.find(text)?.let { amountAt(it, text, line) }?.let { return it }
             rows
                 .observedRightOf(line)
                 .firstNotNullOfOrNull { other -> firstNumber.find(other.text)?.let { amountAt(it, other.text, other) } }
@@ -281,8 +300,31 @@ object ProposalBuilder {
         text: String,
         line: OcrLine,
     ): Total? {
-        val digits = match.groupValues[1]
-        return digits.filter { it in '0'..'9' }.toLongOrNull()?.let { Total(it, text, line.id, digits) }
+        if (!isWellFormed(match.groupValues[1])) return null
+        val digits = match.groupValues[1].filter { it in '0'..'9' }
+        return digits.toLongOrNull()?.let { Total(it, text, line.id) }
+    }
+
+    /**
+     * 쉼표 뒤 자릿수가 3이 아닌 금액(`¥4,8080`)은 OCR 오독이라 그 후보를 건너뛴다. 강한 라벨의 오독 금액이 약한 라벨의 바른 금액을 이기지
+     * 않게 한다. 끝에 붙은 구분 부호(`3,`)는 따지지 않는다.
+     */
+    private fun isWellFormed(token: String): Boolean {
+        val groups = token.trimEnd(',', '，', '.').substringBefore('.').split(',', '，')
+        return groups.size == 1 || (groups.first().length in 1..3 && groups.drop(1).all { it.length == 3 })
+    }
+
+    private fun isTotalOnlyBox(
+        text: String,
+        amount: Long,
+    ): Boolean {
+        val digits =
+            totalOnlyBox
+                .find(text)
+                ?.groupValues
+                ?.get(1)
+                ?.filter { it in '0'..'9' } ?: return false
+        return digits.length <= 9 && digits.toLongOrNull() == amount
     }
 
     private class ProposalRows(

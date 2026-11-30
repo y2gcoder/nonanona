@@ -361,7 +361,8 @@ enum ProposalBuilder {
     let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     for line in labels {
       let text = withoutTax(line.text)
-      if let value = number(after: totalKeyword, in: text) { return Total(amount: value, text: text) }
+      // 통화는 세액 문구를 지우기 전 줄로 판정한다(`合計 1,100 (内消費税 ¥100)`의 ¥).
+      if let value = number(after: totalKeyword, in: text) { return Total(amount: value, text: line.text) }
       if let found = rows.observedRight(of: line).lazy.compactMap({ other in
         number(after: "", in: other.text).map { Total(amount: $0, text: other.text) }
       }).first {
@@ -376,33 +377,52 @@ enum ProposalBuilder {
     }
   }
 
-  /// 결제 캡처의 합계 낱말(`captureTotalKeyword`). 같은 행에 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인
-  /// 맥락이 있는 상자는 라벨로도 값으로도 쓰지 않는다. 그 행의 숫자는 그 번호나 할인액일 수 있다.
+  /// 결제 캡처 낱말 뒤의 금액. 금액은 통화 기호·코드나 원·円 단위가 붙거나 숫자만이다(`총액 RSV-12345`, `총액 CARDNO 4938`은 아니다).
+  static let amountForm =
+    "(?:[¥￥₩W\\\\]|JPY|KRW)?\(whitespace)*([0-9][0-9,，.]*)\(whitespace)*(?:円|원|JPY|KRW)?"
+  static let captureInline =
+    "(?:\(captureTotalKeyword))(?:\(whitespace)|[:：])*\(amountForm)(?:\(whitespace)|\\p{P})*$"
+
+  /// 결제 캡처의 합계 낱말(`captureTotalKeyword`). 고른 값이 금액 꼴이 아니거나, 그 값 상자가 가림 후보로 잡히거나, 라벨·값 연결과 같은
+  /// 보정 행에 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인 맥락이 있으면 합계가 아니다. 그 숫자는 번호나
+  /// 할인액일 수 있다.
   private static func captureTotal(_ rows: ProposalRows) -> Total? {
-    func usable(_ box: OCRLine) -> Bool {
+    func rowClear(_ box: OCRLine) -> Bool {
       !rows.row(of: box).contains { other in
         let text = SensitiveText(other.text)
         return matches(discount, other.text) || text.hasLabel || text.isWeakStandaloneLabel
           || text.text.range(of: phoneNumber, options: .regularExpression) != nil
       }
     }
+    func value(_ box: OCRLine) -> Bool { !rows.masked.contains(box.id) && rowClear(box) }
     let labels = rows.lines.filter {
-      matches(captureTotalKeyword, $0.text) && !matches(subtotalKeyword, $0.text) && usable($0)
+      matches(captureTotalKeyword, $0.text) && !matches(subtotalKeyword, $0.text) && rowClear($0)
     }
     for line in labels {
-      if let value = number(after: captureTotalKeyword, in: line.text) { return Total(amount: value, text: line.text) }
+      if value(line), let amount = firstGroup(captureInline, in: line.text) {
+        return Total(amount: amount, text: line.text)
+      }
       if let found = rows.observedRight(of: line).lazy.compactMap({ other in
-        usable(other) ? number(after: "", in: other.text).map { Total(amount: $0, text: other.text) } : nil
+        matches(captureAmountBox, other.text) && value(other)
+          ? number(after: "", in: other.text).map { Total(amount: $0, text: other.text) } : nil
       }).first {
         return found
       }
     }
     return rows.correctedValue(labels) { other in
-      guard matches(captureAmountBox, other.text), isoDate(other.text) == nil, usable(other),
+      guard matches(captureAmountBox, other.text), isoDate(other.text) == nil, value(other),
         let amount = number(after: "", in: other.text)
       else { return nil }
       return Total(amount: amount, text: other.text, needsReview: true)
     }
+  }
+
+  private static func firstGroup(_ pattern: String, in text: String) -> Int? {
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+      let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let r = Range(m.range(at: 1), in: text)
+    else { return nil }
+    return Int(String(text[r].filter { $0.isASCII && $0.isNumber }))
   }
 
   private static func withoutTax(_ text: String) -> String {
@@ -413,13 +433,20 @@ enum ProposalBuilder {
     let ocr: OCRResult
     var lines: [OCRLine] { ocr.lines }
     private lazy var geometry = ItemRowGeometry.boxes(ocr)
+    /// 가림이 고른 줄. 제안의 가림 후보와 같은 계산이다.
+    lazy var masked = SensitiveLines(ocr).ids
 
     init(ocr: OCRResult) { self.ocr = ocr }
 
-    /// 그 상자와 같은 행의 상자(자신 포함).
+    /// 그 상자와 같은 행의 상자(자신 포함). 관측 좌표의 행과, 보정이 있으면 라벨·값 연결과 같은 보정 좌표의 행을 합친다.
     func row(of box: OCRLine) -> [OCRLine] {
       let mid = box.y + box.height / 2
-      return lines.filter { abs($0.y + $0.height / 2 - mid) < box.height / 2 }
+      var row = lines.filter { abs($0.y + $0.height / 2 - mid) < box.height / 2 }
+      let (boxes, correction) = geometry
+      guard correction != nil, let me = boxes.first(where: { $0.line.id == box.id }) else { return row }
+      let ids = Set(row.map(\.id))
+      row += boxes.filter { $0.distance(to: me) < 0.5 && !ids.contains($0.line.id) }.map(\.line)
+      return row
     }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {
@@ -473,11 +500,12 @@ enum ProposalBuilder {
     return hangulLines >= 2 ? "KRW" : "JPY"
   }
 
-  /// 라벨 뒤 첫 금액. 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니고, 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는 건너뛴다.
+  /// 라벨 뒤 첫 금액. 숫자 바로 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니고(`点数`의 `点`은 아니다), 라벨과 금액 사이의 점수
+  /// (`合計(2点) ¥1,200`)는 건너뛴다.
   static func number(after keyword: String, in text: String) -> Int? {
     let pattern =
       (keyword.isEmpty ? "" : "(?:\(keyword))")
-      + "(?:[^0-9]|[0-9][0-9,，.]*\(whitespace)*点)*?([0-9][0-9,，.]*)(?![0-9,，.]*\(whitespace)*点)"
+      + "(?:[^0-9]|[0-9][0-9,，.]*点(?!数))*?([0-9][0-9,，.]*)(?![0-9,，.]*点(?!数))"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
       let r = Range(m.range(at: 1), in: text)

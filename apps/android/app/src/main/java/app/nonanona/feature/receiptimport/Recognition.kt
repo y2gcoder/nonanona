@@ -211,12 +211,16 @@ object ProposalBuilder {
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
     private val captureKeyword = Regex(CAPTURE_TOTAL)
 
-    // 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다. 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는 건너뛴다.
-    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*$WS*点)"
-    private const val SKIP = "(?:[^0-9]|[0-9][0-9,，.]*$WS*点)*?"
+    // 숫자 바로 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다(`点数`의 `点`은 아니다). 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는
+    // 건너뛴다.
+    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!数))"
+    private const val SKIP = "(?:[^0-9]|[0-9][0-9,，.]*点(?!数))*?"
     private val labeledNumber = Regex("(?:$TOTAL)$SKIP$AMOUNT", RegexOption.IGNORE_CASE)
-    private val captureNumber = Regex("(?:$CAPTURE_TOTAL)$SKIP$AMOUNT")
     private val firstNumber = Regex(AMOUNT)
+
+    /** 결제 캡처 낱말 뒤의 금액. 금액은 통화 기호·코드나 원·円 단위가 붙거나 숫자만이다(`총액 RSV-12345`, `총액 CARDNO 4938`은 아니다). */
+    private const val AMOUNT_FORM = "(?:[¥￥₩W\\\\]|JPY|KRW)?$WS*([0-9][0-9,，.]*)$WS*(?:円|원|JPY|KRW)?"
+    private val captureInline = Regex("(?:$CAPTURE_TOTAL)(?:$WS|[:：])*$AMOUNT_FORM(?:$WS|\\p{P})*$", RegexOption.IGNORE_CASE)
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
@@ -230,7 +234,8 @@ object ProposalBuilder {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         for (line in labels) {
             val text = withoutTax(line.text)
-            number(labeledNumber, text)?.let { return Total(it, text) }
+            // 통화는 세액 문구를 지우기 전 줄로 판정한다(`合計 1,100 (内消費税 ¥100)`의 ¥).
+            number(labeledNumber, text)?.let { return Total(it, line.text) }
             rows
                 .observedRightOf(line)
                 .firstNotNullOfOrNull { number(firstNumber, it.text)?.let { amount -> Total(amount, it.text) } }
@@ -243,24 +248,33 @@ object ProposalBuilder {
     }
 
     /**
-     * 결제 캡처의 합계 낱말([CAPTURE_TOTAL]). 같은 행에 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인 맥락이
-     * 있는 상자는 라벨로도 값으로도 쓰지 않는다. 그 행의 숫자는 그 번호나 할인액일 수 있다.
+     * 결제 캡처의 합계 낱말([CAPTURE_TOTAL]). 고른 값이 금액 꼴이 아니거나, 그 값 상자가 가림 후보로 잡히거나, 라벨·값 연결과 같은 보정 행에
+     * 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인 맥락이 있으면 합계가 아니다. 그 숫자는 번호나 할인액일 수 있다.
      */
     private fun captureTotal(rows: ProposalRows): Total? {
-        fun usable(box: OcrLine) =
+        fun rowClear(box: OcrLine) =
             rows.rowOf(box).none {
                 discount.containsMatchIn(it.text) || SensitiveText.isLabel(it.text) || SensitiveText.isWeakStandaloneLabel(it.text)
             }
-        val labels = rows.lines.filter { captureKeyword.containsMatchIn(it.text) && !subtotal.containsMatchIn(it.text) && usable(it) }
+
+        fun value(box: OcrLine): Boolean = box.id !in rows.masked && rowClear(box)
+        val labels = rows.lines.filter { captureKeyword.containsMatchIn(it.text) && !subtotal.containsMatchIn(it.text) && rowClear(it) }
         for (line in labels) {
-            number(captureNumber, line.text)?.let { return Total(it, line.text) }
+            if (value(line)) number(captureInline, line.text)?.let { return Total(it, line.text) }
             rows
                 .observedRightOf(line)
-                .firstNotNullOfOrNull { other -> number(firstNumber, other.text)?.let { Total(it, other.text) }?.takeIf { usable(other) } }
-                ?.let { return it }
+                .firstNotNullOfOrNull { other ->
+                    if (captureAmountBox.matches(other.text) &&
+                        value(other)
+                    ) {
+                        number(firstNumber, other.text)?.let { Total(it, other.text) }
+                    } else {
+                        null
+                    }
+                }?.let { return it }
         }
         return rows.correctedValue(labels) { other ->
-            if (!captureAmountBox.matches(other.text) || isoDate(other.text) != null || !usable(other)) return@correctedValue null
+            if (!captureAmountBox.matches(other.text) || isoDate(other.text) != null || !value(other)) return@correctedValue null
             number(firstNumber, other.text)?.let { Total(it, other.text, needsReview = true) }
         }
     }
@@ -273,15 +287,22 @@ object ProposalBuilder {
         val lines = ocr.lines
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
+        /** 가림이 고른 줄. 제안의 가림 후보와 같은 계산이다. */
+        val masked by lazy { MaskSelector.select(ocr).lineIds.toSet() }
+
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2
             return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
         }
 
-        /** 그 상자와 같은 행의 상자(자신 포함). */
+        /** 그 상자와 같은 행의 상자(자신 포함). 관측 좌표의 행과, 보정이 있으면 라벨·값 연결과 같은 보정 좌표의 행을 합친다. */
         fun rowOf(box: OcrLine): List<OcrLine> {
             val mid = box.y + box.height / 2
-            return lines.filter { abs(it.y + it.height / 2 - mid) < box.height / 2 }
+            val observed = lines.filter { abs(it.y + it.height / 2 - mid) < box.height / 2 }
+            val (boxes, correction) = geometry
+            if (correction == null) return observed
+            val self = boxes.first { it.line.id == box.id }
+            return (observed + boxes.filter { it.distance(self) < 0.5 }.map { it.line }).distinct()
         }
 
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

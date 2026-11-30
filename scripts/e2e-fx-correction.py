@@ -242,7 +242,7 @@ def a_x6():
 # ---------------------------------------------------------------- 흐름
 def main():
     log(f"FX correction E2E host={HOST} evidence={OUT}")
-    s.backend("reset")
+    s.backend(*s.pb.reset_args())
     setup()
     if HOST == "ios":
         s.ios_build()

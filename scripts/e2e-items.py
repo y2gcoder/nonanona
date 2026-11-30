@@ -11,10 +11,12 @@ i01(3,500엔, 공유 셋·한 사람 둘): 실제 기기 번역 제공자 상태
 사전 조건: mise run local:up. iOS는 부팅한 시뮬레이터, Android는 실행 중인 에뮬레이터 하나(adb 기기 하나).
 사용: python3 -I scripts/e2e-items.py ios <시뮬레이터 UDID> [증거 폴더]
       python3 -I scripts/e2e-items.py android [증거 폴더]
+E2E_PREBUILT=<폴더>면 기기를 켜기 전에 scripts/e2e-prebuild.py로 만든 앱을 설치하고 빌드하지 않는다.
 """
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -51,9 +53,18 @@ if PLATFORM == "android":
 
     PKG = abase.PKG
 
-spec = importlib.util.spec_from_file_location("local_backend", ROOT / "scripts" / "local-backend.py")
-lb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lb)
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / file)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+lb = load("local_backend", "local-backend.py")
+pb = load("e2e_prebuild", "e2e-prebuild.py")
+DD = pb.derived_data(WORK)
 
 
 def log(msg):
@@ -128,18 +139,14 @@ def expect_i02_included(by):
 
 # ---------------------------------------------------------------- iOS
 def ios_build():
-    log("iOS build-for-testing (Debug, local backend mode)")
-    with open(WORK / "ios-build.log", "w") as f:
-        run(["xcodebuild", "build-for-testing", "-project", "Nonanona.xcodeproj", "-scheme", "Nonanona",
-             "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(WORK / "dd")],
-            cwd=IOS, stdout=f, stderr=subprocess.STDOUT)
+    pb.ios_build(UDID, DD, WORK, log)
     subprocess.run(["xcrun", "simctl", "uninstall", UDID, APP_ID], capture_output=True)
-    run(["xcrun", "simctl", "install", UDID, str(WORK / "dd/Build/Products/Debug-iphonesimulator/Nonanona.app")])
+    run(["xcrun", "simctl", "install", UDID, str(DD / "Build/Products/Debug-iphonesimulator/Nonanona.app")])
 
 
 def ios_launch(translation=""):
     env = {"SIMCTL_CHILD_NONANONA_LOCAL_ACCOUNT": "host", "SIMCTL_CHILD_NONANONA_ITEM_TRANSLATION": translation}
-    run(["xcrun", "simctl", "launch", "--terminate-running-process", UDID, APP_ID], env={**__import__("os").environ, **env},
+    run(["xcrun", "simctl", "launch", "--terminate-running-process", UDID, APP_ID], env={**os.environ, **env},
         capture_output=True)
     time.sleep(2)
     log(f"iOS launch (item translation: {translation or 'Apple Translation'})")
@@ -156,10 +163,10 @@ def ios_kill():
 def ios_test(name):
     d = Path(tempfile.mkdtemp(dir=WORK, prefix=name + "."))
     log(f"iOS test {name}")
-    env = {**__import__("os").environ, "TEST_RUNNER_EXPECT_LOCAL_BACKEND": "1"}
+    env = {**os.environ, "TEST_RUNNER_EXPECT_LOCAL_BACKEND": "1"}
     with open(d / "test.log", "w") as f:
         r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Nonanona.xcodeproj", "-scheme", "Nonanona",
-                            "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(WORK / "dd"),
+                            "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(DD),
                             "-resultBundlePath", str(d / "result.xcresult"),
                             f"-only-testing:NonanonaUITests/ItemSplitUITests/{name}"],
                            cwd=IOS, stdout=f, stderr=subprocess.STDOUT, env=env)
@@ -336,11 +343,9 @@ def a_settings(translation=""):
 
 
 def a_install():
-    log("Android assembleDebug (local backend mode)")
-    with open(WORK / "android-build.log", "w") as f:
-        run([str(ROOT / "scripts" / "slot.sh"), "gradle-build", "2", "--", "./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
+    apk = pb.android_apk(WORK, log)
     u.adb("uninstall", PKG, check=False)
-    u.adb("install", "-r", str(APK))
+    u.adb("install", "-r", str(apk))
     u.sh("settings put system font_scale 1.0")
     u.sh("rm -rf /sdcard/Pictures/NonanonaItems && mkdir -p /sdcard/Pictures/NonanonaItems")
     for name in NAMES:
@@ -606,7 +611,7 @@ def android_main():
 # ---------------------------------------------------------------- main
 def main():
     log(f"platform={PLATFORM} evidence={OUT}")
-    backend("reset")
+    backend(*pb.reset_args())
     if PLATFORM == "ios":
         ios_main()
     else:

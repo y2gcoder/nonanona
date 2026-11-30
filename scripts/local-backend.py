@@ -4,6 +4,7 @@
 사용(저장소 루트, mise 환경에서):
   python3 -I scripts/local-backend.py up            스택 시작 + reset
   python3 -I scripts/local-backend.py reset         DB 초기화 → 가상 계정 → 가상 여행방·초대·정산 여행방 → 기준환율 가상 시험값 → 앱 설정 파일
+  python3 -I scripts/local-backend.py reset --keep-accounts   같은 초기화, 가상 계정 비밀번호는 직전 값 그대로(미리 빌드한 앱용)
   python3 -I scripts/local-backend.py down          스택 정지 + 앱 설정 파일 삭제(앱은 테스트 모드로 돌아간다)
   python3 -I scripts/local-backend.py api-stop|api-start   API 게이트웨이만 멈추고 다시 띄운다(연결 실패 재현)
   python3 -I scripts/local-backend.py revoke-sessions      가상 회원 계정의 서버 세션을 지운다(세션 만료 재현)
@@ -133,13 +134,16 @@ def query(sql, log_name):
     return (RUN / f"{log_name}.log").read_text(encoding="utf-8")
 
 
-def reset(version=None):
-    """version을 주면 그 마이그레이션까지만 적용한다(업그레이드 검사용). 그때는 기준환율 가상 시험값을 넣지 않는다."""
+def reset(version=None, keep_accounts=False):
+    """version을 주면 그 마이그레이션까지만 적용한다(업그레이드 검사용). 그때는 기준환율 가상 시험값을 넣지 않는다.
+    keep_accounts면 직전 reset의 가상 계정 비밀번호를 다시 쓴다. 미리 빌드한 앱(e2e-prebuild.py)에 박힌 값과 맞춘다."""
+    if keep_accounts:
+        saved = json.loads((RUN / "accounts.json").read_text())
     supabase("db", "reset", *(["--version", version] if version else []), log_name="db-reset")
     env = status()
     log("migrations applied")
-    member_password = secrets.token_urlsafe(24)
-    host_password = secrets.token_urlsafe(24)
+    member_password = saved["member"][1] if keep_accounts else secrets.token_urlsafe(24)
+    host_password = saved["host"][1] if keep_accounts else secrets.token_urlsafe(24)
     admin_create_user(env, HOST[0], HOST[1], host_password)
     admin_create_user(env, MEMBER[0], MEMBER[1], member_password)
     log("synthetic accounts created (host, member)")
@@ -286,7 +290,7 @@ def main():
         log("local stack started")
         reset()
     elif cmd == "reset":
-        reset()
+        reset(keep_accounts="--keep-accounts" in sys.argv[2:])
     elif cmd == "down":
         supabase("stop", "--no-backup", log_name="stop", check=False)
         for path in (ANDROID_CONFIG, IOS_CONFIG):

@@ -10,11 +10,13 @@
 
 사전 조건: mise run local:up, 부팅한 iOS 시뮬레이터 하나와 실행 중인 Android 에뮬레이터 하나(adb 기기 하나).
 사용: python3 -I scripts/e2e-settlement.py <iOS 시뮬레이터 UDID> <방장 기기: ios|android> [증거 폴더]
+E2E_PREBUILT=<폴더>면 기기를 켜기 전에 scripts/e2e-prebuild.py로 만든 앱을 설치하고 빌드하지 않는다.
 """
 
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -44,9 +46,18 @@ sys.path.insert(0, str(ANDROID / "scripts"))
 import adbui as u  # noqa: E402
 import e2e as abase  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("local_backend", ROOT / "scripts" / "local-backend.py")
-lb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lb)
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / file)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+lb = load("local_backend", "local-backend.py")
+pb = load("e2e_prebuild", "e2e-prebuild.py")
+DD = pb.derived_data(WORK)
 PKG = abase.PKG
 
 
@@ -101,18 +112,14 @@ def server(label, expect=None):
 
 # ---------------------------------------------------------------- iOS
 def ios_build():
-    log("iOS build-for-testing (Debug, local backend mode)")
-    with open(WORK / "ios-build.log", "w") as f:
-        run(["xcodebuild", "build-for-testing", "-project", "Nonanona.xcodeproj", "-scheme", "Nonanona",
-             "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(WORK / "dd")],
-            cwd=IOS, stdout=f, stderr=subprocess.STDOUT)
+    pb.ios_build(UDID, DD, WORK, log)
     subprocess.run(["xcrun", "simctl", "uninstall", UDID, APP_ID], capture_output=True)
-    run(["xcrun", "simctl", "install", UDID, str(WORK / "dd/Build/Products/Debug-iphonesimulator/Nonanona.app")])
+    run(["xcrun", "simctl", "install", UDID, str(DD / "Build/Products/Debug-iphonesimulator/Nonanona.app")])
 
 
 def ios_launch():
     env = {"SIMCTL_CHILD_NONANONA_LOCAL_ACCOUNT": "host" if HOST_PLATFORM == "ios" else "member"}
-    run(["xcrun", "simctl", "launch", "--terminate-running-process", UDID, APP_ID], env={**__import__("os").environ, **env},
+    run(["xcrun", "simctl", "launch", "--terminate-running-process", UDID, APP_ID], env={**os.environ, **env},
         capture_output=True)
     time.sleep(2)
 
@@ -131,10 +138,10 @@ def ios_test(name, **env):
     extra = {f"TEST_RUNNER_{k}": v for k, v in {"EXPECT_LOCAL_BACKEND": "1", **env}.items()}
     with open(d / "test.log", "w") as f:
         r = subprocess.run(["xcodebuild", "test-without-building", "-project", "Nonanona.xcodeproj", "-scheme", "Nonanona",
-                            "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(WORK / "dd"),
+                            "-destination", f"platform=iOS Simulator,id={UDID}", "-derivedDataPath", str(DD),
                             "-resultBundlePath", str(d / "result.xcresult"),
                             f"-only-testing:NonanonaUITests/SettlementUITests/{name}"],
-                           cwd=IOS, stdout=f, stderr=subprocess.STDOUT, env={**__import__("os").environ, **extra})
+                           cwd=IOS, stdout=f, stderr=subprocess.STDOUT, env={**os.environ, **extra})
     text = (d / "test.log").read_text(errors="replace")
     (d / "export").mkdir()
     subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(d / "result.xcresult"),
@@ -229,11 +236,9 @@ def a_launch():
 
 
 def a_install():
-    log("Android assembleDebug (local backend mode)")
-    with open(WORK / "android-build.log", "w") as f:
-        run([str(ROOT / "scripts" / "slot.sh"), "gradle-build", "2", "--", "./gradlew", ":app:assembleDebug"], cwd=ANDROID, stdout=f, stderr=subprocess.STDOUT)
+    apk = pb.android_apk(WORK, log)
     u.adb("uninstall", PKG, check=False)
-    u.adb("install", "-r", str(APK))
+    u.adb("install", "-r", str(apk))
     u.sh("settings put system font_scale 1.0")
     u.sh("rm -rf /sdcard/Pictures/NonanonaSettle && mkdir -p /sdcard/Pictures/NonanonaSettle")
     for name in NAMES:
@@ -542,7 +547,7 @@ def late_member_expense():
 
 def main():
     log(f"host={HOST_PLATFORM} member={MEMBER_PLATFORM} evidence={OUT}")
-    backend("reset")
+    backend(*pb.reset_args())
     ios_build()
     run(["xcrun", "simctl", "addmedia", UDID, *[str(FIXTURES / n) for n in NAMES]])
     for _ in range(30):

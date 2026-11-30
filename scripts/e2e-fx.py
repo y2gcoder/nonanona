@@ -232,7 +232,7 @@ def a_f6(prefix):
 # ---------------------------------------------------------------- 흐름
 def main():
     log(f"FX E2E host={HOST} evidence={OUT}")
-    s.backend("reset")
+    s.backend(*s.pb.reset_args())
     member_submits()
     if HOST == "ios":
         s.ios_build()

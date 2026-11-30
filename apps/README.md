@@ -200,6 +200,18 @@ mise run e2e:settlement -- <시뮬레이터 UDID> android [증거 폴더]   # An
 mise run e2e:settlement -- <시뮬레이터 UDID> ios [증거 폴더]       # iOS 방장, Android 회원
 ```
 
+E2E가 직접 빌드하면 기기가 켜진 동안 iOS·Android 빌드가 함께 돌아 메모리가 몰린다. 기기를 켜기 전에 빌드해 두려면 아래 순서로 실행한다. 정산·엔화 기준환율(`e2e:fx`, `e2e:fx-correction`)·품목(`e2e:items`) E2E가 같은 산출물을 쓴다.
+
+```sh
+mise run e2e:prebuild -- <시뮬레이터 UDID> <산출물 폴더>   # 기기는 꺼 둔다. iOS derivedData + Android APK
+# 시뮬레이터 부팅, mise run android:emulator <AVD>
+E2E_PREBUILT=<산출물 폴더> mise run e2e:settlement -- <시뮬레이터 UDID> android [증거 폴더]
+```
+
+- 앱은 빌드할 때 `local:reset`이 만든 가상 계정 비밀번호를 박아 넣는다. 그래서 `E2E_PREBUILT`를 주면 E2E는 DB를 다시 만들 때 비밀번호를 바꾸지 않는다(`local-backend.py reset --keep-accounts`). 미리 빌드한 뒤 다른 `local:reset`이 돌아 설정이 바뀌었으면 E2E가 시작할 때 멈추고 다시 빌드하라고 알린다.
+- 앱 코드를 고쳤으면 `e2e:prebuild`를 다시 실행한다. 같은 산출물 폴더면 증분으로 빌드한다.
+- `E2E_PREBUILT`가 없으면 E2E가 전처럼 직접 빌드한다.
+
 ### 엔화의 원화 기준 ([ADR-0008](../docs/adr/0008-jpy-reference-rate.md))
 
 - 검토 화면의 원화에서 엔화 지출은 "실제 청구액 · 환전 원가 · 기준환율 예상" 중 하나를 고른다(이 순서가 우선순위다). 환전 원가는 환전에 쓴 원화와 받은 엔을 적으면 계산식과 원화를 보인다. 기준환율 예상은 서버가 정한 고시값(한국은행 ECOS 원/일본엔(100엔))과 예상 금액, 지출일에 고시가 없으면 그 사실, 가상 시험값이면 "가상 시험 환율 · 시장 환율 아님"을 보인다. 고시값이 없거나 아직 확인하지 못한 날이면 예상 금액이 없고 포함할 수 없다(보류).

@@ -51,11 +51,14 @@ internal fun ReceiptEditorLayout(
             containerColor = colors.background,
             contentColor = colors.content,
             topBar = {
-                TopAppBar(
-                    title = { Text(title, modifier = titleModifier, style = DesignTypography.screenTitle) },
-                    navigationIcon = { onBack?.let { NavigateBackButton(it) } },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background, titleContentColor = colors.content),
-                )
+                // 낮은 창의 글자 자판은 앱 막대까지 두면 편집할 높이를 거의 남기지 않는다.
+                if (!inlineActions || !editing) {
+                    TopAppBar(
+                        title = { Text(title, modifier = titleModifier, style = DesignTypography.screenTitle) },
+                        navigationIcon = { onBack?.let { NavigateBackButton(it) } },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background, titleContentColor = colors.content),
+                    )
+                }
             },
             bottomBar = { if (!inlineActions && !editing) actions?.invoke() },
             snackbarHost = snackbarHost,

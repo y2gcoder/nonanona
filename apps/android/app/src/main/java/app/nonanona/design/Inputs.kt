@@ -6,12 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,11 +39,14 @@ import androidx.compose.material3.getSelectedDate
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +55,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import kotlinx.coroutines.flow.collectLatest
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -146,11 +157,15 @@ fun InputField(
     modifier: Modifier = Modifier,
     kind: InputFieldKind = InputFieldKind.Text,
     errorMessage: String? = null,
+    keyboardType: KeyboardType = if (kind == InputFieldKind.Amount) KeyboardType.Decimal else KeyboardType.Text,
+    autoCorrectEnabled: Boolean = false,
+    revealWhileEditing: Boolean = false,
 ) {
     val colors = MaterialTheme.designColors
     var focused by remember { mutableStateOf(false) }
     val keyboardFocused = focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val amount = kind == InputFieldKind.Amount
+    val boxModifier = if (revealWhileEditing) focusedInputBox(focused, value) else Modifier
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -167,17 +182,51 @@ fun InputField(
             ),
         keyboardOptions =
             KeyboardOptions(
-                keyboardType = if (amount) KeyboardType.Decimal else KeyboardType.Text,
-                autoCorrectEnabled = false,
+                keyboardType = keyboardType,
+                autoCorrectEnabled = autoCorrectEnabled,
             ),
         cursorBrush = SolidColor(colors.ink),
         decorationBox = { input ->
             // 라벨을 편집기의 장식 안에 둔다. contentDescription이 입력값을 가리는 것을 피하고 편집 동작을 보존한다.
-            InputFrame(label, errorMessage, isActive = focused, keyboardFocused = keyboardFocused, hideError = true) {
+            InputFrame(
+                label,
+                errorMessage,
+                isActive = focused,
+                keyboardFocused = keyboardFocused,
+                boxModifier = boxModifier,
+                hideError = true,
+            ) {
                 Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { input() }
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun focusedInputBox(
+    focused: Boolean,
+    value: String,
+): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    LaunchedEffect(focused, value, density, ime, target) {
+        if (focused) {
+            snapshotFlow {
+                val end = target.getBottom(density)
+                end > 0 && ime.getBottom(density) == end
+            }.collectLatest { settled ->
+                if (settled) {
+                    // 기본 편집기는 커서를 드러낸다. 자판과 입력 뒤 배치가 정해지면 상자 전체를 드러낸다.
+                    withFrameNanos {}
+                    requester.bringIntoView()
+                }
+            }
+        }
+    }
+    return Modifier.bringIntoViewRequester(requester)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

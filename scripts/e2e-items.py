@@ -289,10 +289,18 @@ def reach(screen, **query):
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
         # 목록은 위 앱 막대(상태 막대 포함 약 230px) 밑으로도 이어진다. 그 아래로 내려온 것만 누를 수 있다.
-        top = box.bounds[1] + 300 if box else 0
-        bottom = box.bounds[3] - 20 if box else 10**6
-        if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
-            # 넘긴 목록이 아직 미끄러지는 중이면 누르기가 다른 칸에 맞는다. 자리가 멈춘 뒤에 돌려준다.
+        # 품목 목록 태그는 앱 막대와 하단 막대를 뺀 실제 뷰포트다.
+        top = box.bounds[1] + (1 if screen == "item_split_screen" else 300) if box else 0
+        bottom = box.bounds[3] - (1 if screen == "item_split_screen" else 20) if box else 10**6
+        in_bar = (
+            screen == "item_split_screen"
+            and query.get("id") in ("items_apply", "items_propose")
+            and hit
+            and box
+            and hit.bounds[1] >= box.bounds[3]
+        )
+        if hit and (in_bar or top <= hit.bounds[1] and hit.bounds[3] <= bottom):
+            # 넘긴 목록이 멈춘 뒤 눌러 다른 칸에 닿지 않게 한다.
             time.sleep(0.8)
             again = u.find(id=query["id"]) if "id" in query else u.find(**query)
             if again and again.bounds == hit.bounds:
@@ -324,13 +332,14 @@ def type_into(screen, id_, value):
         u.tap(field)
         time.sleep(1.0)
         shown = "mInputShown=true" in u.sh("dumpsys input_method | grep mInputShown", check=False)
-        if shown and (numeric is None or ime_numeric() == numeric):
+        focused = u.find(id=id_)
+        if shown and focused and focused.focused and (numeric is None or ime_numeric() == numeric):
             break
         log(f"  tap on {id_} focused another field; retry")
         hide_keyboard()
     else:
         raise AssertionError(f"could not focus {id_}")
-    current = until(lambda: u.find(id=id_), 10, f"{id_} visible").text or ""
+    current = focused.text or ""
     u.sh("input keyevent KEYCODE_MOVE_END")
     if current:
         u.sh("input keyevent " + " ".join(["KEYCODE_DEL"] * (len(current) + 2)))
@@ -438,8 +447,10 @@ def a_open_item_split(amount, krw):
 
 def person(line, name):
     reach("item_split_screen", id=f"item_{line}_person_1")
-    u.tap(a_chip("item_split_screen", f"item_{line}_person", name))
-    time.sleep(0.3)
+    chip = a_chip("item_split_screen", f"item_{line}_person", name)
+    assert chip.checkable, chip
+    u.tap(chip)
+    until(lambda: (node := u.find(id=chip.id)) and node.checked != chip.checked, 5, f"{chip.id} toggled")
 
 
 def share_row(text):

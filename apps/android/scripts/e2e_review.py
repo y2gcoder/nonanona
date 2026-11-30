@@ -114,20 +114,28 @@ def until(fn, timeout=30, what=""):
     raise AssertionError(f"timed out: {what}")
 
 
-def reach(screen, **query):
+def reach(screen, *, toward_top=False, **query):
     """목록(screen) 안에서 위아래로 넘겨, 상단 막대와 하단 확인 막대에 가리지 않는 자리로 가져온다."""
     hide_keyboard()
-    for direction in [1] * 10 + [-1] * 20:
+    first = -1 if toward_top else 1
+    for direction in [first] * 10 + [-first] * 20:
         nodes = u.dump()
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
-        bar = u.find(nodes, id="review_confirm_hint")
-        top = box.bounds[1] + 200 if box else 0
-        bottom = bar.bounds[1] - 10 if bar and screen == "review_screen" else (box.bounds[3] if box else 10**6)
+        # 검토 화면의 목록 태그는 앱 막대와 확인 막대를 뺀 실제 뷰포트다.
+        top = box.bounds[1] + (1 if screen == "review_screen" else 200) if box else 0
+        bottom = box.bounds[3] - (1 if screen == "review_screen" else 0) if box else 10**6
         if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
-            return hit
+            time.sleep(0.5)
+            current = u.find(**query)
+            if current and current.bounds == hit.bounds:
+                return current
+            continue
+        if hit and hit.bounds[1] <= top:
+            direction = -1
+        elif hit and hit.bounds[3] >= bottom:
+            direction = 1
         x1, y1, x2, y2 = box.bounds
-        y2 = min(y2, bottom)  # 하단 확인 막대 위에서만 민다
         x, a, b = (x1 + x2) // 2, top + (y2 - top) // 4, top + 3 * (y2 - top) // 4
         start, end = (b, a) if direction == 1 else (a, b)
         u.sh(f"input swipe {x} {start} {x} {end} 400")
@@ -270,7 +278,7 @@ def main():
     for code in ("USD", "JPY"):
         u.tap(reach("review_screen", id="review_currency"))
         u.tap(u.wait(text=code))
-        assert code in texts("review_currency")
+        assert code in reach("review_screen", id="review_currency").desc or code in texts("review_currency")
     hide_keyboard()
     base.shot("android-review-manual-entry")
     nxt = confirm_next()
@@ -302,26 +310,33 @@ def main():
         row = reach("review_screen", id=f"mask_line_{lid}")
         assert not row.checked
         u.tap(row)
-        until(lambda: u.find(id=f"mask_line_{lid}").checked, 5, f"line {lid} masked")
-    u.tap(reach("review_screen", id="mask_add_region"))
+        assert reach("review_screen", id=f"mask_line_{lid}").checked, f"line {lid} masked"
+    u.tap(reach("review_screen", toward_top=True, id="mask_add_region"))
     target = (int(plan["BAND_TOP"]), int(plan["BAND_HEIGHT"]))
 
     def band():
         nums = [int("".join(c for c in w if c.isdigit())) for w in reach("review_screen", id="region_1_value").text.replace("–", " ").split() if any(c.isdigit() for c in w)]
         return nums[1], nums[2] - nums[1]  # "직접 더한 영역 1 · 위에서 47–53%"
 
-    while band()[0] != target[0]:
-        u.tap(reach("review_screen", id="region_1_down" if band()[0] < target[0] else "region_1_up"))
-    while band()[1] != target[1]:
-        u.tap(reach("review_screen", id="region_1_grow" if band()[1] < target[1] else "region_1_shrink"))
+    top, height = band()
+    while top != target[0]:
+        u.tap(reach("review_screen", id="region_1_down" if top < target[0] else "region_1_up"))
+        moved, height = band()
+        assert abs(moved - target[0]) < abs(top - target[0]), "가림 영역이 목표 방향으로 움직여야 한다"
+        top = moved
+    while height != target[1]:
+        u.tap(reach("review_screen", id="region_1_grow" if height < target[1] else "region_1_shrink"))
+        _, resized = band()
+        assert abs(resized - target[1]) < abs(height - target[1]), "가림 영역 크기가 목표에 가까워져야 한다"
+        height = resized
     expected = len(line_ids) + 1
     assert texts("mask_count") == f"가림 {expected}곳" or reach("review_screen", id="mask_count").text == f"가림 {expected}곳"
     base.shot("android-review-mask-corrected")
-    u.tap(reach("review_screen", id="review_view_masked"))
+    u.tap(reach("review_screen", toward_top=True, id="review_view_masked"))
     preview = u.wait(id="review_preview", timeout=20)
     assert preview.desc.startswith(f"가린 사본 미리보기, 가림 {expected}곳"), preview.desc
     base.shot("android-review-masked-preview")
-    u.tap(reach("review_screen", id="review_view_original"))
+    u.tap(reach("review_screen", toward_top=True, id="review_view_original"))
     confirm_next()
     assert texts("review_progress") == "확인 3/10"
     inspect("masked", "--position", "1", out=OUT / "android-review-missed-mask-check.json")
@@ -342,7 +357,7 @@ def main():
     until(lambda: u.find(id="review_confirm_error"), 10, "confirm error shown")
     assert title() == typed_title, "확인을 저장하지 못하면 다음 사진으로 가지 않는다"
     adaptive.shot("android-review-confirm-failed")
-    reach("review_screen", id="review_status")
+    reach("review_screen", toward_top=True, id="review_status")
     assert texts("review_progress") == "확인 3/10" and texts("review_status") == "확인 필요"
     write_faults()
     typed = inspect("typed")["TYPED_POSITION"]  # 디스크에는 마지막으로 쓴 입력(999)이 남았다
@@ -391,7 +406,7 @@ def main():
     assert merchant.bounds[3] <= date_field.bounds[1] < date_button.bounds[1], "날짜 라벨이 가게 상자와 겹치지 않는다"
     adaptive.shot("android-review-large-text-date")
     assert reach("review_screen", id="review_amount").text == "999"
-    assert reach("review_screen", id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]
+    assert reach("review_screen", toward_top=True, id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]
     assert u.find(id="review_confirm_next").enabled
     adaptive.shot("android-review-large-text")
     u.sh("settings put system font_scale 1.0")

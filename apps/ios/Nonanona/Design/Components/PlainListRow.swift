@@ -74,7 +74,10 @@ private struct RevealFocusedField: ViewModifier {
   private static func offset(revealing field: UITextField, in list: UIScrollView, window: UIWindow, keyboard: CGRect?)
     -> CGFloat?
   {
-    let rect = field.convert(field.bounds, to: list)
+    // 글자 칸(UITextField)은 글자 한 줄 높이이고, 보이는 입력 상자는 그 가운데에 두고 위아래로 늘린 `Size.inputHeight` 이상이다
+    // (`InputFrame`). 상자 전체를 맞춘다.
+    let text = field.convert(field.bounds, to: list)
+    let rect = text.insetBy(dx: 0, dy: -max(0, Size.inputHeight - text.height) / 2)
     let inset = list.adjustedContentInset
     let top = list.contentOffset.y + inset.top
     var bottom = list.contentOffset.y + list.bounds.height - inset.bottom

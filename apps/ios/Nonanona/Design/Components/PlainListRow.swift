@@ -25,22 +25,86 @@ extension View {
 }
 
 extension View {
-  /// 가로 휴대폰(높이 compact)에서 키보드가 다 뜨면 고치는 칸이 있는 목록 행(`row`, 행의 `id`)을 보이는 영역 맨 위로 넘긴다.
-  /// 시스템은 칸이 조금이라도 보이면 더 넘기지 않아, 보통 글자 가로에서 금액 칸이 숫자 자판에 거의 다 가렸다.
-  func revealsFocusedRow(_ row: AnyHashable?, with proxy: ScrollViewProxy) -> some View {
-    modifier(RevealFocusedRow(row: row, proxy: proxy))
+  /// 가로 휴대폰(높이 compact)에서 키보드가 다 뜨거나, 키보드가 뜬 채 다른 칸으로 옮기거나, 입력으로 화면이 바뀌면 초점이 있는 글자 칸 자체를 키보드와
+  /// 그 위 "완료" 줄 위로 넘긴다. 시스템은 칸이 조금이라도 보이면 더 넘기지 않고(보통 글자 가로의 금액 칸), 행 맨 위를 맞추면
+  /// 행 위쪽 내용(원문, 큰 글자에서 위로 쌓인 이름 칸)이 칸을 다시 키보드 밑으로 밀었다(가로 AX5 품목 줄).
+  /// 칸이 남은 높이보다 크면 칸 위쪽을 보이는 영역 맨 위에 맞춘다.
+  func revealsFocusedField() -> some View { modifier(RevealFocusedField()) }
+}
+
+private struct RevealFocusedField: ViewModifier {
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @State private var focus = FocusedField()
+
+  func body(content: Content) -> some View {
+    content
+      .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+        focus.field = note.object as? UITextField
+        reveal()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { note in
+        focus.keyboard = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        reveal()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+        focus.keyboard = nil
+      }
+      // 입력으로 칸 위쪽 행이 바뀌면(품목 합이 맞아 차이 안내가 사라짐) 목록 위치는 그대로라 칸이 밀려 올라간다. 화면이 바뀐 뒤 다시 맞춘다.
+      .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { _ in
+        DispatchQueue.main.async { reveal() }
+      }
+  }
+
+  private func reveal() {
+    guard verticalSizeClass == .compact, let field = focus.field, field.isFirstResponder, let window = field.window
+    else { return }
+    var ancestor = field.superview
+    while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+    guard let list = ancestor as? UIScrollView else { return }
+    // 넘기면 새로 보이는 행의 높이를 실제로 재며 칸의 자리가 바뀔 수 있다. 다시 재서 맞추기를 몇 번 한다.
+    for _ in 0..<3 {
+      guard let y = Self.offset(revealing: field, in: list, window: window, keyboard: focus.keyboard) else { return }
+      // 움직이며 넘기지 않는다. 칸을 옮기면 초점 시작과 키보드 바뀜이 잇달아 와서, 움직이는 중의 위치로 다시 재면 두 번 넘겼다.
+      list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: false)
+      list.layoutIfNeeded()
+    }
+  }
+
+  /// 칸이 보이는 영역(상단 막대 아래, 키보드와 "완료" 줄 위) 안에 들어오는 목록 위치. 이미 들어와 있으면 nil.
+  private static func offset(revealing field: UITextField, in list: UIScrollView, window: UIWindow, keyboard: CGRect?)
+    -> CGFloat?
+  {
+    let rect = field.convert(field.bounds, to: list)
+    let inset = list.adjustedContentInset
+    let top = list.contentOffset.y + inset.top
+    var bottom = list.contentOffset.y + list.bounds.height - inset.bottom
+    if let keyboard {
+      // 키보드 프레임(화면 좌표)에는 그 위 "완료" 줄이 들어 있다.
+      bottom = min(bottom, window.screen.coordinateSpace.convert(keyboard, to: list).minY)
+    }
+    let shift: CGFloat
+    if rect.height > bottom - top || rect.minY < top - 0.5 {
+      shift = rect.minY - top
+    } else if rect.maxY > bottom + 0.5 {
+      shift = rect.maxY - bottom
+    } else {
+      return nil
+    }
+    guard abs(shift) >= 0.5 else { return nil }
+    let lowest = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
+    let y = min(max(list.contentOffset.y + shift, -inset.top), lowest)
+    #if DEBUG
+      debugLayoutLog.debug(
+        "reveal field \(rect.debugDescription, privacy: .public) visible \(top)-\(bottom) offset \(list.contentOffset.y) -> \(y) content \(list.contentSize.height)"
+      )
+    #endif
+    return y
   }
 }
 
-private struct RevealFocusedRow: ViewModifier {
-  let row: AnyHashable?
-  let proxy: ScrollViewProxy
-  @Environment(\.verticalSizeClass) private var verticalSizeClass
-
-  func body(content: Content) -> some View {
-    content.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-      guard verticalSizeClass == .compact, let row else { return }
-      withAnimation { proxy.scrollTo(row, anchor: .top) }
-    }
-  }
+/// 초점이 있는 글자 칸과 떠 있는 키보드의 프레임. 칸은 화면이 붙잡지 않는다.
+@MainActor
+private final class FocusedField {
+  weak var field: UITextField?
+  var keyboard: CGRect?
 }

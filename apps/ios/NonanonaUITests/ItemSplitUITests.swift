@@ -123,6 +123,14 @@ final class ItemSplitUITests: XCTestCase {
   func testI5a_OpenI02() throws {
     app.activate()
     openItemSplit(amount: "699 JPY", krw: "6990")
+    // 보통 글자·가로: 금액 칸을 누르면 자판과 "완료" 줄이 다 뜬 뒤 그 칸 전체가 그 위에 보인다(값은 바꾸지 않는다).
+    rotate(.landscapeLeft)
+    let amount = scrollTo(app.textFields["item-ocr-6-amount"])
+    tapAtTextEnd(amount)
+    expectFocusedFieldVisible(amount, "normal-landscape-ocr-6-amount")
+    snapshot("ios-items-landscape-amount-keyboard")
+    dismissKeyboard()
+    rotate(.portrait)
   }
 
   /// i02(699엔, 외세·할인)를 가장 큰 글자(AX5)·가로에서 고친다. 막대는 화면을 덮지 않게 목록 끝에 있고, 막대 안내는 짧은
@@ -133,7 +141,7 @@ final class ItemSplitUITests: XCTestCase {
     XCTAssertTrue(app.collectionViews["item-split-screen"].waitForExistence(timeout: 10))
     rotate(.landscapeLeft)
     replaceText(app.textFields["item-ocr-2-name"], Self.longName)
-    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    expectFocusedFieldVisible(app.textFields["item-ocr-2-name"], "ax5-landscape-ocr-2-name")
     snapshot("ios-items-landscape-keyboard")
     dismissKeyboard()
     XCTAssertEqual(scrollTo(app.staticTexts["items-bar-note"]).label, "채우려면 위에서 표시한 문제를 고쳐 주세요.")
@@ -151,10 +159,13 @@ final class ItemSplitUITests: XCTestCase {
     scrollTo(app.buttons["items-add-adjustment"]).tap()
     replaceText(app.textFields["item-manual-1-name"], "할인")
     replaceText(app.textFields["item-manual-1-amount"], "-50")
+    expectFocusedFieldVisible(app.textFields["item-manual-1-amount"], "ax5-landscape-manual-1-amount")
+    snapshot("ios-items-landscape-amount-keyboard-ax5")
     person("manual-1", "다라")
     scrollTo(app.buttons["items-add-adjustment"]).tap()
     replaceText(app.textFields["item-manual-2-name"], "소비세")
     replaceText(app.textFields["item-manual-2-amount"], "51")
+    expectFocusedFieldVisible(app.textFields["item-manual-2-amount"], "ax5-landscape-manual-2-amount")
     dismissKeyboard()
     person("manual-2", "가나")
     person("manual-2", "다라")
@@ -198,6 +209,37 @@ final class ItemSplitUITests: XCTestCase {
   }
 
   // MARK: - 도우미
+
+  /// 자판과 그 위 "완료" 줄이 다 뜬 뒤 초점 칸 전체가 상단 막대 아래·자판과 "완료" 줄 위에 보이는지. 잰 좌표를 기록으로 남긴다.
+  /// 두 막대 사이가 칸보다 낮으면(가로 AX5: "완료" 줄 윗변 134, 상단 막대 아랫변 78, 칸 57) 칸 위쪽이 상단 막대 바로 아래에
+  /// 있어야 한다(넘겨서 보일 수 있는 가장 많은 부분).
+  private func expectFocusedFieldVisible(_ field: XCUIElement, _ label: String) {
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    var note = ""
+    var visible = false
+    let deadline = Date().addingTimeInterval(5)
+    repeat {
+      let keyboard = app.keyboards.firstMatch.frame
+      let done = app.buttons["keyboard-done"].firstMatch
+      let doneTop = done.exists ? done.frame.minY : keyboard.minY
+      let navBottom = app.navigationBars.firstMatch.frame.maxY
+      let frame = field.frame
+      note =
+        "\(label): field y \(frame.minY)-\(frame.maxY) (h \(frame.height)), nav bottom \(navBottom), "
+        + "keyboard top \(keyboard.minY), done top \(doneTop), window \(app.windows.firstMatch.frame.size)"
+      let room = min(keyboard.minY, doneTop) - navBottom
+      note += ", room \(room)"
+      visible =
+        field.isHittable && frame.minY >= navBottom - 0.5
+        && (frame.height <= room ? frame.maxY <= navBottom + room + 0.5 : frame.minY <= navBottom + 0.5)
+      if !visible { Thread.sleep(forTimeInterval: 0.3) }
+    } while !visible && Date() < deadline
+    let attachment = XCTAttachment(string: note)
+    attachment.name = "focused-\(label)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertTrue(visible, note)
+  }
 
   /// 막대에 넣으면 막대가 끝없이 커질 만큼 긴 이름(가상).
   private static let longName = String(repeating: "가상긴품목이름", count: 6)

@@ -53,32 +53,28 @@ struct ReceiptReviewView: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   private let barPlacement = BottomBarPlacement()
-  /// 초점이 있는 입력 칸의 목록 행(`revealsFocusedRow`).
-  @State private var focusedRow: String?
 
   private var item: ProcessingItem { content.item }
 
   var body: some View {
-    ScrollViewReader { proxy in
-      list.revealsFocusedRow(focusedRow, with: proxy)
-    }
-    .toolbar {
-      ToolbarItemGroup(placement: .keyboard) {
-        Spacer()
-        Button("완료") {
-          UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    list.revealsFocusedField()
+      .toolbar {
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("완료") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
+          .accessibilityIdentifier("keyboard-done")
         }
-        .accessibilityIdentifier("keyboard-done")
       }
-    }
-    .navigationTitle("사진 \(item.position)")
-    .navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      if !barPlacement.inline && hasConfirmBar { confirmBar(pinned: true) }
-    }
-    .task(id: previewKey) {
-      if showsMaskedPreview, item.state == .ready, content.preview == nil { actions.requestPreview() }
-    }
+      .navigationTitle("사진 \(item.position)")
+      .navigationBarTitleDisplayMode(.inline)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if !barPlacement.inline && hasConfirmBar { confirmBar(pinned: true) }
+      }
+      .task(id: previewKey) {
+        if showsMaskedPreview, item.state == .ready, content.preview == nil { actions.requestPreview() }
+      }
   }
 
   private var list: some View {
@@ -304,21 +300,18 @@ struct ReceiptReviewView: View {
     if editable {
       InputField(
         label: "가게", text: binding(content.review.merchant, ReviewEdit.merchant), error: problem(.merchant),
-        id: "review-merchant", onFocus: { focusedRow = "field-merchant" }
+        id: "review-merchant"
       )
       .autocorrectionDisabled()
       .textInputAutocapitalization(.never)
       .plainListRow(vertical: Spacing.s)
-      .id("field-merchant")
       InputField(
         label: "날짜(예: 2026-11-03 또는 20261103)", text: binding(content.review.date, ReviewEdit.date),
-        error: problem(.date), keyboard: .numbersAndPunctuation, id: "review-date",
-        onFocus: { focusedRow = "field-date" }
+        error: problem(.date), keyboard: .numbersAndPunctuation, id: "review-date"
       )
       .autocorrectionDisabled()
       .textInputAutocapitalization(.never)
       .plainListRow(vertical: Spacing.s)
-      .id("field-date")
       let layout =
         dynamicTypeSize.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.m))
@@ -326,7 +319,7 @@ struct ReceiptReviewView: View {
       layout {
         InputField(
           label: "금액", text: binding(content.review.amount, ReviewEdit.amount), kind: .amount,
-          error: problem(.amount), id: "review-amount", onFocus: { focusedRow = "field-amount" }
+          error: problem(.amount), id: "review-amount"
         )
         CurrencyInputField(
           label: "통화", code: binding(content.review.currency, ReviewEdit.currency),
@@ -336,7 +329,6 @@ struct ReceiptReviewView: View {
         .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
       }
       .plainListRow(vertical: Spacing.s)
-      .id("field-amount")
       VStack(alignment: .leading, spacing: Spacing.m) {
         if content.proposal?.needsTotalReview == true {
           Text("기울어진 사진에서 찾은 합계예요. 원본의 합계와 비교해 주세요.")

@@ -91,43 +91,99 @@ struct ListAccessibilityTests {
     #expect(picked.names == ["가나"], "activation switches each chip: \(picked.names)")
   }
 
-  private static func settlement(me: LedgerMember, transfers: [Transfer]) -> some View {
+  private static let third = LedgerMember(id: MemberID(value: "x"), displayName: "마바", isHost: false)
+
+  /// 송금표 화면. 서버 값(송금·합계·예상액)은 시험이 정한 그대로 그린다.
+  private static func settlement(
+    me: LedgerMember, transfers: [Transfer], estimatedKRW: Int = 0, pendingCount: Int = 0,
+    fxCorrectionIDs: [String] = [], finalized: Bool = false
+  ) -> some View {
     let ledger = RoomLedger(
-      tripID: TripID(value: "t"), name: "가상 여행", isFinalized: false, revision: 1, isHost: me.isHost, me: me.id,
-      members: [host, member], expenses: [])
+      tripID: TripID(value: "t"), name: "가상 여행", isFinalized: finalized, revision: 1, isHost: me.isHost, me: me.id,
+      members: [host, member, third], expenses: [])
     let preview = SettlementPreview(
-      revision: 1, isFinalized: false, ready: true, pendingCount: 0, includedTotalKRW: 51_377, transfers: transfers,
-      excluded: [])
+      revision: 1, isFinalized: false, ready: pendingCount == 0 && fxCorrectionIDs.isEmpty, pendingCount: pendingCount,
+      includedTotalKRW: 51_377, transfers: transfers, excluded: [], estimatedTotalKRW: estimatedKRW,
+      fxCorrectionIDs: fxCorrectionIDs)
+    let final = FinalSettlement(
+      id: "f0000000-0000-0000-0000-000000000000", version: 1, finalizedAt: "2026-11-30T06:00:00Z", reviewedRevision: 1,
+      ruleVersion: "v2", snapshotSHA256: "abcdef0123456789", members: [host, member, third], expenses: [],
+      includedTotalKRW: 51_377, transfers: transfers, excluded: [], estimatedTotalKRW: estimatedKRW)
     return NavigationStack {
       SettlementView(
-        ledger: ledger, preview: preview, final: nil, state: nil, refreshed: false, onFinalize: {}, onRefresh: {})
+        ledger: ledger, preview: finalized ? nil : preview, final: finalized ? final : nil, state: nil,
+        refreshed: false, onFinalize: {}, onRefresh: {})
     }
   }
 
-  /// 탑승권은 상태 칩을 따로 읽고, 내가 보낼 돈(서버 송금 가운데 내 것)과 받는 사람을 읽는다. 송금 행과 함께 쓴 돈은 기존 문구 그대로다.
-  @Test func settlementPassReadsStatusAndMySend() async throws {
-    let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
-    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix("함께 쓴 돈") } }) {
-      Self.settlement(me: Self.member, transfers: [transfer])
-    }
-    let labels = nodes.map(\.label)
+  private static func settlementNodes(_ view: some View) async throws -> [AccessibilityNode] {
+    try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix("함께 쓴 돈") } }) { view }
+  }
+
+  /// 다라가 실제 원화(다라·가나)와 기준환율 예상 원화(다라·마바)를 냈다. 가나의 송금은 예상이 아닌데,
+  /// 서버 송금에는 사람마다의 예상 여부가 없으므로 카드 이름표에 "예상 포함"을 붙이지 않는다. 방 전체 예상액은 요약 행에 남는다.
+  @Test func settlementPassDoesNotCallMySendEstimatedFromRoomEstimate() async throws {
+    let transfers = [
+      Transfer(from: Self.member.id, to: Self.host.id, krw: 19_000),
+      Transfer(from: Self.third.id, to: Self.host.id, krw: 5_776),
+    ]
+    let labels = try await Self.settlementNodes(
+      Self.settlement(me: Self.member, transfers: transfers, estimatedKRW: 11_551)
+    ).map(\.label)
     #expect(labels.contains("미리보기 · 아직 확정 전"), "\(labels)")
+    #expect(labels.contains("내가 보낼 돈, 19,000원"), "\(labels)")
+    #expect(!labels.contains { $0.contains("예상 포함") }, "\(labels)")
+    #expect(labels.contains("이 중 예상 금액(기준환율), 11,551원"), "\(labels)")
+    #expect(labels.contains("가나 → 다라, 19,000원"), "\(labels)")
+  }
+
+  /// 확정이 막힌 미리보기(확인 필요·환율 정정)는 받는 사람만 알리고 보내라고 하지 않는다. 받는 사람이 여럿이면 모두 적는다.
+  @Test func blockedPreviewNamesRecipientsWithoutAskingToSend() async throws {
+    let transfers = [
+      Transfer(from: Self.member.id, to: Self.host.id, krw: 10_000),
+      Transfer(from: Self.member.id, to: Self.third.id, krw: 2_500),
+    ]
+    let labels = try await Self.settlementNodes(
+      Self.settlement(me: Self.member, transfers: transfers, pendingCount: 1, fxCorrectionIDs: ["e"])
+    ).map(\.label)
+    #expect(labels.contains("내가 보낼 돈, 12,500원"), "\(labels)")
+    #expect(labels.contains("받는 사람 다라·마바"), "\(labels)")
+    #expect(!labels.contains { $0.contains("보내면 끝나요") }, "\(labels)")
+    #expect(labels.contains { $0.hasPrefix("확인 필요 지출 1건") }, "\(labels)")
+    #expect(labels.contains("기준환율이 정정된 예상 금액 1건이 있어 확정할 수 없어요."), "\(labels)")
+  }
+
+  /// 확정본은 보낼 사람에게 송금을 안내한다.
+  @Test func finalPassTellsWhoToSendTo() async throws {
+    let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
+    let labels = try await Self.settlementNodes(
+      Self.settlement(me: Self.member, transfers: [transfer], finalized: true)
+    ).map(\.label)
+    #expect(labels.contains("정산 확정됨"), "\(labels)")
     #expect(labels.contains("내가 보낼 돈, 25,688원"), "\(labels)")
     #expect(labels.contains("다라에게 보내면 끝나요"), "\(labels)")
-    #expect(labels.contains("가나 → 다라, 25,688원"), "\(labels)")
-    #expect(labels.contains("함께 쓴 돈, 51,377원"), "\(labels)")
   }
 
-  /// 받기만 하는 사람(여기서는 방장)은 보낼 돈이 0원이고, 송금 행은 그대로 보인다.
-  @Test func settlementPassForReceiverHasNothingToSend() async throws {
+  /// 탑승권 아래 송금 목록은 보이는 "송금" 제목(화면 읽기 제목)으로 시작하고, 행은 제목 뒤에 기존 문구로 읽힌다.
+  @Test func transfersStartWithHeaderThenRows() async throws {
     let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
-    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix("함께 쓴 돈") } }) {
-      Self.settlement(me: Self.host, transfers: [transfer])
-    }
+    let nodes = try await Self.settlementNodes(Self.settlement(me: Self.host, transfers: [transfer]))
     let labels = nodes.map(\.label)
-    #expect(labels.contains("내가 보낼 돈, 0원"), "\(labels)")
-    #expect(labels.contains("보낼 돈이 없어요"), "\(labels)")
-    #expect(labels.contains("가나 → 다라, 25,688원"), "\(labels)")
+    let header = try #require(nodes.firstIndex { $0.label == "송금" }, "\(labels)")
+    #expect(nodes[header].traits.contains(.header))
+    let row = try #require(labels.firstIndex(of: "가나 → 다라, 25,688원"), "\(labels)")
+    let total = try #require(labels.firstIndex(of: "함께 쓴 돈, 51,377원"), "\(labels)")
+    #expect(header < row && row < total, "\(labels)")
+    #expect(labels.contains("내가 보낼 돈, 0원") && labels.contains("보낼 돈이 없어요"), "\(labels)")
+  }
+
+  /// 송금이 하나도 없으면 제목 아래 빈 목록 문구가 그대로 보인다.
+  @Test func emptyTransfersKeepHeaderAndEmptyText() async throws {
+    let nodes = try await Self.settlementNodes(Self.settlement(me: Self.member, transfers: []))
+    let labels = nodes.map(\.label)
+    let header = try #require(nodes.firstIndex { $0.label == "송금" && $0.traits.contains(.header) }, "\(labels)")
+    let empty = try #require(labels.firstIndex(of: "보낼 돈이 없어요."), "\(labels)")
+    #expect(header < empty, "\(labels)")
   }
 
   @Test func myTransfersSumsOnlyMyServerTransfersAndNamesEachRecipientOnce() {
@@ -141,11 +197,11 @@ struct ListAccessibilityTests {
     ]
     let mine = MyTransfers(transfers, me: me) { names[$0.value] ?? "" }
     #expect(mine.totalKRW == 13_000)
-    #expect(mine.detail == "다라·마바에게 보내면 끝나요")
-    #expect(mine.label(estimatedKRW: 1) == "내가 보낼 돈 · 예상 포함")
-    #expect(mine.label(estimatedKRW: 0) == "내가 보낼 돈")
+    #expect(mine.detail(finalized: false) == "받는 사람 다라·마바")
+    #expect(mine.detail(finalized: true) == "다라·마바에게 보내면 끝나요")
     let none = MyTransfers(transfers, me: MemberID(value: "h")) { names[$0.value] ?? "" }
-    #expect(none.totalKRW == 0 && none.detail == "보낼 돈이 없어요" && none.label(estimatedKRW: 1) == "내가 보낼 돈")
+    #expect(none.totalKRW == 0)
+    #expect(none.detail(finalized: false) == "보낼 돈이 없어요" && none.detail(finalized: true) == "보낼 돈이 없어요")
   }
 }
 

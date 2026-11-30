@@ -6,11 +6,11 @@ import SwiftUI
 struct TransferPass<Artwork: View>: View {
   /// "미리보기 · 아직 확정 전", "정산 확정됨".
   let status: String
-  /// "내가 보낼 돈 · 예상 포함".
+  /// "내가 보낼 돈".
   let label: String
   /// 서버 값을 그대로 쓴 문자열: "136,030원".
   let amount: String
-  /// 뜯는 선 아래 한 줄: "다라에게 보내면 끝나요".
+  /// 뜯는 선 아래 한 줄: "받는 사람 다라", "다라에게 보내면 끝나요".
   let detail: String
   var statusIdentifier: String?
   var amountIdentifier: String?
@@ -88,7 +88,7 @@ struct TransferPass<Artwork: View>: View {
     var body: some View {
       VStack(spacing: Spacing.m) {
         TransferPass(
-          status: "미리보기 · 아직 확정 전", label: "내가 보낼 돈 · 예상 포함", amount: "136,030원", detail: "다라에게 보내면 끝나요"
+          status: "미리보기 · 아직 확정 전", label: "내가 보낼 돈", amount: "136,030원", detail: "받는 사람 다라"
         ) {
           Image(systemName: "airplane").font(.system(size: 32, weight: .semibold))
             .foregroundStyle(Palette.onSettlementSummarySoft)

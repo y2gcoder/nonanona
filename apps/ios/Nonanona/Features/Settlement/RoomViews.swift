@@ -865,10 +865,12 @@ struct MyTransfers: Equatable {
     recipients = mine.compactMap { seen.insert($0.to).inserted ? name($0.to) : nil }
   }
 
-  func label(estimatedKRW: Int) -> String { totalKRW > 0 && estimatedKRW > 0 ? "내가 보낼 돈 · 예상 포함" : "내가 보낼 돈" }
-
-  /// "다라에게 보내면 끝나요", "다라·마바에게 보내면 끝나요".
-  var detail: String { recipients.isEmpty ? "보낼 돈이 없어요" : "\(recipients.joined(separator: "·"))에게 보내면 끝나요" }
+  /// 미리보기는 아직 바뀔 수 있어 받는 사람만 알린다("받는 사람 다라·마바"). 보내라는 말("다라에게 보내면 끝나요")은 확정본에서만 한다.
+  func detail(finalized: Bool) -> String {
+    guard !recipients.isEmpty else { return "보낼 돈이 없어요" }
+    let names = recipients.joined(separator: "·")
+    return finalized ? "\(names)에게 보내면 끝나요" : "받는 사람 \(names)"
+  }
 }
 
 /// 송금표. 확정 전에는 서버가 지금 입력으로 계산한 미리보기, 확정 뒤에는 고정된 확정본을 그린다.
@@ -887,12 +889,10 @@ struct SettlementView: View {
   var body: some View {
     List {
       if let final {
-        pass(status: "정산 확정됨", transfers: final.transfers, estimated: final.estimatedTotalKRW, name: final.name)
+        pass(status: "정산 확정됨", transfers: final.transfers, name: final.name)
         finalSections(final)
       } else if let preview, let ledger {
-        pass(
-          status: "미리보기 · 아직 확정 전", transfers: preview.transfers, estimated: preview.estimatedTotalKRW,
-          name: ledger.name(of:))
+        pass(status: "미리보기 · 아직 확정 전", transfers: preview.transfers, name: ledger.name(of:))
         previewSections(preview, ledger)
       } else if case .failed(let failure) = state {
         Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
@@ -924,14 +924,14 @@ struct SettlementView: View {
   private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
 
   /// 탑승권. 내가 누구인지 모르면(장부를 아직 못 받음) 함께 쓴 돈을 보인다.
-  @ViewBuilder private func pass(
-    status: String, transfers: [Transfer], estimated: Int, name: (MemberID) -> String
-  ) -> some View {
+  /// 서버 송금에는 사람마다의 예상액 포함 여부가 없어 "예상 포함"을 붙이지 않는다. 방 전체 예상액은 요약 행이 보인다.
+  @ViewBuilder private func pass(status: String, transfers: [Transfer], name: (MemberID) -> String) -> some View {
     let mine = ledger.map { MyTransfers(transfers, me: $0.me, name: name) }
     TransferPass(
-      status: status, label: mine?.label(estimatedKRW: estimated) ?? "함께 쓴 돈",
+      status: status, label: mine == nil ? "함께 쓴 돈" : "내가 보낼 돈",
       amount: Won.text(mine?.totalKRW ?? final?.includedTotalKRW ?? preview?.includedTotalKRW ?? 0),
-      detail: mine?.detail ?? "", statusIdentifier: "settlement-status", amountIdentifier: "settlement-mine"
+      detail: mine?.detail(finalized: final != nil) ?? "", statusIdentifier: "settlement-status",
+      amountIdentifier: "settlement-mine"
     ) {
       Image(systemName: "airplane")
         .font(.system(size: 32, weight: .semibold))
@@ -1101,6 +1101,7 @@ struct SettlementView: View {
     -> some View
   {
     band
+    SectionTitle("송금").plainListRow(vertical: Spacing.s)
     if transfers.isEmpty {
       Text("보낼 돈이 없어요.").textRole(.body).foregroundStyle(Palette.content).accessibilityIdentifier("transfer-none")
         .frame(maxWidth: .infinity, minHeight: Size.rowMin, alignment: .leading)

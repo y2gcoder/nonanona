@@ -217,6 +217,41 @@ final class ReceiptReviewUITests: XCTestCase {
     XCTAssertEqual(scrollTo(app.staticTexts["review-summary"]).label, "확인 3/10", "나가기는 확인이 아니다")
   }
 
+  /// 가장 큰 글자·가로(스크립트가 저장 실패를 주입): 고정한 막대가 화면 대부분을 덮지 않게 막대가 목록 끝에 있다. 입력하던
+  /// 사진을 열어 금액 칸을 두 막대 사이로 꺼내 고치고, 목록 끝 막대의 저장 실패 문장과 "다시 저장"까지 넘겨서 닿는다.
+  func testV8b_LargestLandscapeSaveFailure() throws {
+    app.activate()
+    openFromList(Int(env["TYPED_POSITION"]!)!)
+    rotate(.landscapeLeft)
+    replaceText(app.textFields["review-amount"], "777")
+    snapshot("ios-review-largest-landscape-keyboard")
+    dismissKeyboard()
+    XCTAssertTrue(isClear(scrollTo(app.textFields["review-amount"])), "금액 칸 전체가 두 막대 사이에 보인다")
+    XCTAssertTrue(scrollTo(app.staticTexts["review-save-error"]).exists)
+    XCTAssertTrue(scrollTo(app.buttons["review-save-retry"]).isHittable)
+    snapshot("ios-review-largest-landscape-save-failed")
+  }
+
+  /// 저장 실패 주입을 거둔 뒤(가장 큰 글자·가로): "다시 저장"으로 저장하고, 통화 메뉴를 열어 고른다(같은 통화를 다시 고른다).
+  /// 입력은 V7이 남긴 값(999)으로 되돌리고 세로 목록으로 돌아간다.
+  func testV8c_LargestLandscapeRetryAndCurrency() throws {
+    app.activate()
+    scrollTo(app.buttons["review-save-retry"]).tap()
+    waitFor(timeout: 10) { !self.app.staticTexts["review-save-error"].exists }
+    let currency = scrollTo(app.buttons["review-currency"])
+    let code = try XCTUnwrap(currency.value as? String)
+    currency.tap()
+    XCTAssertTrue(app.buttons["KRW"].firstMatch.waitForExistence(timeout: 5), "통화 메뉴가 열린다")
+    snapshot("ios-review-largest-landscape-currency")
+    app.buttons[code].firstMatch.tap()
+    waitFor(timeout: 5) { (currency.value as? String) == code }
+    replaceText(app.textFields["review-amount"], "999")
+    dismissKeyboard()
+    rotate(.portrait)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["초안"].waitForExistence(timeout: 10))
+  }
+
   /// 올릴 곳이 없으면 올리기 버튼이 없다 → 초대로 참여 → 최종 확인 창(사본 2장, 직접 입력 제외 안내)에서 멈춘다.
   func testV9_NoDestinationThenJoinAndStopAtFinalConfirmation() throws {
     app.activate()
@@ -263,6 +298,14 @@ final class ReceiptReviewUITests: XCTestCase {
   // MARK: - 도우미
 
   /// 검토 화면의 제목("사진 N"). 넓은 창에서는 목록 열의 막대도 있으므로 이름으로 고른다.
+  private func rotate(_ orientation: UIDeviceOrientation) {
+    XCUIDevice.shared.orientation = orientation
+    waitFor(timeout: 10) {
+      let window = self.app.windows.firstMatch.frame
+      return (window.width > window.height) == orientation.isLandscape
+    }
+  }
+
   private func currentTitle() -> String {
     app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch.identifier
   }
@@ -303,52 +346,22 @@ final class ReceiptReviewUITests: XCTestCase {
     let list = app.collectionViews.firstMatch
     for direction in Array(repeating: true, count: 12) + Array(repeating: false, count: 24) {
       if isClear(element) { return element }
-      // 큰 글자에서는 한 번 넘기는 거리가 요소가 들어갈 틈(두 막대 사이 − 요소 높이)보다 길어 건너뛸 수 있다. 자리를 알면 그만큼만 끈다.
-      if !drag(toward: element, in: list) {
-        if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      // 자리를 알면 모자란 만큼만 끈다(큰 글자에서 한 번 넘기기가 틈을 건너뛰지 않게).
+      if !drag(toward: element, in: list, nav: reviewNav) {
+        scrollStep(list, up: direction, nav: reviewNav)
       }
       // 목록이 멈춘 뒤에 누른다(움직이는 목록의 첫 탭은 스크롤만 멈춘다).
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) between \(visibleBand())")
+    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) between \(visibleBand(nav: reviewNav))")
     return element
   }
 
-  private func isClear(_ element: XCUIElement) -> Bool {
-    guard element.exists, element.isHittable else { return false }
-    let band = visibleBand()
-    return element.frame.minY >= band.top && element.frame.maxY <= band.bottom
-  }
+  private func isClear(_ element: XCUIElement) -> Bool { isClearOfBars(element, nav: reviewNav) }
 
-  /// 상단 막대 아래부터 하단 확인 막대 위까지. 막대가 없는 화면은 창 끝까지.
-  private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
-    let window = app.windows.firstMatch.frame
-    let nav = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch
-    let bar = app.staticTexts["review-confirm-hint"]
-    return (nav.exists ? nav.frame.maxY : window.minY, bar.exists ? bar.frame.minY - 4 : window.maxY)
-  }
-
-  /// 요소가 막대 밑에 있으면 목록 왼쪽 여백을 눌러 모자란 만큼 끌고 놓는다(놓을 때 멈춰 있어 더 미끄러지지 않는다).
-  private func drag(toward element: XCUIElement, in list: XCUIElement) -> Bool {
-    guard element.exists, list.exists else { return false }
-    let band = visibleBand()
-    let frame = element.frame
-    let room = band.bottom - band.top - 24
-    guard room > 0, frame.height <= band.bottom - band.top else { return false }
-    let shift: CGFloat
-    if frame.maxY > band.bottom {
-      shift = -min(frame.maxY - band.bottom + 12, room)
-    } else if frame.minY < band.top {
-      shift = min(band.top - frame.minY + 12, room)
-    } else {
-      return false
-    }
-    let origin = app.coordinate(withNormalizedOffset: .zero)
-    let start = origin.withOffset(CGVector(dx: list.frame.minX + 6, dy: (band.top + band.bottom - shift) / 2))
-    start.press(
-      forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: shift)), withVelocity: .slow,
-      thenHoldForDuration: 0.4)
-    return true
+  /// 넓은 창에서는 목록 쪽 막대도 있다. 검토 화면("사진 N")의 막대를 쓴다.
+  private var reviewNav: XCUIElement {
+    app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

@@ -52,6 +52,7 @@ struct ReceiptReviewView: View {
   let actions: ReceiptReviewActions
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  private let barPlacement = BottomBarPlacement()
 
   private var item: ProcessingItem { content.item }
 
@@ -76,6 +77,9 @@ struct ReceiptReviewView: View {
       case .queued, .processing:
         EmptyView()
       }
+      if barPlacement.inline && hasConfirmBar {
+        confirmBar(pinned: false).plainListRow(edgeToEdge: true, vertical: Spacing.s)
+      }
     }
     .plainDesignList()
     .adaptiveContentMargins()
@@ -94,7 +98,7 @@ struct ReceiptReviewView: View {
     .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("review-screen")
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if item.state == .ready || item.state == .failed { confirmBar }
+      if !barPlacement.inline && hasConfirmBar { confirmBar(pinned: true) }
     }
     .task(id: previewKey) {
       if showsMaskedPreview, item.state == .ready, content.preview == nil { actions.requestPreview() }
@@ -358,8 +362,10 @@ struct ReceiptReviewView: View {
 
   // MARK: 확인
 
-  private var confirmBar: some View {
-    BottomBar {
+  private var hasConfirmBar: Bool { item.state == .ready || item.state == .failed }
+
+  private func confirmBar(pinned: Bool) -> some View {
+    BottomBar(pinned: pinned) {
       if content.confirmFailed {
         Text("확인을 저장하지 못했어요. 아직 확인되지 않았고 입력은 그대로예요. 다시 눌러 주세요.")
           .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)

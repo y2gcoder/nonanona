@@ -4,10 +4,29 @@ import SwiftUI
 /// 버튼은 쓰는 쪽이 `Button`으로 넘기고 막대가 주 버튼 모양을 입힌다. 누를 수 없으면 버튼에 `.disabled(true)`를 건다.
 /// `safeAreaInset`으로 붙여 스크롤 목록 끝이 막대 높이만큼 저절로 비고, 바탕은 홈 표시 막대 자리까지 내려간다.
 struct BottomBar<Note: View, Action: View>: View {
+  /// false면 화면이 목록 끝 행으로 둔 막대다(`BottomBarPlacement`). 그림자도 키보드에 비키기도 없다.
+  var pinned = true
   @ViewBuilder var note: Note
   @ViewBuilder var action: Action
 
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @State private var keyboardShown = false
+
   var body: some View {
+    // 가로 휴대폰(높이 compact)에서는 키보드와 막대가 높이를 거의 다 차지해 고치는 행이 보이지 않는다. 키보드가 떠 있는 동안
+    // 막대를 내리고, 키보드를 닫으면(자판 위 "완료", 목록 끌기) 다시 보인다.
+    VStack(spacing: 0) {
+      if !(pinned && keyboardShown && verticalSizeClass == .compact) { bar }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      keyboardShown = true
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+      keyboardShown = false
+    }
+  }
+
+  private var bar: some View {
     VStack(alignment: .leading, spacing: Spacing.s) {
       note
       action.buttonStyle(.primaryAction)
@@ -16,10 +35,19 @@ struct BottomBar<Note: View, Action: View>: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       Palette.container
-        .shadow(color: Elevation.sheetColor, radius: Elevation.sheetRadius, y: Elevation.sheetY)
+        .shadow(color: pinned ? Elevation.sheetColor : .clear, radius: Elevation.sheetRadius, y: Elevation.sheetY)
         .ignoresSafeArea(edges: .bottom)
     }
   }
+}
+
+/// 하단 막대를 화면 아래에 고정할지, 목록 끝 행으로 둘지. 가로 휴대폰(높이 compact)에서 접근성 글자 크기면 고정한 막대가
+/// 화면 높이의 절반 넘게 덮어 입력 칸 하나도 다 보이지 않는다. 그때는 화면이 막대를 목록 끝에 두어 다른 행처럼 넘겨서 닿게 한다.
+struct BottomBarPlacement: DynamicProperty {
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  var inline: Bool { verticalSizeClass == .compact && dynamicTypeSize.isAccessibilitySize }
 }
 
 extension BottomBar where Note == BottomBarNote {
@@ -34,6 +62,7 @@ struct BottomBarNote: View {
   var body: some View {
     if let text {
       Text(text).textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        .accessibilityIdentifier("bottom-bar-note")
     }
   }
 }

@@ -71,6 +71,7 @@ struct ItemSplitView: View {
   let actions: ItemSplitActions
 
   @State private var downloadRequested = false
+  private let barPlacement = BottomBarPlacement()
 
   var body: some View {
     List {
@@ -92,6 +93,7 @@ struct ItemSplitView: View {
         } else {
           resultRows(plan)
         }
+        if barPlacement.inline { actionBar(plan, pinned: false).plainListRow(edgeToEdge: true, vertical: Spacing.s) }
       } else {
         privacyRow
         Group {
@@ -112,6 +114,8 @@ struct ItemSplitView: View {
       }
     }
     .plainDesignList()
+    // 숫자 자판에는 닫기 키가 없다. 목록을 끌거나 자판 위 "완료"로 닫는다.
+    .scrollDismissesKeyboard(.interactively)
     .itemRetranslationSheet(content.retranslation, actions.retranslation)
     .modifier(TranslationDownload(requested: $downloadRequested, onFinished: actions.recheckTranslation))
     .toolbar {
@@ -128,7 +132,7 @@ struct ItemSplitView: View {
     .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("item-split-screen")
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if let plan = content.plan { actionBar(plan) }
+      if let plan = content.plan, !barPlacement.inline { actionBar(plan, pinned: true) }
     }
   }
 
@@ -323,18 +327,21 @@ struct ItemSplitView: View {
     if case .success(let allocation)? = content.allocation {
       allocationRows(allocation)
     }
+    problemRow(plan)
     Text("채우기는 서버에 보내지 않아요. 지출 검토에서 확인하고 \"포함하기\"를 눌러야 여행방에 저장돼요.")
       .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
       .plainListRow(vertical: Spacing.s)
   }
 
-  /// 하단 막대: 방장은 채우기, 올린 사람은 제안 보내기. 계산하지 못하면 단추를 막고 이유를 막대의 안내에 둔다.
-  private func actionBar(_ plan: ItemPlan) -> some View {
-    BottomBar {
-      if let problem = barProblem {
-        Text(Self.message(problem, plan: plan, people: content.people))
-          .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier("items-problem")
+  /// 하단 막대: 방장은 채우기, 올린 사람은 제안 보내기. 막대 안내는 지금 상태와 할 일을 길이가 정해진 문장으로만 말한다.
+  /// 사용자가 적은 이름이 들어가는 계산 문제 전문(`items-problem`)은 고칠 수 있는 목록 안에 둔다.
+  private func actionBar(_ plan: ItemPlan, pinned: Bool) -> some View {
+    BottomBar(pinned: pinned) {
+      if let note = barNote {
+        Text(note.text)
+          .textRole(.supporting).foregroundStyle(note.isError ? Palette.error : Palette.content)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier(note.id)
       }
     } action: {
       if let proposal = content.proposal {
@@ -353,12 +360,72 @@ struct ItemSplitView: View {
     if case .success? = content.allocation { true } else { false }
   }
 
-  /// 제안 화면은 원화 기준이 준비됐을 때만 계산 문제를 알린다(준비되지 않은 이유는 기준 안내가 말한다).
-  private var barProblem: ItemAllocationProblem? {
+  private var problem: ItemAllocationProblem? { Self.problem(content) }
+
+  /// 목록에 보일 계산 문제. 제안 화면은 원화 기준이 준비됐을 때만 알린다(준비되지 않은 이유는 기준 안내가 말한다).
+  static func problem(_ content: ItemSplitContent) -> ItemAllocationProblem? {
     guard case .failure(let problem)? = content.allocation else { return nil }
     guard let proposal = content.proposal else { return problem }
     if case .ready = proposal.basis { return problem }
     return nil
+  }
+
+  private var barNote: BarNote? { Self.barNote(content) }
+
+  /// 막대 안내 하나. 동의 뒤 값이 바뀜 → 보내지 못함 → 보냄 → 고칠 것 순이다. 보내는 중은 단추 글자("보내는 중…")가 말한다.
+  static func barNote(_ content: ItemSplitContent) -> BarNote? {
+    guard let proposal = content.proposal else { return problem(content) == nil ? nil : .fixToFill }
+    if proposal.consentChanged { return .consentChanged }
+    switch proposal.sendState {
+    case .failed(let failure)?: return .sendFailed(failure)
+    case .sent?: return .sent
+    case .sending?: return nil
+    case nil: return proposal.request == nil ? .checkToSend : nil
+    }
+  }
+
+  enum BarNote: Equatable {
+    case fixToFill
+    case checkToSend
+    case consentChanged
+    case sendFailed(SettlementFailure)
+    case sent
+
+    var text: String {
+      switch self {
+      case .fixToFill: "채우려면 위에서 표시한 문제를 고쳐 주세요."
+      case .checkToSend: "보내려면 위 안내를 확인해 주세요."
+      case .consentChanged: "확인 창을 연 뒤 지출이나 원화 기준이 바뀌어 보내지 않았어요. 바뀐 값을 확인하고 다시 보내 주세요."
+      case .sendFailed(let failure): failure.message
+      case .sent: "제안을 보냈어요. 방장이 확인하고 포함해야 정산에 들어가요."
+      }
+    }
+
+    var isError: Bool {
+      switch self {
+      case .fixToFill, .consentChanged, .sendFailed: true
+      case .checkToSend, .sent: false
+      }
+    }
+
+    var id: String {
+      switch self {
+      case .fixToFill, .checkToSend: "items-bar-note"
+      case .consentChanged: "items-proposal-consent-changed"
+      case .sendFailed: "items-proposal-failed"
+      case .sent: "items-proposal-sent"
+      }
+    }
+  }
+
+  private func problemRow(_ plan: ItemPlan) -> some View {
+    Group {
+      if let problem {
+        Text(Self.message(problem, plan: plan, people: content.people))
+          .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier("items-problem")
+          .plainListRow(vertical: Spacing.xs)
+      }
+    }
   }
 
   // MARK: 제안(올린 사람)
@@ -403,22 +470,8 @@ struct ItemSplitView: View {
           .plainListRow(vertical: Spacing.xs)
       }
     }
+    problemRow(plan)
     Group {
-      if proposal.consentChanged {
-        Text("확인 창을 연 뒤 지출이나 원화 기준이 바뀌어 보내지 않았어요. 바뀐 값을 확인하고 다시 보내 주세요.")
-          .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
-            "items-proposal-consent-changed")
-      }
-      switch proposal.sendState {
-      case .sent?:
-        Text("제안을 보냈어요. 방장이 확인하고 포함해야 정산에 들어가요.")
-          .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-sent")
-      case .failed(let failure)?:
-        Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
-          "items-proposal-failed")
-      case .sending?, nil:
-        EmptyView()
-      }
       if let sent = proposal.sent {
         Text(ShareProposalText.uploaderState(sent.state))
           .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-state")

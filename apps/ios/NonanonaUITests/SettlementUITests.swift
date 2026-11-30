@@ -635,15 +635,11 @@ final class SettlementUITests: XCTestCase {
     return element.exists && element.isHittable
   }
 
-  /// 영수증 검토 화면에서는 하단 확인 막대에 가리지 않는 자리까지 넘긴다.
-  /// (가려진 요소도 XCUI는 눌릴 수 있다고 보므로, 그 자리를 누르면 위에 있는 "확인하고 다음"이 눌린다.)
+  /// 상단 막대와 하단 막대에 가리지 않는 자리까지 넘긴다.
+  /// (가려진 요소도 XCUI는 눌릴 수 있다고 보므로, 그 자리를 누르면 위에 있는 막대의 단추가 눌린다.)
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    func clear() -> Bool {
-      guard element.exists, element.isHittable else { return false }
-      let bar = app.staticTexts["review-confirm-hint"]
-      return !bar.exists || element.frame.maxY <= bar.frame.minY - 4
-    }
+    func clear() -> Bool { isClearOfBars(element) }
     // 넓은 창(목록 옆 상세)에서는 목록이 둘이다. 검토 화면이 있으면 그 목록을 넘긴다.
     let review = app.collectionViews["expense-review-screen"]
     let list = review.exists ? review : app.collectionViews.firstMatch

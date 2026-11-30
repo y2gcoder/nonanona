@@ -64,11 +64,23 @@ struct ProposalFlowTests {
   final class Settlement: SettlementGateway, @unchecked Sendable {
     private let lock = NSLock()
     private var sent: [ProposalOperation] = []
+    private var held: [CheckedContinuation<Void, Never>] = []
     var failNext: SettlementFailure?
     var replayNotLatest = false
+    /// 켜면 보내기 응답을 `release()`까지 붙잡는다(느린 연결).
+    var hold = false
     var operations: [ProposalOperation] { lock.withLock { sent } }
+    var waiting: Int { lock.withLock { held.count } }
+    func release() {
+      let waiters = lock.withLock {
+        defer { held = [] }
+        return held
+      }
+      waiters.forEach { $0.resume() }
+    }
     func propose(_ operation: ProposalOperation, in trip: TripID) async throws -> SubmittedProposal {
       lock.withLock { sent.append(operation) }
+      if hold { await withCheckedContinuation { c in lock.withLock { held.append(c) } } }
       if let failure = failNext {
         failNext = nil
         throw failure
@@ -182,5 +194,39 @@ struct ProposalFlowTests {
     await rooms.confirmProposalConsent(try #require(rooms.proposalConsent), current: shown)
     #expect(settlement.operations.map(\.request) == [shown])
     #expect(!rooms.proposalConsentChanged.contains(target))
+  }
+
+  @Test func repeatedSendWhileTheFirstIsInFlightDoesNotSendTwice() async throws {
+    let settlement = Settlement()
+    let rooms = await model(Trips(Self.ledger(version: 1)), settlement)
+    let a = try #require(Self.request(rooms.ledgers[Self.trip], host: 3000))
+    settlement.hold = true
+    let first = Task { await rooms.propose(a, target: target) }
+    for _ in 0..<200 where settlement.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(rooms.proposalStatus(target, current: a) == .sending)
+    await rooms.propose(a, target: target)
+    #expect(settlement.operations.count == 1, "a second tap while sending is ignored")
+    settlement.release()
+    await first.value
+    #expect(settlement.operations.count == 1)
+    #expect(rooms.proposalStatus(target, current: a) == .sent(replayed: false))
+  }
+
+  @Test func sentIsShownOnlyForTheValuesThatWereSent() async throws {
+    let settlement = Settlement()
+    let rooms = await model(Trips(Self.ledger(version: 1)), settlement)
+    let a = try #require(Self.request(rooms.ledgers[Self.trip], host: 3000))
+    let b = try #require(Self.request(rooms.ledgers[Self.trip], host: 4000))
+    await rooms.propose(a, target: target)
+    #expect(rooms.proposalStatus(target, current: a) == .sent(replayed: false))
+    #expect(rooms.proposalStatus(target, current: b) == nil, "after changing the values the new ones are not sent yet")
+    #expect(rooms.proposalStatus(target, current: nil) == nil)
+
+    settlement.failNext = .network
+    await rooms.propose(b, target: target)
+    #expect(
+      rooms.proposalStatus(target, current: a) == .failed(.network), "the last send failed, whatever is on screen")
+    await rooms.propose(b, target: target)
+    #expect(rooms.proposalStatus(target, current: b) == .sent(replayed: false))
   }
 }

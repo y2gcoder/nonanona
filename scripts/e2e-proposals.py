@@ -5,6 +5,8 @@
 1. 올린 회원: 가상 품목 영수증 i01(3,500엔, 2026-11-05) 공유 → 확인 → 로그인 → 여행방에 사본 올리기.
 2. 올린 회원: 장부에서 "품목으로 나눠 방장에게 제안" → 품목마다 낼 사람 → 가상 시험 환율 902.15의 예상 금액 31,575원은
    1원이 남아, 고르기 전에는 보낼 수 없음 → 가나에게 → 확인 창(보낼 값과 "품목 … 보내지 않아요") → 보내기, 같은 내용을 다시 동의해 한 번 더.
+   iOS가 올린 회원이면 기록 프록시가 첫 보내기를 4초 늦게 넘기고 응답 없이 끊는다: 단추는 "보내는 중…"으로 막혀 다시 눌러도
+   보내지 않고, 끊긴 뒤 막대에 실패 문장 → 다시 동의해 같은 요청 키로 보냄 → 막대에 "보냈어요". 값을 바꾸면 "보냈어요"가 사라진다.
    서버: 같은 값 제안 2건(다라 20,005·가나 11,570), 지출은 그대로 확인 필요·몫 없음, 방 revision 그대로.
 3. 스크립트가 그 지출일 가상 시험 환율을 903.15로 정정 → 방장 검토: "원화 기준이 바뀌어 쓸 수 없어요", 채우기 없음.
    올린 회원 장부: "원화 기준이 바뀌어 … 다시 보내 주세요".
@@ -105,6 +107,10 @@ def until(fn, timeout=30, what=""):
 # ---------------------------------------------------------------- 기록 프록시(로컬 Supabase 앞)
 TRAFFIC = []
 TRAFFIC_LOCK = threading.Lock()
+# iOS 올린 회원의 다음 제안 보내기 하나를 늦게(초) 서버에 넘기고 응답 없이 연결을 끊는다. 서버는 받았지만 앱은 결과를 모른다
+# (느린 연결 뒤 끊김). 앱은 "보내는 중…"으로 단추를 막고, 실패를 보인 뒤 같은 요청 키로 다시 보낸다.
+DROP_NEXT_IOS_PROPOSE = {"armed": False, "delay": 4.0}
+PROPOSE_PATH = "/rest/v1/rpc/propose_expense_shares"
 
 
 class Proxy(http.server.BaseHTTPRequestHandler):
@@ -116,11 +122,23 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     def _forward(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        ua = (self.headers.get("User-Agent") or "").lower()
+        drop = False
+        if self.path.split("?", 1)[0] == PROPOSE_PATH and ("cfnetwork" in ua or "darwin" in ua):
+            with TRAFFIC_LOCK:
+                drop, DROP_NEXT_IOS_PROPOSE["armed"] = DROP_NEXT_IOS_PROPOSE["armed"], False
+        if drop:
+            time.sleep(DROP_NEXT_IOS_PROPOSE["delay"])
         conn = http.client.HTTPConnection("127.0.0.1", 54321, timeout=60)
         headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "accept-encoding")}
         conn.request(self.command, self.path, body=body, headers=headers)
         r = conn.getresponse()
         data = r.read()
+        if drop:
+            conn.close()
+            self._record(body, r, data, dropped=True)
+            self.close_connection = True
+            return
         self.send_response(r.status)
         for k, v in r.getheaders():
             if k.lower() not in ("transfer-encoding", "connection", "content-length"):
@@ -131,11 +149,13 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         conn.close()
         self._record(body, r, data)
 
-    def _record(self, body, r, data):
+    def _record(self, body, r, data, dropped=False):
         path = self.path.split("?", 1)[0]
         ua = (self.headers.get("User-Agent") or "").lower()
         client = "android" if ("dalvik" in ua or "okhttp" in ua) else "ios" if ("cfnetwork" in ua or "darwin" in ua) else "other"
         entry = {"method": self.command, "path": path, "status": r.status, "client": client}
+        if dropped:
+            entry["dropped_before_response"] = True
         # 로그인·토큰 본문(비밀번호·토큰)과 모든 헤더는 남기지 않는다. 사본 PNG는 길이만.
         if path.startswith("/auth/"):
             entry["note"] = "auth body omitted"
@@ -247,8 +267,14 @@ def no_item_text_anywhere():
     log(f"traffic {len(traffic)} entries, item text hits {text_hits}; db dump {len(dump)} bytes, hits {db_hits}; "
         f"propose requests {len(proposes)} keys-only {keys_ok}")
     assert not db_hits and not text_hits and keys_ok, result
-    # 보내기 단계마다 같은 내용을 두 번 동의해 보낸다. 동의한 보내기마다 새 요청 키다(불확실한 재시도만 같은 키, 단위 시험).
+    # 보내기 단계마다 같은 내용을 두 번 동의해 보낸다. 동의한 보내기마다 새 요청 키다. iOS가 올린 회원이면 첫 보내기는 응답 전에
+    # 끊겨(DROP_NEXT_IOS_PROPOSE) 같은 요청 키로 한 번 더 간다(불확실한 재시도만 같은 키).
     ids = [p["p_request_id"] for p in proposes]
+    dropped = [i for i, t in enumerate(t for t in traffic if t["path"] == PROPOSE_PATH) if t.get("dropped_before_response")]
+    if UPLOADER == "ios":
+        assert dropped == [0] and ids[0] == ids[1], (dropped, ids)
+        ids = ids[1:]
+    assert not dropped or UPLOADER == "ios", dropped
     assert len(ids) == 4 and len(set(ids)) == 4, ids
     clients = {t["client"] for t in traffic}
     assert {"ios", "android"} <= clients, f"both apps went through the recording proxy: {clients}"
@@ -571,11 +597,14 @@ def uploader_upload():
         a_upload()
 
 
-def uploader_propose(v, shot):
+def uploader_propose(v, shot, drop_first=False):
     if UPLOADER == "ios":
         ios_launch("member")
+        with TRAFFIC_LOCK:
+            DROP_NEXT_IOS_PROPOSE["armed"] = drop_first
         ios_test("testU3_ProposeWithExplicitRemainder", P_BASIS=v["basis"], P_REMAINDER=v["remainder"],
-                 P_PREVIEW=v["preview"], P_CONSENT=v["consent"])
+                 P_PREVIEW=v["preview"], P_CONSENT=v["consent"], P_FAULT="1" if drop_first else "0")
+        assert not DROP_NEXT_IOS_PROPOSE["armed"], "the armed drop was used by the first send"
     else:
         a_account("member")
         a_propose(v["basis"], v["remainder"], v["preview"], v["consent"], shot)
@@ -644,7 +673,7 @@ def main():
         def uploaded(r):
             assert [(e["status"], e["uploaded_by"], e["shares"]) for e in r["expenses"]] == [("pending", "가나", None)], r
         base = server("uploaded", trip, uploaded)
-        uploader_propose(FIRST, "first")
+        uploader_propose(FIRST, "first", drop_first=UPLOADER == "ios")
 
         def first_sent(r):
             # 같은 내용을 두 번 동의해 보냈다: 행 둘(같은 값), 가장 최근도 같은 값.

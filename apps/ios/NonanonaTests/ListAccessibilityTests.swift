@@ -67,17 +67,28 @@ struct ListAccessibilityTests {
   }
 
   /// 사람 칩은 화면 읽기에 켜고 끄는 단추로 읽히고, 고름이 값으로 간다(색과 체크만으로 알리지 않는다).
+  /// 화면 읽기의 두 번 탭(접근성 활성화)으로 켜고 끈다.
   @Test func personChipReadsAsToggleWithState() async throws {
+    final class Picked { var names: Set<String> = ["다라"] }
+    let picked = Picked()
+    func binding(_ name: String) -> Binding<Bool> {
+      Binding(
+        get: { picked.names.contains(name) },
+        set: { if $0 { picked.names.insert(name) } else { picked.names.remove(name) } })
+    }
     let nodes = try await accessibilityNodes(until: { $0.contains { $0.label == "다라" } }) {
       HStack {
-        PersonChip("가나", isOn: .constant(false))
-        PersonChip("다라", isOn: .constant(true))
+        PersonChip("가나", isOn: binding("가나"))
+        PersonChip("다라", isOn: binding("다라"))
       }
     }
     let off = try #require(nodes.first { $0.label == "가나" }, "\(nodes.map(\.label))")
     let on = try #require(nodes.first { $0.label == "다라" }, "\(nodes.map(\.label))")
     #expect(off.traits.contains(.toggleButton) && on.traits.contains(.toggleButton))
     #expect(off.value == "0" && on.value == "1", "\(String(describing: off.value)) \(String(describing: on.value))")
+    #expect(off.object.accessibilityActivate())
+    #expect(on.object.accessibilityActivate())
+    #expect(picked.names == ["가나"], "activation switches each chip: \(picked.names)")
   }
 }
 
@@ -85,6 +96,7 @@ struct AccessibilityNode {
   let label: String
   let traits: UIAccessibilityTraits
   var value: String? = nil
+  let object: NSObject
 }
 
 /// 창에 띄운 SwiftUI 화면에서 화면 읽기가 받는 접근성 요소를 모은다.
@@ -118,7 +130,8 @@ private func collect(_ root: NSObject) -> [AccessibilityNode] {
     if object.isAccessibilityElement {
       nodes.append(
         AccessibilityNode(
-          label: object.accessibilityLabel ?? "", traits: object.accessibilityTraits, value: object.accessibilityValue))
+          label: object.accessibilityLabel ?? "", traits: object.accessibilityTraits, value: object.accessibilityValue,
+          object: object))
     }
     if let elements = object.accessibilityElements as? [NSObject] {
       elements.forEach(visit)

@@ -115,6 +115,8 @@ final class RoomModel {
 
   /// 올린 사람의 품목 나누기 제안 보내기 상태(지출마다).
   private(set) var proposalState: [ExpenseTarget: ProposalSendState] = [:]
+  /// 그 상태를 만든 보내기의 요청(지출마다). 보낸 뒤 값을 바꾸면 "보냈어요"가 지금 값의 결과가 아니다.
+  private var proposalStateRequest: [ExpenseTarget: ShareProposalRequest] = [:]
   /// 응답이 불확실하게 끝난 보내기(지출마다). 같은 요청을 다시 보낼 때만 그 요청 키를 다시 쓴다.
   private var pendingProposals: [ExpenseTarget: ProposalOperation] = [:]
   /// 열린 동의 창(연 순간 고정한 보낼 값). 배치가 바뀌어도 남도록 모델에 둔다.
@@ -404,6 +406,7 @@ final class RoomModel {
       ?? ProposalOperation(request: request, requestID: UUID())
     pendingProposals[target] = operation
     proposalState[target] = .sending
+    proposalStateRequest[target] = request
     do {
       let sent = try await settlement.propose(operation, in: target.tripID)
       pendingProposals[target] = nil
@@ -426,7 +429,18 @@ final class RoomModel {
     }
   }
 
-  func clearProposalState(_ target: ExpenseTarget) { proposalState[target] = nil }
+  func clearProposalState(_ target: ExpenseTarget) {
+    proposalState[target] = nil
+    proposalStateRequest[target] = nil
+  }
+
+  /// 지금 보낼 값(`current`)에 대해 보일 보내기 상태. 보내는 중과 보내지 못함은 마지막 보내기의 상태라 그대로 보이고,
+  /// 보냄은 그 값을 보낸 때만 보인다(보낸 뒤 사람·금액을 바꾸면 새 값은 아직 보내지 않았다).
+  func proposalStatus(_ target: ExpenseTarget, current: ShareProposalRequest?) -> ProposalSendState? {
+    guard let state = proposalState[target] else { return nil }
+    if case .sent = state, proposalStateRequest[target] != current { return nil }
+    return state
+  }
 
   /// 방장: 올린 사람의 지금 제안을 검토의 "직접 나누기"에 채운다. 서버에는 보내지 않는다(결제자를 고르고 "포함하기"를 눌러야 간다).
   @discardableResult

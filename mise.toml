@@ -160,7 +160,7 @@ dir = "apps/ios"
 run = "scripts/e2e-upload.sh"
 
 [tasks."ios:e2e-review"]
-description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 새 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자 → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
+description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 새 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
 dir = "apps/ios"
 run = "scripts/e2e-review.sh"
 

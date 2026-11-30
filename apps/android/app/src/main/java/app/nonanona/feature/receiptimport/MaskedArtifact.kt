@@ -93,7 +93,20 @@ object Masking {
         height: Int,
     ): List<MaskShape> = plan(lines, selected, suggested, width, height).third
 
+    /** main의 가림 계산은 그대로 두고, 그 결과 위에 예약번호 값([BookingValues]) 덧그림을 따로 더한다(#74). */
     private fun plan(
+        lines: List<OcrLine>,
+        selected: Set<Int>,
+        suggested: Set<Int>,
+        width: Int,
+        height: Int,
+    ): Triple<List<MaskShape>, List<MaskShape>, List<MaskShape>> {
+        val (bands, restores, covers) = basePlan(lines, selected, suggested, width, height)
+        val kept = keptBoxes(lines.map { LineGeometry.of(it, width, height) }, selected).map { it.line.id }.toSet()
+        return Triple(bands, restores, covers + BookingValues.overlay(lines, kept, width, height))
+    }
+
+    private fun basePlan(
         lines: List<OcrLine>,
         selected: Set<Int>,
         suggested: Set<Int>,

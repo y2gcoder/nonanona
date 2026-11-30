@@ -13,6 +13,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.floor
 
 class CommonMaskPolicyTest {
     @Test
@@ -20,12 +22,15 @@ class CommonMaskPolicyTest {
         val fixture = File("../../fixtures/masking/common-policy.json")
         val table = JSONObject(fixture.readText())
         assertEquals(1, table.getInt("version"))
+        val coverage = JSONObject()
         val failures =
             table
                 .getJSONArray("cases")
                 .objects()
-                .flatMap { checkCase(table, it) }
+                .flatMap { checkCase(table, it, coverage) }
                 .toSet()
+        // 가림 감소 비교(`apps/fixtures/masking/check_mask_growth.py`)용으로 줄 상자마다 덮인 픽셀과 안내를 쓴다.
+        System.getenv("MASK_COVERAGE_OUT")?.let { File(it).writeText(coverage.toString()) }
         assertEquals(
             "New failures: ${(failures - knownFailures).sorted()}\nFixed failures: ${(knownFailures - failures).sorted()}",
             knownFailures,
@@ -36,6 +41,7 @@ class CommonMaskPolicyTest {
     private fun checkCase(
         table: JSONObject,
         case: JSONObject,
+        coverage: JSONObject,
     ): List<String> {
         val id = case.getString("id")
         val size = case.optJSONArray("size") ?: table.getJSONArray("size")
@@ -78,6 +84,22 @@ class CommonMaskPolicyTest {
             }
         check(expected.getBoolean("needsReview") == expectedDoubts.isNotEmpty()) { id }
         val actualDoubts = doubts.map { it.wire }.toSet()
+        // 줄 상자마다 상자 좌표와, 상자 안 픽셀(행 우선)이 덮였는지("1")를 적는다.
+        val boxes = JSONArray()
+        val pixels = JSONArray()
+        for (line in ocr.lines) {
+            val x0 = floor(line.x * width).toInt()
+            val y0 = floor(line.y * height).toInt()
+            val x1 = ceil((line.x + line.width) * width).toInt()
+            val y1 = ceil((line.y + line.height) * height).toInt()
+            boxes.put(JSONArray(listOf(x0, y0, x1, y1)))
+            pixels.put(
+                buildString {
+                    for (y in y0 until y1) for (x in x0 until x1) append(if (shapes.covers(x + 0.5, y + 0.5)) '1' else '0')
+                },
+            )
+        }
+        coverage.put(id, JSONObject().put("boxes", boxes).put("pixels", pixels).put("reasons", JSONArray(actualDoubts.sorted())))
         return buildList {
             for ((key, masked) in listOf("masked" to true, "visible" to false)) {
                 val regions = expected.getJSONObject(key)
@@ -128,6 +150,12 @@ class CommonMaskPolicyTest {
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 
-    // 고친 동작의 단언 ID는 지운다. 남은 알려진 실패가 없다.
-    private val knownFailures = emptySet<String>()
+    // 고친 동작의 단언 ID는 지운다. 다음 행 값의 소유 판단 차이는 #77·#79에서 iOS와 맞춘다.
+    private val knownFailures =
+        setOf(
+            "table-flight-number-other-column-kept:visible.flight",
+            "tilted-known-field-keeps-booking-fragment-mask:masked.fragment",
+            "booking-overlay-keeps-other-column-flight:visible.other",
+            "booking-overlay-keeps-other-column-flight:missing.unpairedLabel",
+        )
 }

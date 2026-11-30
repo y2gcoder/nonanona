@@ -73,7 +73,16 @@ enum Masking {
     plan(ocr: ocr, selected: selected, automatic: automatic, regions: regions).drawn
   }
 
+  /// main의 가림 계산은 그대로 두고, 그 결과 위에 예약번호 값(`BookingValues`) 덧그림을 따로 더한다(#74).
   static func plan(ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion]) -> MaskPlan {
+    var plan = basePlan(ocr: ocr, selected: selected, automatic: automatic, regions: regions)
+    plan.cover += BookingValues.overlay(ocr, kept: keptNeighbors(ocr: ocr, selected: selected))
+    return plan
+  }
+
+  private static func basePlan(ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion])
+    -> MaskPlan
+  {
     let width = Double(ocr.pixelWidth)
     let height = Double(ocr.pixelHeight)
     var black: [[CGPoint]] = []

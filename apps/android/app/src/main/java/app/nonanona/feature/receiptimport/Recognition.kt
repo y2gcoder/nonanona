@@ -125,7 +125,7 @@ object ProposalBuilder {
 
     /** 결제일 라벨 바로 뒤나 값 상자 맨 앞의 날짜 앞에 올 수 있는 글자: 공백, 구분 부호, 괄호, `DATE`. */
     private const val DATE_LEAD = "^(?:$WS|[:：.\\-–—(（\\[])*(?:DATE)?(?:$WS|[:：.\\-–—(（\\[])*"
-    private val leadingFullDate = Regex(DATE_LEAD + datePattern.pattern, RegexOption.IGNORE_CASE)
+    private val leadingFullDate = Regex(DATE_LEAD + datePattern.pattern + "(?![0-9])", RegexOption.IGNORE_CASE)
 
     /**
      * 카드 전표의 두 자리 연도(`26年11月15日`, `26/11/15`). 결제일 라벨 바로 뒤나 값 상자 맨 앞에 있을 때만 20YY로 읽는다. 숫자 사이
@@ -141,10 +141,10 @@ object ProposalBuilder {
     private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제$WS*금액|총$WS*금액|총액|총$WS*요금"
 
     /**
-     * 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다)과 숙박 앱의
-     * `지금 결제`(`지금 결제하면 … 할인`, `지금 결제 시 … 할인`은 아니다). [TOTAL] 라벨이 하나라도 있으면 쓰지 않는다.
+     * 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다). [TOTAL] 라벨이
+     * 하나라도 있으면 쓰지 않는다. 숙박 앱의 `지금 결제`는 `지금 결제: 10,000원 할인` 같은 할인 문구와 가를 수 없어 합계 낱말로 쓰지 않는다.
      */
-    private const val WEAK_TOTAL = "^(?:$WS|\\p{P})*金$WS*額(?!\\p{L})|지금$WS*결제(?!$WS*[가-힣])"
+    private const val WEAK_TOTAL = "^(?:$WS|\\p{P})*金$WS*額(?!\\p{L})"
 
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
@@ -154,18 +154,7 @@ object ProposalBuilder {
      * 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
      */
     private val taxOrCount =
-        Regex("(?:税額合計|内消費税等?(?:合計)?|合計$WS*税抜|合計$WS*点数)[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?")
-
-    /**
-     * 합계 라벨로 시작해 금액 하나로 끝나는 상자(`金額 120000`). 이런 상자만 가림 후보에서 뺀다(ADR-0013의 합계 보존). 다른 숫자열·민감
-     * 라벨·별표 번호가 하나라도 있거나 값이 다른 상자에 있으면 main처럼 가린다. 10자리 이상은 금액으로 보지 않는다.
-     */
-    private val totalOnlyBox =
-        Regex(
-            "^(?:$WS|\\p{P})*(?:$TOTAL|金$WS*額|지금$WS*결제)(?:$WS|[:：])*(?:[¥￥₩]|JPY|KRW)?$WS*([0-9][0-9,，.]*)$WS*" +
-                "(?:円|원|JPY|KRW)?(?:$WS|\\p{P})*$",
-            RegexOption.IGNORE_CASE,
-        )
+        Regex("(?:税額$WS*合計|内$WS*消費税等?(?:$WS*合計)?|合計$WS*税抜|合計$WS*点数)[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?")
 
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)
@@ -174,16 +163,9 @@ object ProposalBuilder {
         val date = date(rows) ?: throw ProcessingException(ProcessingFailure.MissingDate)
         // 민감 라벨 줄과 같은 기울기 행·다음 행의 번호 조각, 라벨 없는 번호 형식(MaskCheck.kt).
         val selection = MaskSelector.select(ocr)
-        // 통화 표시 없는 6자리 이상 합계(`金額 120000`)는 번호 형식으로 골라진다. 합계로 읽은 상자가 라벨과 그 금액뿐일 때만 뺀다.
-        val maskIds =
-            if (isTotalOnlyBox(ocr.lines.first { it.id == total.lineId }.text, total.amount)) {
-                selection.lineIds - total.lineId
-            } else {
-                selection.lineIds
-            }
         val skew = selection.skew?.let(MaskSelector::degrees)
         val spread = selection.spread?.let(MaskSelector::degrees)
-        val sensitive = PhotoQuality.worst(ocr.lines, maskIds, ocr.lineQuality)
+        val sensitive = PhotoQuality.worst(ocr.lines, selection.lineIds, ocr.lineQuality)
         val doubts =
             MaskCheck.photoDoubts(skew, spread, ocr.quality, sensitive) +
                 (if (selection.unpairedLabel) setOf(MaskDoubt.UnpairedLabel) else emptySet()) +
@@ -199,7 +181,7 @@ object ProposalBuilder {
                     .text
                     .trim(),
             ),
-            maskIds,
+            selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
             needsTotalReview = total.needsReview,
         )
@@ -238,9 +220,12 @@ object ProposalBuilder {
         return validDate(y.toInt(), mo.toInt(), d.toInt())
     }
 
-    /** 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도). */
+    /**
+     * 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도). 네 자리 연도는 날짜 안의 공백을 접은 글(`2026-1 1-07`)과 그대로인 글을 차례로
+     * 보고, 일 뒤에 숫자가 이어지면 받지 않는다. 접은 글에서는 `2026/11/1 20:55`가 `2026/11/120:55`가 되어 시각을 일로 읽기 때문이다.
+     */
     private fun leadingDate(text: String): String? {
-        leadingFullDate.find(text.replace(digitGap, ""))?.destructured?.let { (y, mo, d) ->
+        (leadingFullDate.find(text.replace(digitGap, "")) ?: leadingFullDate.find(text))?.destructured?.let { (y, mo, d) ->
             return validDate(y.toInt(), mo.toInt(), d.toInt())
         }
         val (y, mo, d) = shortYearDate.find(text)?.destructured ?: return null
@@ -253,11 +238,10 @@ object ProposalBuilder {
         d: Int,
     ): String? = if (mo in 1..12 && d in 1..31) "%04d-%02d-%02d".format(y, mo, d) else null
 
-    /** 합계 금액, 그 금액을 읽은 줄과 글자(통화 판정용). */
+    /** 합계 금액과 그 금액을 읽은 글자(통화 판정용). */
     private data class Total(
         val amount: Long,
         val text: String,
-        val lineId: Int,
         val needsReview: Boolean = false,
     )
 
@@ -281,15 +265,15 @@ object ProposalBuilder {
         val labels = rows.lines.filter { label.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         for (line in labels) {
             val text = withoutTax(line.text)
-            labeledNumber.find(text)?.let { amountAt(it, text, line) }?.let { return it }
+            labeledNumber.find(text)?.let { amountAt(it, text) }?.let { return it }
             rows
                 .observedRightOf(line)
-                .firstNotNullOfOrNull { other -> firstNumber.find(other.text)?.let { amountAt(it, other.text, other) } }
+                .firstNotNullOfOrNull { other -> firstNumber.find(other.text)?.let { amountAt(it, other.text) } }
                 ?.let { return it }
         }
         return rows.correctedValue(labels) { other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
-            firstNumber.find(other.text)?.let { amountAt(it, other.text, other)?.copy(needsReview = true) }
+            firstNumber.find(other.text)?.let { amountAt(it, other.text)?.copy(needsReview = true) }
         }
     }
 
@@ -298,11 +282,10 @@ object ProposalBuilder {
     private fun amountAt(
         match: MatchResult,
         text: String,
-        line: OcrLine,
     ): Total? {
         if (!isWellFormed(match.groupValues[1])) return null
         val digits = match.groupValues[1].filter { it in '0'..'9' }
-        return digits.toLongOrNull()?.let { Total(it, text, line.id) }
+        return digits.toLongOrNull()?.let { Total(it, text) }
     }
 
     /**
@@ -312,19 +295,6 @@ object ProposalBuilder {
     private fun isWellFormed(token: String): Boolean {
         val groups = token.trimEnd(',', '，', '.').substringBefore('.').split(',', '，')
         return groups.size == 1 || (groups.first().length in 1..3 && groups.drop(1).all { it.length == 3 })
-    }
-
-    private fun isTotalOnlyBox(
-        text: String,
-        amount: Long,
-    ): Boolean {
-        val digits =
-            totalOnlyBox
-                .find(text)
-                ?.groupValues
-                ?.get(1)
-                ?.filter { it in '0'..'9' } ?: return false
-        return digits.length <= 9 && digits.toLongOrNull() == amount
     }
 
     private class ProposalRows(
@@ -363,13 +333,16 @@ object ProposalBuilder {
         }
     }
 
-    /** 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. */
+    /** 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. 공백과 숫자는 두 앱에서 같게 직접 정한다. */
     private val krwMark =
         Regex(
-            "(?<=\\d)\\s*원|₩\\s*\\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\\s*\\d)",
+            "(?<=[0-9])$WS*원|₩$WS*[0-9]|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])[0-9][0-9,.]*$WS*KRW(?![A-Za-z0-9])|" +
+                "(?<![A-Za-z])W(?=$WS*[0-9])",
         )
     private val jpyMark =
-        Regex("(?<=\\d)\\s*円|[¥￥]\\s*\\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*JPY(?![A-Za-z0-9])")
+        Regex(
+            "(?<=[0-9])$WS*円|[¥￥]$WS*[0-9]|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])[0-9][0-9,.]*$WS*JPY(?![A-Za-z0-9])",
+        )
 
     /**
      * 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, ML Kit이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면

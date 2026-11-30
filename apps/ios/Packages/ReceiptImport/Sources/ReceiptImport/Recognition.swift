@@ -294,21 +294,17 @@ enum ProposalBuilder {
   /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"·"총액"·"총요금"과 영수증의 "합계"를 포함한다.
   static let totalKeyword =
     "合計|お会計|支払額|決済金額|total|합계|결제\(whitespace)*금액|총\(whitespace)*금액|총액|총\(whitespace)*요금"
-  /// 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다)과 숙박 앱의
-  /// `지금 결제`(`지금 결제하면 … 할인`, `지금 결제 시 … 할인`은 아니다). `totalKeyword` 라벨이 하나라도 있으면 쓰지 않는다.
-  static let weakTotalKeyword =
-    "^(?:\(whitespace)|\\p{P})*金\(whitespace)*額(?!\\p{L})|지금\(whitespace)*결제(?!\(whitespace)*[가-힣])"
+  /// 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다).
+  /// `totalKeyword` 라벨이 하나라도 있으면 쓰지 않는다. 숙박 앱의 `지금 결제`는 `지금 결제: 10,000원 할인` 같은 할인 문구와 가를 수 없어
+  /// 합계 낱말로 쓰지 않는다.
+  static let weakTotalKeyword = "^(?:\(whitespace)|\\p{P})*金\(whitespace)*額(?!\\p{L})"
   static let subtotalKeyword = "小計|소계"
   /// 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄에서 지운 나머지로 합계를 찾는다.
   /// 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
   static let taxOrCount =
-    "(?:税額合計|内消費税等?(?:合計)?|合計\(whitespace)*税抜|合計\(whitespace)*点数)[^0-9)）\\p{L}]*"
+    "(?:税額\(whitespace)*合計|内\(whitespace)*消費税等?(?:\(whitespace)*合計)?|合計\(whitespace)*税抜|合計\(whitespace)*点数)"
+    + "[^0-9)）\\p{L}]*"
     + "(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?"
-  /// 합계 라벨로 시작해 금액 하나로 끝나는 상자(`金額 120000`). 이런 상자만 가림 후보에서 뺀다(ADR-0013의 합계 보존). 다른 숫자열·민감
-  /// 라벨·별표 번호가 하나라도 있거나 값이 다른 상자에 있으면 main처럼 가린다. 10자리 이상은 금액으로 보지 않는다.
-  static let totalOnlyBox =
-    "^(?:\(whitespace)|\\p{P})*(?:\(totalKeyword)|金\(whitespace)*額|지금\(whitespace)*결제)(?:\(whitespace)|[:：])*"
-    + "(?:[¥￥₩]|JPY|KRW)?\(whitespace)*([0-9][0-9,，.]*)\(whitespace)*(?:円|원|JPY|KRW)?(?:\(whitespace)|\\p{P})*$"
 
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
@@ -317,16 +313,11 @@ enum ProposalBuilder {
     guard let date = date(rows) else { throw .missingDate }
     let merchant = ocr.lines.first?.text.trimmingCharacters(in: .whitespaces)
     let masks = SensitiveLines(ocr)
-    // 통화 표시 없는 6자리 이상 합계(`金額 120000`)는 번호 형식으로 골라진다. 합계로 읽은 상자가 라벨과 그 금액뿐일 때만 뺀다.
-    var maskIDs = masks.ids
-    if let line = ocr.lines.first(where: { $0.id == total.lineID }), isTotalOnlyBox(line.text, amount: total.amount) {
-      maskIDs.remove(total.lineID)
-    }
     let currency = currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
       ocr: ocr,
       fields: AllowedReceiptFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
-      suggestedMaskLineIDs: maskIDs.sorted(),
+      suggestedMaskLineIDs: masks.ids.sorted(),
       needsMaskReview: masks.unmatchedLabel || masks.isTilted,
       needsTotalReview: total.needsReview ? true : nil)
   }
@@ -362,9 +353,11 @@ enum ProposalBuilder {
     ymd(datePattern, in: joinedDigits(raw), century: 0)
   }
 
-  /// 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도).
+  /// 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도). 네 자리 연도는 날짜 안의 공백을 접은 글(`2026-1 1-07`)과 그대로인 글을 차례로
+  /// 보고, 일 뒤에 숫자가 이어지면 받지 않는다. 접은 글에서는 `2026/11/1 20:55`가 `2026/11/120:55`가 되어 시각을 일로 읽기 때문이다.
   private static func leadingDate(_ text: String) -> String? {
-    ymd(dateLead + datePattern, in: joinedDigits(text), century: 0)
+    let full = dateLead + datePattern + "(?![0-9])"
+    return ymd(full, in: joinedDigits(text), century: 0) ?? ymd(full, in: text, century: 0)
       ?? ymd(shortYearDatePattern, in: text, century: 2000)
   }
 
@@ -382,11 +375,10 @@ enum ProposalBuilder {
     return String(format: "%04d-%02d-%02d", century + parts[0], parts[1], parts[2])
   }
 
-  /// 합계 금액, 그 금액을 읽은 줄과 글자(통화 판정용).
+  /// 합계 금액과 그 금액을 읽은 글자(통화 판정용).
   private struct Total {
     let amount: Int
     let text: String
-    let lineID: Int
     var needsReview = false
   }
 
@@ -402,9 +394,9 @@ enum ProposalBuilder {
     let labels = rows.lines.filter { matches(keyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     for line in labels {
       let text = withoutTax(line.text)
-      if let value = number(after: keyword, in: text) { return Total(amount: value, text: text, lineID: line.id) }
+      if let value = number(after: keyword, in: text) { return Total(amount: value, text: text) }
       if let found = rows.observedRight(of: line).lazy.compactMap({ other in
-        number(after: "", in: other.text).map { Total(amount: $0, text: other.text, lineID: other.id) }
+        number(after: "", in: other.text).map { Total(amount: $0, text: other.text) }
       }).first {
         return found
       }
@@ -413,17 +405,8 @@ enum ProposalBuilder {
       guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)),
         isoDate(other.text) == nil, let amount = number(after: "", in: other.text)
       else { return nil }
-      return Total(amount: amount, text: other.text, lineID: other.id, needsReview: true)
+      return Total(amount: amount, text: other.text, needsReview: true)
     }
-  }
-
-  private static func isTotalOnlyBox(_ text: String, amount: Int) -> Bool {
-    guard let regex = try? NSRegularExpression(pattern: totalOnlyBox, options: .caseInsensitive),
-      let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let r = Range(m.range(at: 1), in: text)
-    else { return false }
-    let digits = text[r].filter { $0.isASCII && $0.isNumber }
-    return digits.count <= 9 && Int(digits) == amount
   }
 
   private static func withoutTax(_ text: String) -> String {
@@ -464,11 +447,13 @@ enum ProposalBuilder {
   }
 
   /// 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자
-  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다.
+  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. 공백과 숫자는 두 앱에서 같게 직접 정한다.
   static let krwMark =
-    #"(?<=\d)\s*원|₩\s*\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\s*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\s*\d)"#
+    "(?<=[0-9])\(whitespace)*원|₩\(whitespace)*[0-9]|(?<![A-Za-z0-9])KRW(?![A-Za-z])"
+    + "|(?<![A-Za-z0-9.,])[0-9][0-9,.]*\(whitespace)*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\(whitespace)*[0-9])"
   static let jpyMark =
-    #"(?<=\d)\s*円|[¥￥]\s*\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\s*JPY(?![A-Za-z0-9])"#
+    "(?<=[0-9])\(whitespace)*円|[¥￥]\(whitespace)*[0-9]|(?<![A-Za-z0-9])JPY(?![A-Za-z])"
+    + "|(?<![A-Za-z0-9.,])[0-9][0-9,.]*\(whitespace)*JPY(?![A-Za-z0-9])"
 
   /// 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, OCR이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면
   /// 사진 전체에서 표시가 붙은 줄이 더 많은 쪽, 그래도 같으면 한글 줄이 2줄 이상이면 KRW, 아니면 JPY(기존 동작)다.

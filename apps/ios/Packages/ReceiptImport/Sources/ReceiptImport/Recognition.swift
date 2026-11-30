@@ -296,7 +296,7 @@ enum ProposalBuilder {
     return OCRProposal(
       ocr: ocr,
       fields: AllowedReceiptFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
-      suggestedMaskLineIDs: masks.ids.sorted(),
+      suggestedMaskLineIDs: masks.ids.union(BookingValues.ids(ocr)).sorted(),
       needsMaskReview: masks.unmatchedLabel || masks.isTilted,
       needsTotalReview: total.needsReview ? true : nil)
   }

@@ -3,6 +3,7 @@
 #   apps/fixtures/masking/mask-growth.sh [기준 커밋, 기본 origin/main]
 # 현재 커밋의 시험으로 기준 커밋의 가림 소스를 잠깐 돌린다. 끝나면(실패해도) 소스를 현재 커밋으로 되돌린다.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 base=${1:-origin/main}
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -38,6 +39,7 @@ restore
 trap - EXIT
 
 echo "결과 폴더: $out"
+(cd apps/fixtures/masking && python3 -m unittest -q test_check_mask_growth)
 status=0
 for app in ios android; do
   printf '%s: ' "$app"

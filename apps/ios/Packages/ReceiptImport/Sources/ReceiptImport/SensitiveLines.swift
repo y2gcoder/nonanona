@@ -128,33 +128,14 @@ struct SensitiveLines {
       if looseDigit || trailing.contains(where: { !selected.contains($0.line.id) }) { hasUnpairedLabel = true }
     }
     if !skipped.subtracting(selected).isEmpty { hasUnpairedLabel = true }
-    // 위의 선택과 안내는 그대로 두고, 예약번호 라벨 아래 1~2행의 예약번호 모양 값을 더 가린다(#74, Android와 같다).
-    selected.formUnion(Self.bookingValues(rows))
     ids = selected
     unmatchedLabel =
       hasUnpairedLabel
       || rows.contains { selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveCorners == nil }
   }
 
-  /// 예약번호 라벨의 방향 축으로 잰, 라벨 아래 0.5~3줄 높이 안에서 라벨 폭과 겹치는 예약번호 모양 값.
-  private static func bookingValues(_ rows: [Row]) -> [Int] {
-    rows.filter(\.text.isBookingLabel).flatMap { label in
-      let column = label.extent(of: label)
-      let height = max(1, column.v.upperBound - column.v.lowerBound)
-      let center = (column.v.lowerBound + column.v.upperBound) / 2
-      return rows.filter { token in
-        guard token.line.id != label.line.id, token.text.isBookingShaped else { return false }
-        let place = label.extent(of: token)
-        let offset = (place.v.lowerBound + place.v.upperBound) / 2 - center
-        return offset > height * 0.5 && offset <= height * 3
-          && min(place.u.upperBound, column.u.upperBound) > max(place.u.lowerBound, column.u.lowerBound)
-      }.map(\.line.id)
-    }
-  }
-
   private struct Row {
     let line: OCRLine
-    let quad: [CGPoint]
     let left: CGPoint
     let right: CGPoint
     let height: Double
@@ -163,7 +144,6 @@ struct SensitiveLines {
     init(line: OCRLine, width: Double, height imageHeight: Double) {
       self.line = line
       let quad = line.maskCorners.map { CGPoint(x: $0.x * width, y: $0.y * imageHeight) }
-      self.quad = quad
       left = Self.midpoint(quad[0], quad[3])
       right = Self.midpoint(quad[1], quad[2])
       height = max(
@@ -180,14 +160,6 @@ struct SensitiveLines {
     func verticalOffset(to other: Self) -> Double {
       let dx = other.mid.x - mid.x
       return other.mid.y - mid.y - (slope + other.slope) / 2 * dx
-    }
-
-    /// 이 줄 방향 축으로 되돌린 `other`의 가로(u)·세로(v) 범위. Android `uRange`·`vRange`와 같은 축이다.
-    func extent(of other: Self) -> (u: ClosedRange<Double>, v: ClosedRange<Double>) {
-      let angle = atan(slope)
-      let u = other.quad.map { $0.x * cos(angle) + $0.y * sin(angle) }
-      let v = other.quad.map { -$0.x * sin(angle) + $0.y * cos(angle) }
-      return ((u.min() ?? 0)...(u.max() ?? 0), (v.min() ?? 0)...(v.max() ?? 0))
     }
 
     func sameRow(as other: Self) -> Bool {

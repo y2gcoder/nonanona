@@ -29,7 +29,7 @@ class CommonMaskPolicyTest {
                 .objects()
                 .flatMap { checkCase(table, it, coverage) }
                 .toSet()
-        // 가림 감소 비교(`apps/fixtures/masking/check_mask_growth.py`)용으로 줄마다 덮인 픽셀 수와 안내를 쓴다.
+        // 가림 감소 비교(`apps/fixtures/masking/check_mask_growth.py`)용으로 줄 상자마다 덮인 픽셀과 안내를 쓴다.
         System.getenv("MASK_COVERAGE_OUT")?.let { File(it).writeText(coverage.toString()) }
         assertEquals(
             "New failures: ${(failures - knownFailures).sorted()}\nFixed failures: ${(knownFailures - failures).sorted()}",
@@ -84,15 +84,22 @@ class CommonMaskPolicyTest {
             }
         check(expected.getBoolean("needsReview") == expectedDoubts.isNotEmpty()) { id }
         val actualDoubts = doubts.map { it.wire }.toSet()
-        val covered =
-            ocr.lines.map { line ->
-                val x0 = floor(line.x * width).toInt()
-                val y0 = floor(line.y * height).toInt()
-                val x1 = ceil((line.x + line.width) * width).toInt()
-                val y1 = ceil((line.y + line.height) * height).toInt()
-                (y0 until y1).sumOf { y -> (x0 until x1).count { x -> shapes.covers(x + 0.5, y + 0.5) } }
-            }
-        coverage.put(id, JSONObject().put("covered", JSONArray(covered)).put("reasons", JSONArray(actualDoubts.sorted())))
+        // 줄 상자마다 상자 좌표와, 상자 안 픽셀(행 우선)이 덮였는지("1")를 적는다.
+        val boxes = JSONArray()
+        val pixels = JSONArray()
+        for (line in ocr.lines) {
+            val x0 = floor(line.x * width).toInt()
+            val y0 = floor(line.y * height).toInt()
+            val x1 = ceil((line.x + line.width) * width).toInt()
+            val y1 = ceil((line.y + line.height) * height).toInt()
+            boxes.put(JSONArray(listOf(x0, y0, x1, y1)))
+            pixels.put(
+                buildString {
+                    for (y in y0 until y1) for (x in x0 until x1) append(if (shapes.covers(x + 0.5, y + 0.5)) '1' else '0')
+                },
+            )
+        }
+        coverage.put(id, JSONObject().put("boxes", boxes).put("pixels", pixels).put("reasons", JSONArray(actualDoubts.sorted())))
         return buildList {
             for ((key, masked) in listOf("masked" to true, "visible" to false)) {
                 val regions = expected.getJSONObject(key)
@@ -148,5 +155,7 @@ class CommonMaskPolicyTest {
         setOf(
             "table-flight-number-other-column-kept:visible.flight",
             "tilted-known-field-keeps-booking-fragment-mask:masked.fragment",
+            "booking-overlay-keeps-other-column-flight:visible.other",
+            "booking-overlay-keeps-other-column-flight:missing.unpairedLabel",
         )
 }

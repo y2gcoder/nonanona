@@ -433,22 +433,6 @@ internal object SensitiveText {
                 Regex("登録番号|레지").containsMatchIn(normalized(text))
         )
 
-    private val bookingLabel = Regex("예약\\s*번호|予約\\s*(?:番号|ID|コード|No)|$NL(?:RESERVATION|BOOKING)$NR", RegexOption.IGNORE_CASE)
-    private val bookingShape = Regex("(?=.*[A-Z])[A-Z0-9]{5,8}")
-    private val bookingWords = setOf("TOTAL", "ECONOMY", "BUSINESS", "PREMIUM", "FIRST", "ADULT", "CHILD", "INFANT")
-
-    /** 예약번호 라벨. OCR이 "예약"을 잘못 읽어 "…번호"만 남은 독립 라벨도 포함한다(iOS와 같다). */
-    fun isBookingLabel(text: String): Boolean =
-        if (isLabel(text)) {
-            bookingLabel.containsMatchIn(normalized(text))
-        } else {
-            isWeakStandaloneLabel(text) && normalized(text).trim(' ', ':', '：', '.', '#', '-').endsWith("번호")
-        }
-
-    /** 예약번호 모양: 공백을 뺀 영문 대문자·숫자 5~8자, 영문자 하나 이상. 순수 숫자·금액·날짜·알려진 낱말은 아니다(iOS와 같다). */
-    fun isBookingShaped(text: String): Boolean =
-        normalized(text).filterNot { it.isWhitespace() }.let { it !in bookingWords && bookingShape.matches(it) }
-
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
 
@@ -843,31 +827,11 @@ internal object MaskSelector {
         }
         if (skipped.any { it !in chosen }) unpaired = true
         if (loose.any { it !in chosen }) unpaired = true
-        // 위의 선택과 안내는 그대로 두고, 예약번호 라벨 아래 1~2행의 예약번호 모양 값을 더 가린다(#74, iOS와 같다).
-        chosen += bookingValues(geometry)
         val ids = ocr.lines.map { it.id }.filter { it in chosen }
         // 낱말 상자로 번호 부분을 나눈 줄([OcrLine.numberBox])은 그 부분만 덮으므로 섞인 줄 안내가 없다.
         val mixed = ocr.lines.any { it.id in chosen && it.numberBox == null && SensitiveText.isMixed(it.text) }
         return MaskSelection(ids, unpaired, skew, LineGeometry.spread(geometry), mixed)
     }
-
-    /** 예약번호 라벨의 방향 축으로 잰, 라벨 아래 0.5~3줄 높이 안에서 라벨 폭과 겹치는 예약번호 모양 값. */
-    private fun bookingValues(geometry: List<LineGeometry>): List<Int> =
-        geometry.filter { SensitiveText.isBookingLabel(it.line.text) }.flatMap { label ->
-            val theta = label.ownAngle ?: 0.0
-            val (top, bottom) = label.vRange(theta)
-            val (left, right) = label.uRange(theta)
-            val height = maxOf(bottom - top, 1.0)
-            val center = (top + bottom) / 2
-            geometry
-                .filter { token ->
-                    val (t, b) = token.vRange(theta)
-                    val (l, r) = token.uRange(theta)
-                    val offset = (t + b) / 2 - center
-                    token !== label && SensitiveText.isBookingShaped(token.line.text) &&
-                        offset > 0.5 * height && offset <= 3 * height && minOf(r, right) > maxOf(l, left)
-                }.map { it.line.id }
-        }
 
     /** 보정 좌표에서 두 줄의 중심 차이가 큰 쪽 높이의 절반 이하. */
     fun sameRow(

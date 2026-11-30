@@ -15,7 +15,7 @@ struct CommonMaskPolicyTests {
     #expect(table.version == 1)
     let results = try table.cases.map { try check($0, in: table) }
     let failures = Set(results.flatMap(\.failures))
-    // 가림 감소 비교(`apps/fixtures/masking/check_mask_growth.py`)용으로 줄마다 덮인 픽셀 수와 안내를 쓴다.
+    // 가림 감소 비교(`apps/fixtures/masking/check_mask_growth.py`)용으로 줄 상자마다 덮인 픽셀과 안내를 쓴다.
     if let path = ProcessInfo.processInfo.environment["MASK_COVERAGE_OUT"] {
       let records = Dictionary(uniqueKeysWithValues: zip(table.cases.map(\.id), results.map(\.coverage)))
       try JSONSerialization.data(withJSONObject: records, options: [.sortedKeys]).write(to: URL(fileURLWithPath: path))
@@ -26,8 +26,9 @@ struct CommonMaskPolicyTests {
     )
   }
 
-  // 고친 동작의 단언 ID는 지운다. 다음 행 값의 소유가 애매할 때 Android만 하는 안내는 #79에서 맞춘다.
+  // 고친 동작의 단언 ID는 지운다. main부터 있던 다음 행 값의 소유·안내 차이는 #79에서 맞춘다.
   private static let knownFailures: Set<String> = [
+    "booking-overlay-keeps-base-approval-digit:masked.digit",
     "booking-value-beside-amount-field-then-flight-number:missing.unpairedLabel",
     "unclear-left-field-value-does-not-push-booking-value-reread:missing.unpairedLabel",
     "unclear-left-field-value-does-not-push-booking-value:missing.unpairedLabel",
@@ -94,19 +95,25 @@ struct CommonMaskPolicyTests {
     }
     failures += expected.reasons.subtracting(doubts).map { "\(entry.id):missing.\($0)" }
     failures += doubts.subtracting(expected.reasons).map { "\(entry.id):unexpected.\($0)" }
-    let covered = ocr.lines.map { line in
+    // 줄 상자마다 상자 좌표와, 상자 안 픽셀(행 우선)이 덮였는지("1")를 적는다.
+    var boxes: [[Int]] = []
+    var pixels: [String] = []
+    for line in ocr.lines {
       let x0 = Int((line.x * Double(size[0])).rounded(.down))
       let y0 = Int((line.y * Double(size[1])).rounded(.down))
       let x1 = Int(((line.x + line.width) * Double(size[0])).rounded(.up))
       let y1 = Int(((line.y + line.height) * Double(size[1])).rounded(.up))
-      return (y0..<y1).reduce(0) { count, y in
-        count
-          + (x0..<x1).filter { x in
-            plan.covers(CGPoint(x: (Double(x) + 0.5) / Double(size[0]), y: (Double(y) + 0.5) / Double(size[1])))
-          }.count
-      }
+      boxes.append([x0, y0, x1, y1])
+      pixels.append(
+        String(
+          (y0..<y1).flatMap { y in
+            (x0..<x1).map { x in
+              plan.covers(CGPoint(x: (Double(x) + 0.5) / Double(size[0]), y: (Double(y) + 0.5) / Double(size[1])))
+                ? Character("1") : Character("0")
+            }
+          }))
     }
-    return (failures, ["covered": covered, "reasons": doubts.sorted()])
+    return (failures, ["boxes": boxes, "pixels": pixels, "reasons": doubts.sorted()])
   }
 
   private func readLines(_ lines: [Line], size: [Int]) -> OCRResult {

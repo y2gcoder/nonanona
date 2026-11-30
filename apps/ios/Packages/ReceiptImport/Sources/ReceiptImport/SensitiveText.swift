@@ -117,27 +117,6 @@ struct SensitiveText {
   }
 
   var hasLabel: Bool { !labelRanges.isEmpty }
-  private static let bookingLabel = expression(
-    #"예약\s*번호|予約\s*(?:番号|ID|コード|No)|(?<![A-Z])(?:reservation|booking)(?![A-Z])"#)
-  private static let bookingShape = try! NSRegularExpression(pattern: #"^(?=.*[A-Z])[A-Z0-9]{5,8}$"#)
-  private static let bookingWords: Set<String> = [
-    "TOTAL", "ECONOMY", "BUSINESS", "PREMIUM", "FIRST", "ADULT", "CHILD", "INFANT",
-  ]
-
-  /// 예약번호 라벨. OCR이 "예약"을 잘못 읽어 "…번호"만 남은 독립 라벨도 포함한다(Android와 같다).
-  var isBookingLabel: Bool {
-    if hasLabel {
-      return Self.bookingLabel.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
-    }
-    return isWeakStandaloneLabel && text.trimmingCharacters(in: CharacterSet(charactersIn: " :：.#-")).hasSuffix("번호")
-  }
-
-  /// 예약번호 모양: 공백을 뺀 영문 대문자·숫자 5~8자, 영문자 하나 이상. 순수 숫자·금액·날짜·알려진 낱말은 아니다(Android와 같다).
-  var isBookingShaped: Bool {
-    let compact = text.filter { !$0.isWhitespace }
-    return !Self.bookingWords.contains(compact)
-      && Self.bookingShape.firstMatch(in: compact, range: NSRange(location: 0, length: compact.utf16.count)) != nil
-  }
   private static let fieldNames = expression(
     #"수량|数量|個数|(?<![A-Z])QTY(?![A-Z])|금액|金額|단가|単価|가격|価格|小計|소계|합계|合計|お会計|결제\s*수단|상태|状態"#)
 

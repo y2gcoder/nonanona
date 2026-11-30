@@ -37,6 +37,7 @@ dump base
 restore
 trap - EXIT
 
+echo "결과 폴더: $out"
 status=0
 for app in ios android; do
   printf '%s: ' "$app"

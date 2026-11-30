@@ -32,7 +32,7 @@ final class ItemSplitUITests: XCTestCase {
     loginFromHome()
     openTrip()
     goHome()
-    app.buttons["draft-row"].firstMatch.tap()
+    scrollTo(app.buttons["draft-row"].firstMatch).tap()
     XCTAssertTrue(scrollTo(app.staticTexts["올릴 곳: \(trip)"]).exists)
     scrollTo(app.buttons["upload-start"]).tap()
     let final = app.alerts.buttons["올리기"].firstMatch
@@ -80,7 +80,7 @@ final class ItemSplitUITests: XCTestCase {
     XCTAssertEqual(scrollTo(app.textFields["item-ocr-6-name"]).value as? String, "닭튀김(미리보기)")
     XCTAssertEqual(app.staticTexts["item-ocr-6-source"].label, "미리보기 대역 · 실제 번역 아님")
     XCTAssertEqual(scrollTo(app.textFields["item-ocr-4-name"]).value as? String, "풋콩 직접")
-    XCTAssertTrue(app.staticTexts["item-ocr-8-original"].label.contains("生ビール 2杯"))
+    XCTAssertTrue(scrollTo(app.staticTexts["item-ocr-8-original"]).label.contains("生ビール 2杯"))
     snapshot("ios-items-translated")
 
     XCTAssertEqual(scrollTo(app.staticTexts["items-problem"]).label, "'풋콩 직접'을(를) 낼 사람을 골라 주세요.")
@@ -245,7 +245,7 @@ final class ItemSplitUITests: XCTestCase {
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
     for direction in Array(repeating: true, count: 10) + Array(repeating: false, count: 20) {
-      if element.exists && element.isHittable { return element }
+      if isClear(element) { return element }
       // 자판이 목록 아래를 가리면 닫고 다시 본다.
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
@@ -257,8 +257,19 @@ final class ItemSplitUITests: XCTestCase {
       if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(element.exists && element.isHittable, "\(element) not reachable")
+    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame)")
     return element
+  }
+
+  /// 상단 막대와 하단 막대에 가리지 않았는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면 막대가 눌린다
+  /// (위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 "사진 고르기"가 눌린다).
+  private func isClear(_ element: XCUIElement) -> Bool {
+    guard element.exists, element.isHittable else { return false }
+    let frame = element.frame
+    let nav = app.navigationBars.firstMatch
+    if nav.exists, frame.minY < nav.frame.maxY { return false }
+    let bars = ["pick-photos", "open-settlement"].map { app.descendants(matching: .any)[$0] }.filter(\.exists)
+    return bars.allSatisfy { frame.maxY <= $0.frame.minY - 4 }
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

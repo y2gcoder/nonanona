@@ -298,26 +298,57 @@ final class ReceiptReviewUITests: XCTestCase {
   /// (가려진 요소도 XCUI는 눌릴 수 있다고 보므로, 그 자리를 누르면 위에 있는 "확인하고 다음"이 눌린다.)
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    func clear() -> Bool {
-      guard element.exists, element.isHittable else { return false }
-      let frame = element.frame
-      let bar = app.staticTexts["review-confirm-hint"]
-      if bar.exists, frame.maxY > bar.frame.minY - 4 { return false }
-      let nav = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch
-      if nav.exists, frame.minY < nav.frame.maxY { return false }
-      return true
-    }
-    if clear() { return element }
+    if isClear(element) { return element }
     dismissKeyboard()
     let list = app.collectionViews.firstMatch
     for direction in Array(repeating: true, count: 12) + Array(repeating: false, count: 24) {
-      if clear() { return element }
-      if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      if isClear(element) { return element }
+      // 큰 글자에서는 한 번 넘기는 거리가 요소가 들어갈 틈(두 막대 사이 − 요소 높이)보다 길어 건너뛸 수 있다. 자리를 알면 그만큼만 끈다.
+      if !drag(toward: element, in: list) {
+        if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      }
       // 목록이 멈춘 뒤에 누른다(움직이는 목록의 첫 탭은 스크롤만 멈춘다).
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(clear(), "\(element) not reachable")
+    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame) between \(visibleBand())")
     return element
+  }
+
+  private func isClear(_ element: XCUIElement) -> Bool {
+    guard element.exists, element.isHittable else { return false }
+    let band = visibleBand()
+    return element.frame.minY >= band.top && element.frame.maxY <= band.bottom
+  }
+
+  /// 상단 막대 아래부터 하단 확인 막대 위까지. 막대가 없는 화면은 창 끝까지.
+  private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
+    let window = app.windows.firstMatch.frame
+    let nav = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '사진 '")).firstMatch
+    let bar = app.staticTexts["review-confirm-hint"]
+    return (nav.exists ? nav.frame.maxY : window.minY, bar.exists ? bar.frame.minY - 4 : window.maxY)
+  }
+
+  /// 요소가 막대 밑에 있으면 목록 왼쪽 여백을 눌러 모자란 만큼 끌고 놓는다(놓을 때 멈춰 있어 더 미끄러지지 않는다).
+  private func drag(toward element: XCUIElement, in list: XCUIElement) -> Bool {
+    guard element.exists, list.exists else { return false }
+    let band = visibleBand()
+    let frame = element.frame
+    let room = band.bottom - band.top - 24
+    guard room > 0, frame.height <= band.bottom - band.top else { return false }
+    let shift: CGFloat
+    if frame.maxY > band.bottom {
+      shift = -min(frame.maxY - band.bottom + 12, room)
+    } else if frame.minY < band.top {
+      shift = min(band.top - frame.minY + 12, room)
+    } else {
+      return false
+    }
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    let start = origin.withOffset(CGVector(dx: list.frame.minX + 6, dy: (band.top + band.bottom - shift) / 2))
+    start.press(
+      forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: shift)), withVelocity: .slow,
+      thenHoldForDuration: 0.4)
+    return true
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

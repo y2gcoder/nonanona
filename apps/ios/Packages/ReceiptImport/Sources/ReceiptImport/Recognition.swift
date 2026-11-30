@@ -281,9 +281,14 @@ enum ProposalBuilder {
   static let sensitivePattern =
     #"TEL|電話|カード|card|会員|承認|予約\s*(?:番号|ID|コード|No)|reservation|booking|PIN|\d{2,4}-\d{2,4}-\d{3,4}"#
   static let datePattern = #"(\d{4})\s*[-/.年년]\s*(\d{1,2})\s*[-/.月월]\s*(\d{1,2})"#
-  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다.
-  static let totalKeyword = #"合計|お会計|支払額|決済金額|total|합계|결제\s*금액|총\s*금액"#
-  static let subtotalKeyword = "小計|소계"
+  /// 카드 전표의 두 자리 연도(`26年11月15日`, `26/11/15`). 결제일 라벨 맥락에서만 20YY로 읽는다.
+  static let shortYearDatePattern = #"(?<![\d/.-])(\d{2})\s*[年/]\s*(\d{1,2})\s*[月/]\s*(\d{1,2})"#
+  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"·"총액"·"총요금"·"지금 결제", 영수증의 "합계", 카드 전표·교통카드 영수증의
+  /// 단독 `金額`(`上記金額`·`返金額`처럼 앞에 글자가 붙은 것은 아니다)을 포함한다.
+  static let totalKeyword =
+    #"合計|お会計|支払額|決済金額|(?<!\p{L})金\s*額(?!\p{L})|total|합계|결제\s*금액|총\s*금액|총액|총\s*요금|지금\s*결제"#
+  /// 소계와 세금·점수 줄(`税額合計`·`内消費税`·`合計税抜`·`合計点数`)은 합계로 보지 않는다.
+  static let subtotalKeyword = #"小計|소계|税額合計|内消費税|合計\s*税抜|合計\s*点数"#
 
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
@@ -302,28 +307,33 @@ enum ProposalBuilder {
   }
 
   /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
-  static let paymentDateLabel = #"결제\s*(?:일시|일자|일)(?![가-힣])"#
+  static let paymentDateLabel = #"결제\s*(?:일시|일자|일)(?![가-힣])|ご利用日"#
 
   /// 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
-  /// 위에서부터 첫 날짜.
+  /// 위에서부터 첫 날짜. 카드 전표는 값을 라벨보다 반 줄쯤 낮게 찍으므로 결제일 행은 라벨 높이만큼 엇갈린 상자까지 본다. 두 자리
+  /// 연도는 결제일 라벨 줄과 그 행의 값에서만 받는다.
   private static func date(_ rows: ProposalRows) -> String? {
     let labels = rows.lines.filter { matches(paymentDateLabel, $0.text) }
+    let paymentDate = { (line: OCRLine) in isoDate(line.text, shortYear: true) }
     for line in labels {
-      if let date = isoDate(line.text) { return date }
-      let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
-      if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
+      if let date = paymentDate(line) { return date }
+      let row = rows.observedRight(of: line, within: line.height).sorted { $0.x < $1.x }
+      if let date = row.lazy.compactMap(paymentDate).first { return date }
     }
-    return rows.correctedValue(labels) { isoDate($0.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
+    return rows.correctedValue(labels, value: paymentDate) ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
   }
 
-  static func isoDate(_ raw: String) -> String? {
+  static func isoDate(_ raw: String, shortYear: Bool = false) -> String? {
     // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
     let text = raw.replacingOccurrences(of: #"(?<=\d)\s+(?=\d)"#, with: "", options: .regularExpression)
-    guard let regex = try? NSRegularExpression(pattern: datePattern),
-      let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
-    else { return nil }
-    let parts = (1...3).compactMap { Range(m.range(at: $0), in: text).flatMap { Int(text[$0]) } }
+    func firstMatch(_ pattern: String) -> NSTextCheckingResult? {
+      try? NSRegularExpression(pattern: pattern).firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+    }
+    let full = firstMatch(datePattern)
+    guard let m = full ?? (shortYear ? firstMatch(shortYearDatePattern) : nil) else { return nil }
+    var parts = (1...3).compactMap { Range(m.range(at: $0), in: text).flatMap { Int(text[$0]) } }
     guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
+    if full == nil { parts[0] += 2000 }
     return String(format: "%04d-%02d-%02d", parts[0], parts[1], parts[2])
   }
 
@@ -362,10 +372,11 @@ enum ProposalBuilder {
 
     init(ocr: OCRResult) { self.ocr = ocr }
 
-    func observedRight(of label: OCRLine) -> [OCRLine] {
+    func observedRight(of label: OCRLine, within: Double? = nil) -> [OCRLine] {
       let mid = label.y + label.height / 2
+      let within = within ?? label.height / 2
       return lines.filter {
-        $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < label.height / 2
+        $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < within
       }
     }
 
@@ -411,7 +422,8 @@ enum ProposalBuilder {
   }
 
   static func number(after keyword: String, in text: String) -> Int? {
-    let pattern = (keyword.isEmpty ? "" : "(?:\(keyword))") + #"\D*?([0-9][0-9,，.]*)"#
+    // 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다.
+    let pattern = (keyword.isEmpty ? "" : "(?:\(keyword))") + #"\D*?([0-9][0-9,，.]*)(?![0-9,，.]*\s*点)"#
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
       let r = Range(m.range(at: 1), in: text)

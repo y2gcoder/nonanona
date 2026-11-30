@@ -120,11 +120,19 @@ fun interface ReceiptRecognizer {
 object ProposalBuilder {
     private val datePattern = Regex("(\\d{4})\\s*[-/.年년]\\s*(\\d{1,2})\\s*[-/.月월]\\s*(\\d{1,2})")
 
-    /** 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). */
-    private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제\\s*금액|총\\s*금액"
+    /** 카드 전표의 두 자리 연도(`26年11月15日`, `26/11/15`). 결제일 라벨 맥락에서만 20YY로 읽는다. */
+    private val shortYearDate =
+        Regex("(?<![\\d/.-])(\\d{2})\\s*[年/]\\s*(\\d{1,2})\\s*[月/]\\s*(\\d{1,2})")
 
-    /** 소계 줄은 합계로 보지 않는다. */
-    private val subtotal = Regex("小計|소계")
+    /**
+     * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"·"총액"·"총요금"·"지금 결제", 영수증의 "합계", 카드 전표·교통카드
+     * 영수증의 단독 `金額`(`上記金額`·`返金額`처럼 앞에 글자가 붙은 것은 아니다)을 포함한다(ADR-0013).
+     */
+    private const val TOTAL =
+        "合計|お会計|支払額|決済金額|(?<!\\p{L})金\\s*額(?!\\p{L})|total|합계|결제\\s*금액|총\\s*금액|총액|총\\s*요금|지금\\s*결제"
+
+    /** 소계와 세금·점수 줄(`税額合計`·`内消費税`·`合計税抜`·`合計点数`)은 합계로 보지 않는다. */
+    private val subtotal = Regex("小計|소계|税額合計|内消費税|合計\\s*税抜|合計\\s*点数")
 
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)
@@ -158,31 +166,39 @@ object ProposalBuilder {
     }
 
     /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다. */
-    private val paymentDateLabel = Regex("결제\\s*(?:일시|일자|일)(?![가-힣])")
+    private val paymentDateLabel = Regex("결제\\s*(?:일시|일자|일)(?![가-힣])|ご利用日")
 
     /**
      * 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
-     * 위에서부터 첫 날짜.
+     * 위에서부터 첫 날짜. 카드 전표는 값을 라벨보다 반 줄쯤 낮게 찍으므로 결제일 행은 라벨 높이만큼 엇갈린 상자까지 본다. 두 자리 연도는
+     * 결제일 라벨 줄과 그 행의 값에서만 받는다.
      */
     private fun date(rows: ProposalRows): String? {
         val labels = rows.lines.filter { paymentDateLabel.containsMatchIn(it.text) }
+        val paymentDate = { line: OcrLine -> isoDate(line.text, shortYear = true) }
         for (line in labels) {
-            isoDate(line.text)?.let { return it }
+            paymentDate(line)?.let { return it }
             rows
-                .observedRightOf(line)
+                .observedRightOf(line, within = line.height)
                 .sortedBy { it.x }
-                .firstNotNullOfOrNull { isoDate(it.text) }
+                .firstNotNullOfOrNull(paymentDate)
                 ?.let { return it }
         }
-        return rows.correctedValue(labels) { isoDate(it.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
+        return rows.correctedValue(labels, paymentDate) ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
     }
 
-    fun isoDate(text: String): String? {
+    fun isoDate(
+        text: String,
+        shortYear: Boolean = false,
+    ): String? {
         // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
-        val m = datePattern.find(text.replace(Regex("(?<=\\d)\\s+(?=\\d)"), "")) ?: return null
-        val (y, mo, d) = m.destructured
-        if (mo.toInt() !in 1..12 || d.toInt() !in 1..31) return null
-        return "%04d-%02d-%02d".format(y.toInt(), mo.toInt(), d.toInt())
+        val joined = text.replace(Regex("(?<=\\d)\\s+(?=\\d)"), "")
+        val full = datePattern.find(joined)
+        val match = full ?: shortYearDate.find(joined)?.takeIf { shortYear } ?: return null
+        val (year, mo, d) = match.destructured.toList().map(String::toInt)
+        val y = if (full == null) 2000 + year else year
+        if (mo !in 1..12 || d !in 1..31) return null
+        return "%04d-%02d-%02d".format(y, mo, d)
     }
 
     /** 합계 금액과 그 금액을 읽은 글자(통화 판정용). */
@@ -193,8 +209,11 @@ object ProposalBuilder {
     )
 
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
-    private val labeledNumber = Regex("(?:$TOTAL)\\D*?([0-9][0-9,，.]*)", RegexOption.IGNORE_CASE)
-    private val firstNumber = Regex("([0-9][0-9,，.]*)")
+
+    // 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다.
+    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*\\s*点)"
+    private val labeledNumber = Regex("(?:$TOTAL)\\D*?$AMOUNT", RegexOption.IGNORE_CASE)
+    private val firstNumber = Regex(AMOUNT)
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
@@ -220,9 +239,12 @@ object ProposalBuilder {
         val lines = ocr.lines
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
-        fun observedRightOf(label: OcrLine): List<OcrLine> {
+        fun observedRightOf(
+            label: OcrLine,
+            within: Double = label.height / 2,
+        ): List<OcrLine> {
             val mid = label.y + label.height / 2
-            return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
+            return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < within }
         }
 
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

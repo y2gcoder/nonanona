@@ -35,6 +35,7 @@ struct TransferPass<Artwork: View>: View {
           Text(label).textRole(.supporting).foregroundStyle(Palette.onSettlementSummarySoft)
           Text(amount).textRole(.amountHero).foregroundStyle(Palette.onSettlementSummary)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.top, Spacing.s)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(amountIdentifier ?? "")

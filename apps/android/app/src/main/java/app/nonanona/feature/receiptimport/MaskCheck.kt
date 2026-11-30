@@ -688,6 +688,16 @@ internal data class MaskSelection(
     val mixed: Boolean,
 )
 
+/** 라벨 다음 행 상자의 소유: 이 라벨이 가질 수 있음, 그 행의 필드가 가짐, 표의 다른 열인지 필드인지 모름. */
+private enum class Claim { Free, Owned, Ambiguous }
+
+private class NextRow(
+    val line: LineGeometry,
+    val gap: Double,
+    val aligned: Boolean,
+    val claim: Claim,
+)
+
 internal object MaskSelector {
     /**
      * 민감 라벨 줄과, 같은 기울기 선상(라벨 방향으로 되돌린 좌표의 같은 행)의 번호 조각, 라벨 바로 다음 행의 번호 조각,
@@ -780,33 +790,49 @@ internal object MaskSelector {
                     if (apart <= h) below += o to gap else far += o to gap
                 }
             }
-            // 가장 가까운 다음 행(가로로 겹친 줄 기준) 안의 번호 조각을 모두 묶는다. 그 행이 다른 항목(합계·다른 라벨)이면
-            // 그 너머는 끌어오지 않는다. 다음 행이 다른 라벨(承認番号 551207 등)이면 이 라벨의 번호로 보지 않는다.
-            val next = below.minOfOrNull { it.second }
-            val limit = (next ?: Double.POSITIVE_INFINITY) + 0.45 * h
-            for ((o, gap) in below + far) {
-                if (gap > limit) continue
-                val other = o.line.text
-                if (SensitiveText.isLabel(other) || SensitiveText.hasDate(other)) continue
-                // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다(iOS와 같다).
+
+            // 다음 행 값의 소유(iOS와 같다). 값 바로 왼쪽의 숫자 없는 칸(결제 금액 | 1200, 수량 | 120)이 그 필드의 값으로 가진다.
+            // 라벨 폭 안의 번호 값 옆 칸이 알려진 필드명이 아니고 멀리 떨어져 있으면, 표의 다른 열 칸인지 그 값의 필드명인지 알 수 없다.
+            // 그 값은 가리고 확인을 안내한다(#74). 폭과 거리는 라벨 방향 축으로 잰다.
+            fun isValue(
+                o: LineGeometry,
+                aligned: Boolean,
+            ): Boolean =
+                o.line.text.let { t ->
+                    !SensitiveText.isLabel(t) && !SensitiveText.hasDate(t) &&
+                        ((aligned && SensitiveText.isNumberFragment(t, minDigits = 3)) || SensitiveText.isStrongFragment(t))
+                }
+
+            fun claim(
+                o: LineGeometry,
+                aligned: Boolean,
+            ): Claim {
                 val (vl, vr) = o.uRange(theta)
                 val (vt, vb) = o.vRange(theta)
-                // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
-                // 라벨 폭 안에 든 다음 행 값(표의 열 머리 라벨)은 바로 옆(글자 높이 2배 안) 필드명만 가진다. 떨어진 칸은 표의 다른 열이다(#74, iOS와 같다).
-                val leftNeighbor =
+                val field =
                     geometry
                         .filter { b -> b !== o && b !== g && sameRow(o, b, theta) && b.uRange(theta).second <= vl + 0.5 * (vb - vt) }
-                        .maxByOrNull { it.uRange(theta).second }
+                        .maxByOrNull { it.uRange(theta).second } ?: return Claim.Free
+                val name = field.line.text
+                if (!name.any { it.isLetter() } || name.any { it.isDigit() }) return Claim.Free
+                val beside = vl - field.uRange(theta).second <= 2 * (vb - vt)
                 val underLabel = vl >= left && vr <= right
-                val ownedByRowLabel =
-                    leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } } &&
-                        (!underLabel || vl - leftNeighbor.uRange(theta).second <= 2 * (vb - vt))
-                if (ownedByRowLabel) continue
-                val aligned = below.any { it.first === o }
-                if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {
-                    chosen += o.line.id
-                    paired = true
-                }
+                val owned = SensitiveText.isFieldName(name) || beside || !underLabel || !isValue(o, aligned)
+                return if (owned) Claim.Owned else Claim.Ambiguous
+            }
+            val nextRows =
+                (below.map { Triple(it.first, it.second, true) } + far.map { Triple(it.first, it.second, false) })
+                    .map { (o, gap, aligned) -> NextRow(o, gap, aligned, claim(o, aligned)) }
+                    .filter { it.claim != Claim.Owned }
+            // 가장 가까운 다음 행(가로로 겹친 줄 기준) 안의 번호 조각을 모두 묶는다. 그 행이 다른 항목(합계·다른 라벨)이면
+            // 그 너머는 끌어오지 않는다. 그 행은 소유가 분명한 칸으로 정해, 애매한 칸이 진짜 값을 밀어내지 않게 한다.
+            val open = nextRows.filter { it.aligned }
+            val next = open.filter { it.claim == Claim.Free }.minOfOrNull { it.gap } ?: open.minOfOrNull { it.gap }
+            val limit = (next ?: Double.POSITIVE_INFINITY) + 0.45 * h
+            for (row in nextRows) {
+                if (row.gap > limit || !isValue(row.line, row.aligned)) continue
+                chosen += row.line.line.id
+                if (row.claim == Claim.Ambiguous) unpaired = true else paired = true
             }
             if (!paired) unpaired = true
             // 라벨 오른쪽 가까이(글자 높이 12배 안)의 한 자리 숫자 조각은 가림 띠가 덮는다. 그 사이에 띠가 멈추는 상자(가격·날짜·가게

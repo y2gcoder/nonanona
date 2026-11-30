@@ -224,8 +224,9 @@ def a_block(id_):
 
 def a_x6():
     u.tap(u.wait(id="open_settlement"))
-    until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "11,301원"], 15, "transfer 1")
+    s.a_settlement_transfer("transfer_1", "가나 → 다라", "11,301원")
     assert not u.find(id="settlement_fx_blocked")
+    reach("settlement_screen", id="settlement_estimated")
     assert u.texts_within("settlement_estimated") == ["이 중 예상 금액(기준환율)", "22,603원"], u.texts_within("settlement_estimated")
     first = a_block("converted_1")
     assert "예상 금액 13,554원" in first and "100엔당 903.60원" in first, first

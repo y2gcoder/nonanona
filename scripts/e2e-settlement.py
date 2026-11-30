@@ -484,7 +484,8 @@ def a_host_review():
 
 def a_preview():
     u.tap(u.wait(id="open_settlement"))
-    until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"], 15, "transfer 1")
+    a_settlement_transfer("transfer_1", "가나 → 다라", "25,688원")
+    reach("settlement_screen", id="settlement_total")
     assert u.texts_within("settlement_total") == ["함께 쓴 돈", "51,377원"]
     a_shot("android-settlement-preview")
     reach("settlement_screen", id="excluded_1")
@@ -494,7 +495,8 @@ def a_preview():
 def a_finalize_stale_then_ok():
     u.tap(u.wait(id="settlement_finalize", timeout=10))
     u.tap(u.wait(id="finalize_confirm", timeout=10))
-    u.wait(id="settlement_refreshed", timeout=15)
+    reach("settlement_screen", id="settlement_refreshed")
+    reach("settlement_screen", id="settlement_pending")
     assert u.find(id="settlement_pending")
     assert not u.wait(id="settlement_finalize", timeout=10).enabled
     a_shot("android-settlement-finalize-stale")
@@ -506,7 +508,7 @@ def a_finalize_stale_then_ok():
     until(lambda: not u.find(id="expense_review_screen"), 15, "review closes")
     u.tap(u.wait(id="open_settlement"))
     until(lambda: (lambda b: b if b and b.enabled else None)(u.find(id="settlement_finalize")), 15, "finalize enabled")
-    assert u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"]
+    a_settlement_transfer("transfer_1", "가나 → 다라", "25,688원")
     u.tap(u.find(id="settlement_finalize"))
     u.wait(id="finalize_confirm", timeout=10)
     a_shot("android-settlement-finalize-confirm")
@@ -521,13 +523,19 @@ def a_final(prefix, shot):
     u.tap(u.wait(id="open_settlement"))
     node = u.wait(id="settlement_final_id", timeout=20)
     assert node.text.startswith(f"확정 번호 {prefix}"), node.text
-    assert u.texts_within("transfer_1") == ["가나 → 다라", "25,688원"]
+    a_settlement_transfer("transfer_1", "가나 → 다라", "25,688원")
     assert not u.find(id="transfer_2")
+    reach("settlement_screen", id="settlement_total")
     assert u.texts_within("settlement_total") == ["함께 쓴 돈", "51,377원"]
     assert not u.find(id="settlement_finalize")
     reach("settlement_screen", id="excluded_2")
     assert any("보류" in t for t in u.texts_within("excluded_1")) and any("보류" in t for t in u.texts_within("excluded_2"))
     a_shot(shot)
+
+
+def a_settlement_transfer(id_, route, amount):
+    reach("settlement_screen", id=id_)
+    assert u.texts_within(id_) == [amount, route], u.texts_within(id_)
 
 
 # ---------------------------------------------------------------- 흐름

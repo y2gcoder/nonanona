@@ -189,8 +189,10 @@ def a_f4():
 
 
 def a_totals():
-    until(lambda: u.texts_within("transfer_1") == ["가나 → 다라", "50,556원"], 15, "transfer 1")
+    s.a_settlement_transfer("transfer_1", "가나 → 다라", "50,556원")
+    reach("settlement_screen", id="settlement_total")
     assert u.texts_within("settlement_total") == ["함께 쓴 돈", "101,114원"], u.texts_within("settlement_total")
+    reach("settlement_screen", id="settlement_estimated")
     assert u.texts_within("settlement_estimated") == ["이 중 예상 금액(기준환율)", "25,114원"]
     first = a_block("converted_1")
     assert "예상 금액 11,551원" in first and "2026-11-02 고시 · 100엔당 905.25원" in first and "가상 시험 환율" in first, first

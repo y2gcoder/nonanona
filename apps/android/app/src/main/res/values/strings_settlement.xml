@@ -86,6 +86,10 @@
     <string name="settlement_transfers">송금</string>
     <string name="settlement_none">보낼 돈이 없어요.</string>
     <string name="settlement_transfer">%1$s → %2$s</string>
+    <string name="settlement_transfer_order">· %1$d / %2$d</string>
+    <string name="settlement_my_send">내가 보낼 돈</string>
+    <string name="settlement_recipient_detail">받는 사람 %1$s</string>
+    <string name="settlement_send_detail">%1$s에게 보내면 끝나요</string>
     <string name="settlement_total">함께 쓴 돈</string>
     <string name="settlement_excluded">제외된 지출</string>
     <string name="settlement_excluded_hint">보류한 지출과 개인 지출은 송금에 들어가지 않아요.</string>

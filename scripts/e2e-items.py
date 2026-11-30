@@ -54,7 +54,6 @@ if PLATFORM == "android":
     PKG = abase.PKG
 
 
-
 def load(name, file):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / file)
     mod = importlib.util.module_from_spec(spec)

@@ -433,6 +433,22 @@ internal object SensitiveText {
                 Regex("登録番号|레지").containsMatchIn(normalized(text))
         )
 
+    private val bookingLabel = Regex("예약\\s*번호|予約\\s*(?:番号|ID|コード|No)|$NL(?:RESERVATION|BOOKING)$NR", RegexOption.IGNORE_CASE)
+    private val bookingShape = Regex("(?=.*[A-Z])[A-Z0-9]{5,8}")
+    private val bookingWords = setOf("TOTAL", "ECONOMY", "BUSINESS", "PREMIUM", "FIRST", "ADULT", "CHILD", "INFANT")
+
+    /** 예약번호 라벨. OCR이 "예약"을 잘못 읽어 "…번호"만 남은 독립 라벨도 포함한다(iOS와 같다). */
+    fun isBookingLabel(text: String): Boolean =
+        if (isLabel(text)) {
+            bookingLabel.containsMatchIn(normalized(text))
+        } else {
+            isWeakStandaloneLabel(text) && normalized(text).trim(' ', ':', '：', '.', '#', '-').endsWith("번호")
+        }
+
+    /** 예약번호 모양: 공백을 뺀 영문 대문자·숫자 5~8자, 영문자 하나 이상. 순수 숫자·금액·날짜·알려진 낱말은 아니다(iOS와 같다). */
+    fun isBookingShaped(text: String): Boolean =
+        normalized(text).filterNot { it.isWhitespace() }.let { it !in bookingWords && bookingShape.matches(it) }
+
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
 
@@ -688,16 +704,6 @@ internal data class MaskSelection(
     val mixed: Boolean,
 )
 
-/** 라벨 다음 행 상자의 소유: 이 라벨이 가질 수 있음, 그 행의 필드가 가짐, 표의 다른 열인지 필드인지 모름. */
-private enum class Claim { Free, Owned, Ambiguous }
-
-private class NextRow(
-    val line: LineGeometry,
-    val gap: Double,
-    val aligned: Boolean,
-    val claim: Claim,
-)
-
 internal object MaskSelector {
     /**
      * 민감 라벨 줄과, 같은 기울기 선상(라벨 방향으로 되돌린 좌표의 같은 행)의 번호 조각, 라벨 바로 다음 행의 번호 조각,
@@ -790,49 +796,30 @@ internal object MaskSelector {
                     if (apart <= h) below += o to gap else far += o to gap
                 }
             }
-
-            // 다음 행 값의 소유(iOS와 같다). 값 바로 왼쪽의 숫자 없는 칸(결제 금액 | 1200, 수량 | 120)이 그 필드의 값으로 가진다.
-            // 라벨 폭 안의 번호 값 옆 칸이 알려진 필드명이 아니고 멀리 떨어져 있으면, 표의 다른 열 칸인지 그 값의 필드명인지 알 수 없다.
-            // 그 값은 가리고 확인을 안내한다(#74). 폭과 거리는 라벨 방향 축으로 잰다.
-            fun isValue(
-                o: LineGeometry,
-                aligned: Boolean,
-            ): Boolean =
-                o.line.text.let { t ->
-                    !SensitiveText.isLabel(t) && !SensitiveText.hasDate(t) &&
-                        ((aligned && SensitiveText.isNumberFragment(t, minDigits = 3)) || SensitiveText.isStrongFragment(t))
-                }
-
-            fun claim(
-                o: LineGeometry,
-                aligned: Boolean,
-            ): Claim {
-                val (vl, vr) = o.uRange(theta)
+            // 가장 가까운 다음 행(가로로 겹친 줄 기준) 안의 번호 조각을 모두 묶는다. 그 행이 다른 항목(합계·다른 라벨)이면
+            // 그 너머는 끌어오지 않는다. 다음 행이 다른 라벨(承認番号 551207 등)이면 이 라벨의 번호로 보지 않는다.
+            val next = below.minOfOrNull { it.second }
+            val limit = (next ?: Double.POSITIVE_INFINITY) + 0.45 * h
+            for ((o, gap) in below + far) {
+                if (gap > limit) continue
+                val other = o.line.text
+                if (SensitiveText.isLabel(other) || SensitiveText.hasDate(other)) continue
+                // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다(iOS와 같다).
+                val (vl, _) = o.uRange(theta)
                 val (vt, vb) = o.vRange(theta)
-                val field =
+                // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
+                val leftNeighbor =
                     geometry
                         .filter { b -> b !== o && b !== g && sameRow(o, b, theta) && b.uRange(theta).second <= vl + 0.5 * (vb - vt) }
-                        .maxByOrNull { it.uRange(theta).second } ?: return Claim.Free
-                val name = field.line.text
-                if (!name.any { it.isLetter() } || name.any { it.isDigit() }) return Claim.Free
-                val beside = vl - field.uRange(theta).second <= 2 * (vb - vt)
-                val underLabel = vl >= left && vr <= right
-                val owned = SensitiveText.isFieldName(name) || beside || !underLabel || !isValue(o, aligned)
-                return if (owned) Claim.Owned else Claim.Ambiguous
-            }
-            val nextRows =
-                (below.map { Triple(it.first, it.second, true) } + far.map { Triple(it.first, it.second, false) })
-                    .map { (o, gap, aligned) -> NextRow(o, gap, aligned, claim(o, aligned)) }
-                    .filter { it.claim != Claim.Owned }
-            // 가장 가까운 다음 행(가로로 겹친 줄 기준) 안의 번호 조각을 모두 묶는다. 그 행이 다른 항목(합계·다른 라벨)이면
-            // 그 너머는 끌어오지 않는다. 그 행은 소유가 분명한 칸으로 정해, 애매한 칸이 진짜 값을 밀어내지 않게 한다.
-            val open = nextRows.filter { it.aligned }
-            val next = open.filter { it.claim == Claim.Free }.minOfOrNull { it.gap } ?: open.minOfOrNull { it.gap }
-            val limit = (next ?: Double.POSITIVE_INFINITY) + 0.45 * h
-            for (row in nextRows) {
-                if (row.gap > limit || !isValue(row.line, row.aligned)) continue
-                chosen += row.line.line.id
-                if (row.claim == Claim.Ambiguous) unpaired = true else paired = true
+                        .maxByOrNull { it.uRange(theta).second }
+                val ownedByRowLabel =
+                    leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } }
+                if (ownedByRowLabel) continue
+                val aligned = below.any { it.first === o }
+                if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {
+                    chosen += o.line.id
+                    paired = true
+                }
             }
             if (!paired) unpaired = true
             // 라벨 오른쪽 가까이(글자 높이 12배 안)의 한 자리 숫자 조각은 가림 띠가 덮는다. 그 사이에 띠가 멈추는 상자(가격·날짜·가게
@@ -856,11 +843,31 @@ internal object MaskSelector {
         }
         if (skipped.any { it !in chosen }) unpaired = true
         if (loose.any { it !in chosen }) unpaired = true
+        // 위의 선택과 안내는 그대로 두고, 예약번호 라벨 아래 1~2행의 예약번호 모양 값을 더 가린다(#74, iOS와 같다).
+        chosen += bookingValues(geometry)
         val ids = ocr.lines.map { it.id }.filter { it in chosen }
         // 낱말 상자로 번호 부분을 나눈 줄([OcrLine.numberBox])은 그 부분만 덮으므로 섞인 줄 안내가 없다.
         val mixed = ocr.lines.any { it.id in chosen && it.numberBox == null && SensitiveText.isMixed(it.text) }
         return MaskSelection(ids, unpaired, skew, LineGeometry.spread(geometry), mixed)
     }
+
+    /** 예약번호 라벨의 방향 축으로 잰, 라벨 아래 0.5~3줄 높이 안에서 라벨 폭과 겹치는 예약번호 모양 값. */
+    private fun bookingValues(geometry: List<LineGeometry>): List<Int> =
+        geometry.filter { SensitiveText.isBookingLabel(it.line.text) }.flatMap { label ->
+            val theta = label.ownAngle ?: 0.0
+            val (top, bottom) = label.vRange(theta)
+            val (left, right) = label.uRange(theta)
+            val height = maxOf(bottom - top, 1.0)
+            val center = (top + bottom) / 2
+            geometry
+                .filter { token ->
+                    val (t, b) = token.vRange(theta)
+                    val (l, r) = token.uRange(theta)
+                    val offset = (t + b) / 2 - center
+                    token !== label && SensitiveText.isBookingShaped(token.line.text) &&
+                        offset > 0.5 * height && offset <= 3 * height && minOf(r, right) > maxOf(l, left)
+                }.map { it.line.id }
+        }
 
     /** 보정 좌표에서 두 줄의 중심 차이가 큰 쪽 높이의 절반 이하. */
     fun sameRow(

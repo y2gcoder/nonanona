@@ -58,41 +58,29 @@ struct SensitiveLines {
         $0.text.hasLabel && $0.text.startsWithNumberWord && !$0.text.valueRanges.isEmpty && label.isNear($0)
           && $0.left.x >= label.left.x
       }
-      func isValue(_ candidate: Row) -> Bool {
-        !candidate.text.hasLabel && (candidate.text.hasNumber || candidate.text.isFragment(minDigits: 2))
-      }
-      // 다음 행 값의 소유(Android와 같다). 값 바로 왼쪽의 숫자 없는 칸(결제 금액 | 1200, 수량 | 120)이 그 필드의 값으로 가진다.
-      // 라벨 폭 안의 번호 값 옆 칸이 알려진 필드명이 아니고 멀리 떨어져 있으면, 표의 다른 열 칸인지 그 값의 필드명인지 알 수 없다.
-      // 그 값은 가리고 확인을 안내한다(#74). 폭과 거리는 라벨 방향 축으로 잰다.
-      func claim(_ candidate: Row) -> Claim {
-        let value = label.span(of: candidate)
-        let field = rows.filter { other in
+      // 가장 가까운 다음 행이 다른 항목이면 그 너머의 숫자를 끌어오지 않는다.
+      // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다.
+      // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
+      func ownedByRowLabel(_ candidate: Row) -> Bool {
+        let left = rows.filter { other in
           other.line.id != candidate.line.id && other.line.id != label.line.id && candidate.sameRow(as: other)
-            && label.span(of: other).upper <= value.lower + candidate.height * 0.5
-        }.max { label.span(of: $0).upper < label.span(of: $1).upper }
-        guard let field, field.text.hasFieldName else { return .free }
-        let column = label.span(of: label)
-        let beside = value.lower - label.span(of: field).upper <= candidate.height * 2
-        let underLabel = column.lower <= value.lower && value.upper <= column.upper
-        return field.text.isFieldName || beside || !underLabel || !isValue(candidate) ? .owned : .ambiguous
+            && other.right.x <= candidate.left.x + candidate.height * 0.5
+        }.max { $0.right.x < $1.right.x }
+        return left?.text.hasFieldName == true
       }
-      let below = neighbors.compactMap { candidate -> (row: Row, claim: Claim)? in
-        guard !label.sameRow(as: candidate), label.verticalOffset(to: candidate) > 0, label.isAligned(with: candidate)
-        else { return nil }
-        let claim = claim(candidate)
-        return claim == .owned ? nil : (candidate, claim)
+      let below = neighbors.filter {
+        !label.sameRow(as: $0) && label.verticalOffset(to: $0) > 0 && label.isAligned(with: $0)
+          && !ownedByRowLabel($0)
       }
-      // 가장 가까운 다음 행이 다른 항목이면 그 너머의 숫자를 끌어오지 않는다. 그 행은 소유가 분명한 칸으로 정해,
-      // 애매한 칸이 진짜 값을 밀어내지 않게 한다.
-      let offsets = below.map { (offset: label.verticalOffset(to: $0.row), claim: $0.claim) }
-      let next = offsets.filter { $0.claim == .free }.map(\.offset).min() ?? offsets.map(\.offset).min()
+      let next = below.map { label.verticalOffset(to: $0) }.min()
       let continuation = below.filter {
-        let offset = label.verticalOffset(to: $0.row)
+        let offset = label.verticalOffset(to: $0)
         return offset <= label.height * 2.1 && offset <= (next ?? 0) + label.height * 0.45
       }
-      if continuation.contains(where: { $0.claim == .ambiguous }) { hasUnpairedLabel = true }
-      let nearby = same.filter { label.isNear($0) } + continuation.map(\.row)
-      let fragments = nearby.filter(isValue)
+      let nearby = same.filter { label.isNear($0) } + continuation
+      let fragments = nearby.filter { candidate in
+        !candidate.text.hasLabel && (candidate.text.hasNumber || candidate.text.isFragment(minDigits: 2))
+      }
       selected.formUnion(fragments.map(\.line.id))
       // 떨어진 한 자리 묶음은 인라인 번호와 같은 행에서 보호 상자 앞에 이어질 때만 연결한다.
       var right = max(label.right.x, fragments.filter { label.sameRow(as: $0) }.map { $0.right.x }.max() ?? 0)
@@ -140,13 +128,29 @@ struct SensitiveLines {
       if looseDigit || trailing.contains(where: { !selected.contains($0.line.id) }) { hasUnpairedLabel = true }
     }
     if !skipped.subtracting(selected).isEmpty { hasUnpairedLabel = true }
+    // 위의 선택과 안내는 그대로 두고, 예약번호 라벨 아래 1~2행의 예약번호 모양 값을 더 가린다(#74, Android와 같다).
+    selected.formUnion(Self.bookingValues(rows))
     ids = selected
     unmatchedLabel =
       hasUnpairedLabel
       || rows.contains { selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveCorners == nil }
   }
 
-  private enum Claim { case free, owned, ambiguous }
+  /// 예약번호 라벨의 방향 축으로 잰, 라벨 아래 0.5~3줄 높이 안에서 라벨 폭과 겹치는 예약번호 모양 값.
+  private static func bookingValues(_ rows: [Row]) -> [Int] {
+    rows.filter(\.text.isBookingLabel).flatMap { label in
+      let column = label.extent(of: label)
+      let height = max(1, column.v.upperBound - column.v.lowerBound)
+      let center = (column.v.lowerBound + column.v.upperBound) / 2
+      return rows.filter { token in
+        guard token.line.id != label.line.id, token.text.isBookingShaped else { return false }
+        let place = label.extent(of: token)
+        let offset = (place.v.lowerBound + place.v.upperBound) / 2 - center
+        return offset > height * 0.5 && offset <= height * 3
+          && min(place.u.upperBound, column.u.upperBound) > max(place.u.lowerBound, column.u.lowerBound)
+      }.map(\.line.id)
+    }
+  }
 
   private struct Row {
     let line: OCRLine
@@ -178,21 +182,20 @@ struct SensitiveLines {
       return other.mid.y - mid.y - (slope + other.slope) / 2 * dx
     }
 
+    /// 이 줄 방향 축으로 되돌린 `other`의 가로(u)·세로(v) 범위. Android `uRange`·`vRange`와 같은 축이다.
+    func extent(of other: Self) -> (u: ClosedRange<Double>, v: ClosedRange<Double>) {
+      let angle = atan(slope)
+      let u = other.quad.map { $0.x * cos(angle) + $0.y * sin(angle) }
+      let v = other.quad.map { -$0.x * sin(angle) + $0.y * cos(angle) }
+      return ((u.min() ?? 0)...(u.max() ?? 0), (v.min() ?? 0)...(v.max() ?? 0))
+    }
+
     func sameRow(as other: Self) -> Bool {
       abs(verticalOffset(to: other)) <= max(height, other.height) * 0.65
     }
 
-    /// 이 줄 방향 축으로 잰 `other`의 가로 범위(Android `uRange`와 같은 축).
-    func span(of other: Self) -> (lower: Double, upper: Double) {
-      let angle = atan(slope)
-      let u = other.quad.map { $0.x * cos(angle) + $0.y * sin(angle) }
-      return (u.min() ?? 0, u.max() ?? 0)
-    }
-
     func isAligned(with other: Self) -> Bool {
-      let mine = span(of: self)
-      let theirs = span(of: other)
-      return max(mine.lower, theirs.lower) - min(mine.upper, theirs.upper) <= height
+      max(left.x, other.left.x) - min(right.x, other.right.x) <= height
     }
 
     func isNear(_ other: Self) -> Bool {

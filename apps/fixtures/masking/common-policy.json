@@ -1116,7 +1116,7 @@
         {"text": "일반석", "box": [485, 624, 542, 640]},
         {"text": "Q7K2M9", "box": [425, 642, 482, 658]}
       ],
-      "expect": {"masked": {"value": [428, 645, 479, 655]}, "visible": {}, "needsReview": false, "reasons": []}
+      "expect": {"masked": {"value": [428, 645, 479, 655]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
       "id": "unclear-left-field-value-does-not-push-booking-value-reread",
@@ -1128,7 +1128,7 @@
         {"text": "Q7K2M9", "box": [425, 642, 482, 658]}
       ],
       "reread": [{"text": "Q7K2M9", "box": [425, 642, 482, 658]}],
-      "expect": {"masked": {"value": [428, 645, 479, 655]}, "visible": {}, "needsReview": true, "reasons": ["reread"]}
+      "expect": {"masked": {"value": [428, 645, 479, 655]}, "visible": {}, "needsReview": true, "reasons": ["reread", "unpairedLabel"]}
     },
     {
       "id": "amount-field-value-under-label-kept",
@@ -1180,6 +1180,46 @@
         {"text": "Q7K2M9", "box": [418, 630, 494, 654], "corners": [[420, 630], [494, 638], [492, 654], [418, 646]]}
       ],
       "expect": {"masked": {"value": [441, 639, 471, 645]}, "visible": {}, "needsReview": true, "reasons": ["skew", "unpairedLabel"]}
+    },
+    {
+      "id": "tilted-known-field-keeps-booking-fragment-mask",
+      "reviews": ["issue:74", "review:codex-pr78-2"],
+      "lines": [
+        {"text": "항공사 예약번호 Q7K2", "box": [419.9, 602.2, 571.2, 637.8], "corners": [[422, 602.2], [571.2, 617.9], [569.1, 637.8], [419.9, 622.1]]},
+        {"text": "결제 금액", "box": [348.4, 616.8, 457.1, 643.9], "corners": [[350.1, 616.8], [457.1, 628], [455.4, 643.9], [348.4, 632.7]]},
+        {"text": "M9N1", "box": [447.1, 634.2, 508.5, 656.4], "corners": [[448.8, 634.2], [508.5, 640.4], [506.8, 656.4], [447.1, 650.1]]}
+      ],
+      "expect": {"masked": {"fragment": [466, 642, 490, 648]}, "visible": {}, "needsReview": true, "reasons": ["skew"]}
+    },
+    {
+      "id": "tilted-booking-value-at-alignment-edge",
+      "reviews": ["issue:74", "review:codex-pr78-2"],
+      "lines": [
+        {"text": "항공사 예약번호", "box": [419.9, 602.2, 541.3, 634.6], "corners": [[422, 602.2], [541.3, 614.7], [539.2, 634.6], [419.9, 622.1]]},
+        {"text": "Q7K2M9", "box": [558.1, 644.8, 623.9, 667.5], "corners": [[559.8, 644.8], [623.9, 651.6], [622.3, 667.5], [558.1, 660.7]]}
+      ],
+      "expect": {"masked": {"value": [579, 653, 603, 659]}, "visible": {}, "needsReview": true, "reasons": ["skew"]}
+    },
+    {
+      "id": "booking-value-beside-amount-field-then-flight-number",
+      "reviews": ["issue:74", "review:codex-pr78-2"],
+      "lines": [
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "결제 금액", "box": [180, 623, 260, 639]},
+        {"text": "Q7K2M9", "box": [450, 623, 510, 639]},
+        {"text": "WE1234", "box": [450, 643, 510, 659]}
+      ],
+      "expect": {"masked": {"booking": [453, 628, 507, 634]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "total-word-amount-under-label-kept",
+      "reviews": ["issue:74", "review:codex-pr78-2"],
+      "lines": [
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "TOTAL", "box": [180, 628, 260, 644]},
+        {"text": "1200", "box": [450, 628, 510, 644]}
+      ],
+      "expect": {"masked": {}, "visible": {"amount": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
       "id": "table-date-under-label-kept",

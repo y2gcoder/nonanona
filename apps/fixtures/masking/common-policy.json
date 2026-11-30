@@ -1844,51 +1844,6 @@
         {"text": "가상 이름", "box": [190, 600, 275, 620]}
       ],
       "expect": {"masked": {"nameOverStoreBox": [192, 603, 218, 617], "name": [190, 600, 275, 620]}, "visible": {}, "needsReview": false, "reasons": []}
-    },
-    {
-      "id": "cardno-glued",
-      "reviews": ["review:codex-pr75-7"],
-      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고, iOS 가림 라벨을 맞춰 두 앱이 같다(가림이 늘기만 하는 변경).",
-      "lines": [
-        {"text": "CARDNO 0A12B3", "box": [40, 600, 370, 620]}
-      ],
-      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
-    },
-    {
-      "id": "authcode-glued",
-      "reviews": ["review:codex-pr75-7"],
-      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고, iOS 가림 라벨을 맞춰 두 앱이 같다(가림이 늘기만 하는 변경).",
-      "lines": [
-        {"text": "AUTHCODE 0A12B3", "box": [40, 600, 370, 620]}
-      ],
-      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
-    },
-    {
-      "id": "apprno-glued",
-      "reviews": ["review:codex-pr75-7"],
-      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고, iOS 가림 라벨을 맞춰 두 앱이 같다(가림이 늘기만 하는 변경).",
-      "lines": [
-        {"text": "APPRNO 0A12B3", "box": [40, 600, 370, 620]}
-      ],
-      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
-    },
-    {
-      "id": "memberno-glued",
-      "reviews": ["review:codex-pr75-7"],
-      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고, iOS 가림 라벨을 맞춰 두 앱이 같다(가림이 늘기만 하는 변경).",
-      "lines": [
-        {"text": "MEMBERNO A12345", "box": [40, 600, 370, 620]}
-      ],
-      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
-    },
-    {
-      "id": "traditional-number-word",
-      "reviews": ["review:codex-pr75-7"],
-      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고, iOS 가림 라벨을 맞춰 두 앱이 같다(가림이 늘기만 하는 변경).",
-      "lines": [
-        {"text": "號碼 A12345", "box": [40, 600, 370, 620]}
-      ],
-      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     }
   ]
 }

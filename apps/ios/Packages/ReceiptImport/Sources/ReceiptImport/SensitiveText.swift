@@ -4,9 +4,6 @@ import Foundation
 struct SensitiveText {
   private static let labels = expression(
     #"(?<![A-Z])(?:TEL|phone|card|reservation|booking|PIN|approval|authori[sz]ation|member(?:ship)?|AUTH|APPR)(?![A-Z])|電話|カ[ー一\-]ド|会員|承認|予約\s*(?:番号|ID|コード|No)|お客様\s*番号|會員\s*(?:號碼|编号)|카드\s*번호|승인\s*번호|회원\s*번호|예약\s*번호|전화(?:\s*번호)?|연락처"#
-      // Android가 아는 라벨: CARDNO·TELEPHONE, AUTH·APPR·MEMBER로 시작하는 낱말, 號碼. 단독 番号는 더하지 않는다(#18 실제 영수증 한 장에서
-      // 伝票番号의 짝이 정해지며 가림 확인 안내가 사라졌다).
-      + #"|(?<![A-Z])(?:CARDNO|TELEPHONE)(?![A-Z])|(?<![A-Z])(?:AUTH|APPR|MEMBER)[A-Z]*|號碼"#
   )
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
   /// - 바로 뒤에 번호 값(숫자 2자리 이상이 든 영문·숫자)이 붙으면 라벨이다(`승인 4938`, `승인 46`, `예약: AB12`).

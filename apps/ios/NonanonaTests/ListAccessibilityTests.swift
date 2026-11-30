@@ -90,6 +90,63 @@ struct ListAccessibilityTests {
     #expect(on.object.accessibilityActivate())
     #expect(picked.names == ["가나"], "activation switches each chip: \(picked.names)")
   }
+
+  private static func settlement(me: LedgerMember, transfers: [Transfer]) -> some View {
+    let ledger = RoomLedger(
+      tripID: TripID(value: "t"), name: "가상 여행", isFinalized: false, revision: 1, isHost: me.isHost, me: me.id,
+      members: [host, member], expenses: [])
+    let preview = SettlementPreview(
+      revision: 1, isFinalized: false, ready: true, pendingCount: 0, includedTotalKRW: 51_377, transfers: transfers,
+      excluded: [])
+    return NavigationStack {
+      SettlementView(
+        ledger: ledger, preview: preview, final: nil, state: nil, refreshed: false, onFinalize: {}, onRefresh: {})
+    }
+  }
+
+  /// 탑승권은 상태 칩을 따로 읽고, 내가 보낼 돈(서버 송금 가운데 내 것)과 받는 사람을 읽는다. 송금 행과 함께 쓴 돈은 기존 문구 그대로다.
+  @Test func settlementPassReadsStatusAndMySend() async throws {
+    let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix("함께 쓴 돈") } }) {
+      Self.settlement(me: Self.member, transfers: [transfer])
+    }
+    let labels = nodes.map(\.label)
+    #expect(labels.contains("미리보기 · 아직 확정 전"), "\(labels)")
+    #expect(labels.contains("내가 보낼 돈, 25,688원"), "\(labels)")
+    #expect(labels.contains("다라에게 보내면 끝나요"), "\(labels)")
+    #expect(labels.contains("가나 → 다라, 25,688원"), "\(labels)")
+    #expect(labels.contains("함께 쓴 돈, 51,377원"), "\(labels)")
+  }
+
+  /// 받기만 하는 사람(여기서는 방장)은 보낼 돈이 0원이고, 송금 행은 그대로 보인다.
+  @Test func settlementPassForReceiverHasNothingToSend() async throws {
+    let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label.hasPrefix("함께 쓴 돈") } }) {
+      Self.settlement(me: Self.host, transfers: [transfer])
+    }
+    let labels = nodes.map(\.label)
+    #expect(labels.contains("내가 보낼 돈, 0원"), "\(labels)")
+    #expect(labels.contains("보낼 돈이 없어요"), "\(labels)")
+    #expect(labels.contains("가나 → 다라, 25,688원"), "\(labels)")
+  }
+
+  @Test func myTransfersSumsOnlyMyServerTransfersAndNamesEachRecipientOnce() {
+    let names = ["h": "다라", "m": "가나", "x": "마바"]
+    let me = MemberID(value: "m")
+    let transfers = [
+      Transfer(from: me, to: MemberID(value: "h"), krw: 10_000),
+      Transfer(from: MemberID(value: "x"), to: MemberID(value: "h"), krw: 7_000),
+      Transfer(from: me, to: MemberID(value: "x"), krw: 2_500),
+      Transfer(from: me, to: MemberID(value: "h"), krw: 500),
+    ]
+    let mine = MyTransfers(transfers, me: me) { names[$0.value] ?? "" }
+    #expect(mine.totalKRW == 13_000)
+    #expect(mine.detail == "다라·마바에게 보내면 끝나요")
+    #expect(mine.label(estimatedKRW: 1) == "내가 보낼 돈 · 예상 포함")
+    #expect(mine.label(estimatedKRW: 0) == "내가 보낼 돈")
+    let none = MyTransfers(transfers, me: MemberID(value: "h")) { names[$0.value] ?? "" }
+    #expect(none.totalKRW == 0 && none.detail == "보낼 돈이 없어요" && none.label(estimatedKRW: 1) == "내가 보낼 돈")
+  }
 }
 
 struct AccessibilityNode {

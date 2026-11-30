@@ -23,6 +23,7 @@
               section("InputField") { InputFieldSamples() }
               section("PersonChip") { PersonChipSamples() }
               section("SendButton") { SendButtonSamples() }
+              section("TransferPass") { TransferPassSamples() }
             default:
               section("SummaryCard") { SummaryCardSamples() }
               section("MemberLine") { MemberLineSamples() }

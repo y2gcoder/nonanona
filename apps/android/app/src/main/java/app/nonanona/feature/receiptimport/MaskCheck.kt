@@ -871,9 +871,10 @@ fun rereadLeaks(
     reread: OcrResult,
 ): Boolean {
     if (rereadFindsSensitive(reread)) return true
-    val picked = first.suggestedMaskLineIds.toSet()
     val w = first.ocr.pixelWidth
     val h = first.ocr.pixelHeight
+    // 덧그린 예약번호 값([BookingValues])도 다시 읽히면 안내한다(iOS와 같다).
+    val picked = first.suggestedMaskLineIds.toSet() + BookingValues.ids(first.ocr.lines, w, h)
     // 1차 값과 그 줄의 모양(같은 행 판정용).
     val sources =
         first.ocr.lines

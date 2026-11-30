@@ -1328,6 +1328,241 @@
       "expect": {"masked": {}, "visible": {"value": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
+      "id": "total-words-value-under-label-kept",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "TOTAL 120", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "total-joined-value-under-label-kept",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "TOTAL120", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-margin-keeps-adjacent-date",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "2026/11/15", "box": [511, 628, 585, 644]}
+      ],
+      "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"date": [511, 628, 585, 644]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-margin-keeps-adjacent-total",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "TOTAL 1200", "box": [511, 628, 585, 644]}
+      ],
+      "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"total": [511, 628, 585, 644]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-margin-keeps-adjacent-price",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "¥42", "box": [511, 628, 541, 644]}
+      ],
+      "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"price": [511, 628, 541, 644]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-margin-keeps-adjacent-amount",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "₩42,000", "box": [511, 628, 575, 644]}
+      ],
+      "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"amount": [511, 628, 575, 644]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-margin-keeps-price-below",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "¥42", "box": [450, 645, 478, 651]}
+      ],
+      "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"price": [450, 645, 478, 651]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-keeps-user-band-over-fragment",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "7", "box": [525, 628, 535, 644]}
+      ],
+      "select": ["Q7K2M9"],
+      "expect": {"masked": {"fragment": [525, 628, 535, 644]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-overlay-keeps-user-band-over-neighbor",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "X", "box": [525, 628, 535, 644]}
+      ],
+      "select": ["Q7K2M9"],
+      "expect": {"masked": {"neighbor": [525, 628, 535, 644]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-value-trailing-newline-same-in-both",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9\n", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 632, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-value-trailing-next-line-same-in-both",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 632, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "booking-value-trailing-line-separator-same-in-both",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9 ", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 632, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "won-amount-read-as-letter-under-label-kept",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "W26510", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "spaced-won-amount-under-label-kept",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "W 26 510", "box": [450, 628, 510, 644]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]}
+      ],
+      "expect": {"masked": {}, "visible": {"value": [453, 631, 507, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "tilted-booking-overlay-keeps-amount-outside-value",
+      "reviews": ["issue:74", "review:codex-pr78-4"],
+      "lines": [
+        {"text": "가상항공", "box": [300, 600, 380, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "일반석", "box": [580, 600, 630, 620]},
+        {"text": "11월 15일 17:35", "box": [20, 628, 120, 644]},
+        {"text": "가상공항", "box": [140, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 660], "corners": [[450, 628], [510, 644], [510, 660], [450, 644]]},
+        {"text": "₩123,400", "box": [600, 628, 680, 644]},
+        {"text": "좌석지정", "box": [450, 652, 510, 668]},
+        {"text": "₩42,000", "box": [453, 622, 510, 631]}
+      ],
+      "expect": {"masked": {"value": [472, 641, 488, 647]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
       "id": "table-date-under-label-kept",
       "reviews": ["issue:74"],
       "lines": [

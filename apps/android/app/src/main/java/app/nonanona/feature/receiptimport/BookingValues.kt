@@ -5,8 +5,9 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * 예약번호 라벨 아래 1~2행에 따로 있는 예약번호 값(#74). 기존 가림 계산([MaskSelector], [Masking]의 띠·보존 상자)과 따로 고르고,
- * 그 결과 위에 값의 글자 상자만 덧그린다. 남길 값을 덮지 않는 쪽을 우선해 애매한 값은 고르지 않는다(iOS와 같다).
+ * 예약번호 라벨 아래 1~2행에 따로 있는 예약번호 값(#74). 기존 가림 계산([MaskSelector], [Masking]의 후보·선택·띠·보존 상자)과
+ * 따로 고르고 제안 줄에도 넣지 않는다. 그 결과 위에 값의 글자 상자와 작은 여백만 덧그린다. 남길 값을 덮지 않는 쪽을 우선해
+ * 애매한 값은 고르지 않는다(iOS와 같다).
  */
 internal object BookingValues {
     private const val NL = "(?<![A-Z])"
@@ -20,7 +21,10 @@ internal object BookingValues {
                 "결제\\s*수단|편명|便名|항공편|품목|品目|商品|코드|コード",
             RegexOption.IGNORE_CASE,
         )
-    private val shape = Regex("(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5,8}")
+    private val shape = Regex("(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{5,8}")
+
+    /** 통화 기호를 영문자로 읽은 금액(₩→W, ¥→Y): 영문자 하나 뒤 숫자뿐. */
+    private val misreadAmount = Regex("[A-Z][0-9]+")
 
     /** 편명: 항공사 코드 2자(영문 2자, 영문+숫자) 뒤 숫자 1~4자. */
     private val flight = Regex("(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]?")
@@ -92,19 +96,52 @@ internal object BookingValues {
         return found
     }
 
-    /** 값 글자 상자에 작은 여백(글자 높이의 0.2배, 최소 2px)을 더한 사각형. */
-    fun cover(
-        line: OcrLine,
+    /**
+     * 덧그릴 도형. 값의 글자 사각형과, 여백(글자 높이의 0.2배, 최소 2px)을 더한 상자에서 보존 상자([kept])를 뺀 사각형들이다.
+     * main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다.
+     */
+    fun overlay(
+        lines: List<OcrLine>,
+        kept: Set<Int>,
         width: Int,
         height: Int,
-    ): MaskShape {
-        val pad = maxOf(2.0, line.height * height * 0.2)
-        return MaskShape.Rect(
-            floor(line.x * width - pad).toInt().coerceIn(0, width),
-            floor(line.y * height - pad).toInt().coerceIn(0, height),
-            ceil((line.x + line.width) * width + pad).toInt().coerceIn(0, width),
-            ceil((line.y + line.height) * height + pad).toInt().coerceIn(0, height),
-        )
+    ): List<MaskShape> {
+        val values = ids(lines, width, height)
+        val holes = lines.filter { it.id in kept && it.id !in values }.map { pixelBox(LineGeometry.of(it, width, height)) }
+        return lines.filter { it.id in values }.flatMap { line ->
+            val g = LineGeometry.of(line, width, height)
+            val pad = maxOf(2.0, line.height * height * 0.2)
+            val padded =
+                MaskShape.Rect(
+                    floor(line.x * width - pad).toInt().coerceAtLeast(0),
+                    floor(line.y * height - pad).toInt().coerceAtLeast(0),
+                    ceil((line.x + line.width) * width + pad).toInt().coerceAtMost(width),
+                    ceil((line.y + line.height) * height + pad).toInt().coerceAtMost(height),
+                )
+            val margin = holes.fold(listOf(padded)) { rects, hole -> rects.flatMap { subtract(it, hole) } }
+            listOf(MaskShape.Quad(g.xs.toList(), g.ys.toList())) + margin
+        }
+    }
+
+    private fun pixelBox(g: LineGeometry) =
+        MaskShape.Rect(floor(g.xs.min()).toInt(), floor(g.ys.min()).toInt(), ceil(g.xs.max()).toInt(), ceil(g.ys.max()).toInt())
+
+    /** [rect]에서 [hole]과 겹치는 부분을 뺀 나머지(위·아래·왼쪽·오른쪽 최대 네 조각, iOS `PixelRect.subtracting`과 같다). */
+    internal fun subtract(
+        rect: MaskShape.Rect,
+        hole: MaskShape.Rect,
+    ): List<MaskShape.Rect> {
+        val l = maxOf(rect.left, hole.left)
+        val t = maxOf(rect.top, hole.top)
+        val r = minOf(rect.right, hole.right)
+        val b = minOf(rect.bottom, hole.bottom)
+        if (l >= r || t >= b) return listOf(rect)
+        return listOf(
+            MaskShape.Rect(rect.left, rect.top, rect.right, t),
+            MaskShape.Rect(rect.left, b, rect.right, rect.bottom),
+            MaskShape.Rect(rect.left, t, l, b),
+            MaskShape.Rect(r, t, rect.right, b),
+        ).filter { it.left < it.right && it.top < it.bottom }
     }
 
     fun isLabel(text: String): Boolean =
@@ -115,10 +152,18 @@ internal object BookingValues {
                 SensitiveText.normalized(text).trim(' ', ':', '：', '.', '#', '-').endsWith("번호")
         }
 
-    /** 예약번호 모양: 공백·탭을 뺀 영문 대문자·숫자 5~8자에 영문자와 숫자가 모두 있다. 통화 코드·월 이름이 든 것, 편명 모양, 품목 코드 접두어는 아니다. */
+    /**
+     * 예약번호 모양: 공백·탭을 뺀 영문 대문자·숫자 5~8자에 영문자와 숫자가 모두 있다(전체 일치라 끝 줄바꿈도 안 된다). 다음은 아니다:
+     * 가격·합계·날짜 보존 판정에 걸리는 글자(`TOTAL 120`), 공백으로 나뉜 영문 낱말과 숫자, 통화 기호를 영문자로 읽은 금액(`W265100`),
+     * 통화 코드·월 이름이 든 것, 편명 모양, 품목 코드 접두어.
+     */
     fun isValue(text: String): Boolean {
-        val value = SensitiveText.normalized(text).filterNot { it == ' ' || it == '\t' }
-        return shape.matches(value) && !flight.matches(value) &&
-            currencyAndMonths.none { it in value } && prefixes.none { value.startsWith(it) }
+        val normalized = SensitiveText.normalized(text)
+        val words = normalized.split(' ', '\t').filter { it.isNotEmpty() }
+        val wordAndNumber =
+            words.size > 1 && words.any { w -> w.length >= 2 && w.all { it.isLetter() } } && words.any { w -> w.all { it.isDigit() } }
+        val value = normalized.filterNot { it == ' ' || it == '\t' }
+        return !SensitiveText.hasPriceOrDate(text) && !wordAndNumber && shape.matches(value) && !flight.matches(value) &&
+            !misreadAmount.matches(value) && currencyAndMonths.none { it in value } && prefixes.none { value.startsWith(it) }
     }
 }

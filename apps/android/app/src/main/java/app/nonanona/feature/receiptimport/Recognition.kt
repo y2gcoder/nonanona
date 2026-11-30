@@ -151,7 +151,7 @@ object ProposalBuilder {
                     .text
                     .trim(),
             ),
-            (selection.lineIds + BookingValues.ids(ocr.lines, ocr.pixelWidth, ocr.pixelHeight)).distinct(),
+            selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
             needsTotalReview = total.needsReview,
         )

@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// 예약번호 라벨 아래 1~2행에 따로 있는 예약번호 값(#74). 기존 가림 계산(`SensitiveLines`, `Masking`의 띠·보존 상자)과
-/// 따로 고르고, 그 결과 위에 값의 글자 상자만 덧그린다. 남길 값을 덮지 않는 쪽을 우선해 애매한 값은 고르지 않는다(Android와 같다).
+/// 예약번호 라벨 아래 1~2행에 따로 있는 예약번호 값(#74). 기존 가림 계산(`SensitiveLines`, `Masking`의 후보·선택·띠·보존 상자)과
+/// 따로 고르고 제안 줄에도 넣지 않는다. 그 결과 위에 값의 글자 상자와 작은 여백만 덧그린다. 남길 값을 덮지 않는 쪽을 우선해
+/// 애매한 값은 고르지 않는다(Android와 같다).
 enum BookingValues {
   private static let label = expression(
     #"예약\s*번호|予約\s*(?:番号|ID|コード|No)|(?<![A-Z])(?:reservation|booking)(?![A-Z])"#, ignoringCase: true)
@@ -10,9 +11,12 @@ enum BookingValues {
   private static let otherField = expression(
     #"수량|数量|個数|(?<![A-Z])(?:QTY|SKU|ITEM|CODE|TOTAL|AMOUNT|PRICE|FLIGHT)(?![A-Z])|금액|金額|단가|単価|가격|価格|小計|소계|합계|合計|お会計|결제\s*수단|편명|便名|항공편|품목|品目|商品|코드|コード"#,
     ignoringCase: true)
-  private static let shape = expression(#"^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5,8}$"#, ignoringCase: false)
+  /// 전체 일치(`\z`): 끝에 줄바꿈이 붙은 값은 아니다(Android `matches`와 같다).
+  private static let shape = expression(#"^(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{5,8}\z"#, ignoringCase: false)
+  /// 통화 기호를 영문자로 읽은 금액(₩→W, ¥→Y): 영문자 하나 뒤 숫자뿐.
+  private static let misreadAmount = expression(#"^[A-Z][0-9]+\z"#, ignoringCase: false)
   /// 편명: 항공사 코드 2자(영문 2자, 영문+숫자) 뒤 숫자 1~4자.
-  private static let flight = expression(#"^(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]?$"#, ignoringCase: false)
+  private static let flight = expression(#"^(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]?\z"#, ignoringCase: false)
   private static let currencyAndMonths = [
     "JPY", "KRW", "USD", "EUR", "CNY", "RMB", "TWD", "HKD", "GBP", "THB", "SGD", "AUD", "CAD", "VND", "PHP", "MYR",
     "IDR",
@@ -48,16 +52,58 @@ enum BookingValues {
     return found
   }
 
-  /// 값 글자 상자에 작은 여백(글자 높이의 0.2배, 최소 2px)을 더한 사각형(0~1 좌표, 시계 방향 네 점).
-  static func cover(_ line: OCRLine, width: Double, height: Double) -> [CGPoint] {
-    let pad = max(2, line.height * height * 0.2)
-    let left = max(0, line.x * width - pad) / width
-    let top = max(0, line.y * height - pad) / height
-    let right = min(width, (line.x + line.width) * width + pad) / width
-    let bottom = min(height, (line.y + line.height) * height + pad) / height
-    return [
-      CGPoint(x: left, y: top), CGPoint(x: right, y: top), CGPoint(x: right, y: bottom), CGPoint(x: left, y: bottom),
-    ]
+  /// 덧그릴 도형(0~1 좌표). 값의 글자 사각형과, 여백(글자 높이의 0.2배, 최소 2px)을 더한 상자에서 보존 상자(`kept`)를 뺀
+  /// 사각형들이다. main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다.
+  static func overlay(_ ocr: OCRResult, kept: [Int]) -> [[CGPoint]] {
+    let width = Double(ocr.pixelWidth)
+    let height = Double(ocr.pixelHeight)
+    let values = ids(ocr)
+    let holes = ocr.lines.filter { kept.contains($0.id) && !values.contains($0.id) }.map { pixelBox($0, width, height) }
+    return ocr.lines.filter { values.contains($0.id) }.flatMap { line -> [[CGPoint]] in
+      let pad = max(2, line.height * height * 0.2)
+      let padded = PixelRect(
+        left: max(0, Int(floor(line.x * width - pad))), top: max(0, Int(floor(line.y * height - pad))),
+        right: min(Int(width), Int(ceil((line.x + line.width) * width + pad))),
+        bottom: min(Int(height), Int(ceil((line.y + line.height) * height + pad))))
+      let margin = holes.reduce([padded]) { rects, hole in rects.flatMap { $0.subtracting(hole) } }
+      return [line.maskCorners]
+        + margin.map { rect in
+          [(rect.left, rect.top), (rect.right, rect.top), (rect.right, rect.bottom), (rect.left, rect.bottom)].map {
+            CGPoint(x: Double($0.0) / width, y: Double($0.1) / height)
+          }
+        }
+    }
+  }
+
+  private static func pixelBox(_ line: OCRLine, _ width: Double, _ height: Double) -> PixelRect {
+    let xs = line.maskCorners.map { $0.x * width }
+    let ys = line.maskCorners.map { $0.y * height }
+    return PixelRect(
+      left: Int(floor(xs.min() ?? 0)), top: Int(floor(ys.min() ?? 0)), right: Int(ceil(xs.max() ?? 0)),
+      bottom: Int(ceil(ys.max() ?? 0)))
+  }
+
+  /// 픽셀 사각형(왼쪽·위 포함, 오른쪽·아래 제외). Android `MaskShape.Rect`와 같다.
+  struct PixelRect: Equatable {
+    let left: Int
+    let top: Int
+    let right: Int
+    let bottom: Int
+
+    /// `hole`과 겹치는 부분을 뺀 나머지(위·아래·왼쪽·오른쪽 최대 네 조각).
+    func subtracting(_ hole: PixelRect) -> [PixelRect] {
+      let l = max(left, hole.left)
+      let t = max(top, hole.top)
+      let r = min(right, hole.right)
+      let b = min(bottom, hole.bottom)
+      guard l < r, t < b else { return [self] }
+      return [
+        PixelRect(left: left, top: top, right: right, bottom: t),
+        PixelRect(left: left, top: b, right: right, bottom: bottom),
+        PixelRect(left: left, top: t, right: l, bottom: b),
+        PixelRect(left: r, top: t, right: right, bottom: b),
+      ].filter { $0.left < $0.right && $0.top < $0.bottom }
+    }
   }
 
   static func isLabel(_ raw: String) -> Bool {
@@ -67,12 +113,19 @@ enum BookingValues {
       && text.text.trimmingCharacters(in: CharacterSet(charactersIn: " :：.#-")).hasSuffix("번호")
   }
 
-  /// 예약번호 모양: 공백·탭을 뺀 영문 대문자·숫자 5~8자에 영문자와 숫자가 모두 있다. 통화 코드·월 이름이 든 것, 편명 모양,
-  /// 품목 코드 접두어는 아니다.
+  /// 예약번호 모양: 공백·탭을 뺀 영문 대문자·숫자 5~8자에 영문자와 숫자가 모두 있다. 다음은 아니다: 가격·합계·날짜 보존
+  /// 판정에 걸리는 글자(`TOTAL 120`), 공백으로 나뉜 영문 낱말과 숫자, 통화 기호를 영문자로 읽은 금액(`W265100`), 통화 코드·월
+  /// 이름이 든 것, 편명 모양, 품목 코드 접두어.
   static func isValue(_ raw: String) -> Bool {
-    let value = String(SensitiveText.normalize(raw).filter { $0 != " " && $0 != "\t" })
-    return matches(shape, value) && !matches(flight, value)
-      && !currencyAndMonths.contains { value.contains($0) } && !prefixes.contains { value.hasPrefix($0) }
+    let normalized = SensitiveText.normalize(raw)
+    let words = normalized.split(whereSeparator: { $0 == " " || $0 == "\t" })
+    let wordAndNumber =
+      words.count > 1 && words.contains { $0.count >= 2 && $0.allSatisfy(\.isLetter) }
+      && words.contains { $0.allSatisfy(\.isNumber) }
+    let value = String(normalized.filter { $0 != " " && $0 != "\t" })
+    return !SensitiveText(raw).isProtected && !wordAndNumber && matches(shape, value) && !matches(flight, value)
+      && !matches(misreadAmount, value) && !currencyAndMonths.contains { value.contains($0) }
+      && !prefixes.contains { value.hasPrefix($0) }
   }
 
   private struct Box {

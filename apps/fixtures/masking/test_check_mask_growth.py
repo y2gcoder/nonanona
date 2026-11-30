@@ -33,6 +33,15 @@ class CompareTest(unittest.TestCase):
     def test_same_count_other_position_fails(self):
         self.assertTrue(compare(BASE, head(pixels=["0011", "0000"]))[0])
 
+    def test_empty_base_pixels_fail(self):
+        broken = {"case": {"boxes": [[0, 0, 2, 2]], "pixels": [], "reasons": []}}
+        self.assertTrue(compare(broken, head())[0])
+
+    def test_truncated_pixels_fail(self):
+        cut = {"case": {"boxes": [[0, 0, 2, 2]], "pixels": ["1"], "reasons": []}}
+        self.assertTrue(compare(cut, cut)[0])
+        self.assertTrue(compare(BASE, head(pixels=["110", "0000"]))[0])
+
     def test_missing_reason_fails(self):
         self.assertTrue(compare(BASE, head(reasons=[]))[0])
 

@@ -4,7 +4,9 @@ import Foundation
 /// 1차 후보 선택과 달리 가격·날짜 보호를 적용하지 않고 사본에 남은 번호를 확인한다.
 enum ResidualMaskCheck {
   static func hasResidue(original: OCRResult, reread: OCRResult, lineIDs: Set<Int>, polygons: [[CGPoint]]) -> Bool {
-    let originalIdentifiers = original.lines.filter { lineIDs.contains($0.id) }.map { line in
+    // 덧그린 예약번호 값(`BookingValues`)도 다시 읽히면 안내한다(Android와 같다).
+    let checked = lineIDs.union(BookingValues.ids(original))
+    let originalIdentifiers = original.lines.filter { checked.contains($0.id) }.map { line in
       let text = SensitiveText(line.text)
       var values = text.identifierValues
       if values.isEmpty, !text.hasLabel, text.isFragment(minDigits: 1) {

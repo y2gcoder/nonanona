@@ -73,14 +73,10 @@ enum Masking {
     plan(ocr: ocr, selected: selected, automatic: automatic, regions: regions).drawn
   }
 
-  /// 기존 가림 계산은 예약번호 값(`BookingValues`)만으로 제안한 줄을 빼고 그대로 하고, 켜져 있는 그 값의 글자 상자를 마지막에 덧그린다(#74).
+  /// main의 가림 계산은 그대로 두고, 그 결과 위에 예약번호 값(`BookingValues`) 덧그림을 따로 더한다(#74).
   static func plan(ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion]) -> MaskPlan {
-    let booking = BookingValues.ids(ocr).subtracting(SensitiveLines(ocr).ids).intersection(automatic)
-    var plan = basePlan(
-      ocr: ocr, selected: selected.subtracting(booking), automatic: automatic.subtracting(booking), regions: regions)
-    plan.cover += ocr.lines.filter { booking.contains($0.id) && selected.contains($0.id) }.map {
-      BookingValues.cover($0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight))
-    }
+    var plan = basePlan(ocr: ocr, selected: selected, automatic: automatic, regions: regions)
+    plan.cover += BookingValues.overlay(ocr, kept: keptNeighbors(ocr: ocr, selected: selected))
     return plan
   }
 

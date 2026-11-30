@@ -1,8 +1,11 @@
 package app.nonanona.feature.receiptimport
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 
 /**
  * 예약번호 라벨 아래 1~2행에 따로 있는 예약번호 값(#74). 기존 가림 계산([MaskSelector], [Masking]의 후보·선택·띠·보존 상자)과
@@ -97,8 +100,9 @@ internal object BookingValues {
     }
 
     /**
-     * 덧그릴 도형. 값의 글자 사각형과, 여백(글자 높이의 0.2배, 최소 2px)을 더한 상자에서 보존 상자([kept])를 뺀 사각형들이다.
-     * main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다.
+     * 덧그릴 도형. 값의 글자 사각형에 여백(글자 높이의 0.2배, 최소 2px)을 더한다. 기울지 않은 값은 여백 상자에서 보존 상자([kept])를 뺀
+     * 사각형들이고, 1° 이상 기운 값은 글자 사각형을 변 방향으로 넓힌 사각형이 보존 상자와 겹치지 않을 때만 여백을 둔다.
+     * main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다(iOS와 같다).
      */
     fun overlay(
         lines: List<OcrLine>,
@@ -111,6 +115,14 @@ internal object BookingValues {
         return lines.filter { it.id in values }.flatMap { line ->
             val g = LineGeometry.of(line, width, height)
             val pad = maxOf(2.0, line.height * height * 0.2)
+            val angle = atan2(g.ys[1] - g.ys[0] + g.ys[2] - g.ys[3], g.xs[1] - g.xs[0] + g.xs[2] - g.xs[3])
+            if (abs(angle * 180 / PI) >= 1) {
+                val (xs, ys) = widened(g.xs, g.ys, pad)
+                val bounds =
+                    MaskShape.Rect(floor(xs.min()).toInt(), floor(ys.min()).toInt(), ceil(xs.max()).toInt(), ceil(ys.max()).toInt())
+                val touches = holes.any { subtract(bounds, it) != listOf(bounds) }
+                return@flatMap listOf(if (touches) MaskShape.Quad(g.xs.toList(), g.ys.toList()) else MaskShape.Quad(xs, ys))
+            }
             val padded =
                 MaskShape.Rect(
                     floor(line.x * width - pad).toInt().coerceAtLeast(0),
@@ -121,6 +133,28 @@ internal object BookingValues {
             val margin = holes.fold(listOf(padded)) { rects, hole -> rects.flatMap { subtract(it, hole) } }
             listOf(MaskShape.Quad(g.xs.toList(), g.ys.toList())) + margin
         }
+    }
+
+    /** 네 점(왼위, 오위, 오아래, 왼아래)을 각 변 방향으로 [pad]만큼 밖으로 민 사각형(iOS `widened`와 같다). */
+    private fun widened(
+        xs: DoubleArray,
+        ys: DoubleArray,
+        pad: Double,
+    ): Pair<List<Double>, List<Double>> {
+        val neighbors = listOf(1 to 3, 0 to 2, 3 to 1, 2 to 0)
+        val points =
+            neighbors.mapIndexed { i, (side, vertical) ->
+                fun away(o: Int): Pair<Double, Double> {
+                    val dx = xs[i] - xs[o]
+                    val dy = ys[i] - ys[o]
+                    val length = maxOf(hypot(dx, dy), 1e-9)
+                    return dx / length * pad to dy / length * pad
+                }
+                val (ax, ay) = away(side)
+                val (bx, by) = away(vertical)
+                (xs[i] + ax + bx) to (ys[i] + ay + by)
+            }
+        return points.map { it.first } to points.map { it.second }
     }
 
     private fun pixelBox(g: LineGeometry) =

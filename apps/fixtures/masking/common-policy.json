@@ -1560,7 +1560,7 @@
         {"text": "좌석지정", "box": [450, 652, 510, 668]},
         {"text": "₩42,000", "box": [453, 622, 510, 631]}
       ],
-      "expect": {"masked": {"value": [472, 641, 488, 647]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+      "expect": {"masked": {"value": [472, 641, 488, 647]}, "visible": {"button": [452, 660, 470, 667]}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
       "id": "table-date-under-label-kept",

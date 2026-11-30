@@ -52,15 +52,25 @@ enum BookingValues {
     return found
   }
 
-  /// 덧그릴 도형(0~1 좌표). 값의 글자 사각형과, 여백(글자 높이의 0.2배, 최소 2px)을 더한 상자에서 보존 상자(`kept`)를 뺀
-  /// 사각형들이다. main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다.
+  /// 덧그릴 도형(0~1 좌표). 값의 글자 사각형에 여백(글자 높이의 0.2배, 최소 2px)을 더한다. 기울지 않은 값은 여백 상자에서 보존 상자
+  /// (`kept`)를 뺀 사각형들이고, 1° 이상 기운 값은 글자 사각형을 변 방향으로 넓힌 사각형이 보존 상자와 겹치지 않을 때만 여백을 둔다.
+  /// main의 도형은 건드리지 않으므로 main이 칠한 픽셀은 그대로다(Android와 같다).
   static func overlay(_ ocr: OCRResult, kept: [Int]) -> [[CGPoint]] {
     let width = Double(ocr.pixelWidth)
     let height = Double(ocr.pixelHeight)
     let values = ids(ocr)
     let holes = ocr.lines.filter { kept.contains($0.id) && !values.contains($0.id) }.map { pixelBox($0, width, height) }
+    func normalized(_ points: [CGPoint]) -> [CGPoint] { points.map { CGPoint(x: $0.x / width, y: $0.y / height) } }
     return ocr.lines.filter { values.contains($0.id) }.flatMap { line -> [[CGPoint]] in
       let pad = max(2, line.height * height * 0.2)
+      let box = Box(line, width: width, height: height)
+      if abs(box.angle) * 180 / .pi >= 1 {
+        let wide = widened(box.quad, by: pad)
+        let bounds = PixelRect(
+          left: Int(floor(wide.map(\.x).min() ?? 0)), top: Int(floor(wide.map(\.y).min() ?? 0)),
+          right: Int(ceil(wide.map(\.x).max() ?? 0)), bottom: Int(ceil(wide.map(\.y).max() ?? 0)))
+        return [normalized(holes.contains { bounds.subtracting($0) != [bounds] } ? box.quad : wide)]
+      }
       let padded = PixelRect(
         left: max(0, Int(floor(line.x * width - pad))), top: max(0, Int(floor(line.y * height - pad))),
         right: min(Int(width), Int(ceil((line.x + line.width) * width + pad))),
@@ -68,10 +78,28 @@ enum BookingValues {
       let margin = holes.reduce([padded]) { rects, hole in rects.flatMap { $0.subtracting(hole) } }
       return [line.maskCorners]
         + margin.map { rect in
-          [(rect.left, rect.top), (rect.right, rect.top), (rect.right, rect.bottom), (rect.left, rect.bottom)].map {
-            CGPoint(x: Double($0.0) / width, y: Double($0.1) / height)
-          }
+          normalized([
+            CGPoint(x: rect.left, y: rect.top), CGPoint(x: rect.right, y: rect.top),
+            CGPoint(x: rect.right, y: rect.bottom), CGPoint(x: rect.left, y: rect.bottom),
+          ])
         }
+    }
+  }
+
+  /// 네 점(왼위, 오위, 오아래, 왼아래)을 각 변 방향으로 `pad`만큼 밖으로 민 사각형.
+  private static func widened(_ quad: [CGPoint], by pad: Double) -> [CGPoint] {
+    func away(_ point: CGPoint, from other: CGPoint) -> CGPoint {
+      let dx = point.x - other.x
+      let dy = point.y - other.y
+      let length = max(hypot(dx, dy), 1e-9)
+      return CGPoint(x: dx / length * pad, y: dy / length * pad)
+    }
+    let neighbors = [(1, 3), (0, 2), (3, 1), (2, 0)]
+    return quad.indices.map { index in
+      let (side, vertical) = neighbors[index]
+      let a = away(quad[index], from: quad[side])
+      let b = away(quad[index], from: quad[vertical])
+      return CGPoint(x: quad[index].x + a.x + b.x, y: quad[index].y + a.y + b.y)
     }
   }
 

@@ -129,8 +129,8 @@ final class ItemSplitUITests: XCTestCase {
     person("ocr-6", "가나")
     person("ocr-6", "다라")
     XCTAssertEqual(scrollTo(app.staticTexts["items-problem"]).label, "줄 합계가 영수증 합계와 1 JPY 달라요. 저절로 나누지 않아요.")
-    XCTAssertTrue(app.staticTexts["items-difference"].exists)
-    XCTAssertTrue(app.descendants(matching: .any)["items-summary-ocr-8"].exists, "할인 줄은 요약에만 있다")
+    XCTAssertTrue(scrollTo(app.staticTexts["items-difference"]).exists)
+    XCTAssertTrue(scrollTo(app.descendants(matching: .any)["items-summary-ocr-8"]).exists, "할인 줄은 요약에만 있다")
     snapshot("ios-items-mismatch")
     scrollTo(app.buttons["items-add-adjustment"]).tap()
     replaceText(app.textFields["item-manual-1-name"], "할인")
@@ -245,7 +245,7 @@ final class ItemSplitUITests: XCTestCase {
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
     for direction in Array(repeating: true, count: 10) + Array(repeating: false, count: 20) {
-      if isClear(element) { return element }
+      if isClearOfBars(element) { return element }
       // 자판이 목록 아래를 가리면 닫고 다시 본다.
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
@@ -257,24 +257,12 @@ final class ItemSplitUITests: XCTestCase {
       if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame)")
+    XCTAssertTrue(isClearOfBars(element), "\(element) not reachable: \(element.frame)")
     return element
   }
 
-  /// 상단 막대와 하단 막대에 가리지 않았는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면 막대가 눌린다
-  /// (위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 "사진 고르기"가 눌린다).
-  private func isClear(_ element: XCUIElement) -> Bool {
-    guard element.exists, element.isHittable else { return false }
-    let frame = element.frame
-    let nav = app.navigationBars.firstMatch
-    if nav.exists, frame.minY < nav.frame.maxY { return false }
-    let bars = ["pick-photos", "open-settlement"].map { app.descendants(matching: .any)[$0] }.filter(\.exists)
-    return bars.allSatisfy { frame.maxY <= $0.frame.minY - 4 }
-  }
-
   private func replaceText(_ field: XCUIElement, _ text: String) {
-    // 오른쪽 끝을 눌러 커서를 글자 끝에 둔다(가운데를 누르면 지우기가 앞부분만 지운다).
-    scrollTo(field).coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+    tapAtTextEnd(scrollTo(field))
     let current = field.value as? String ?? ""
     let placeholder = field.placeholderValue ?? ""
     if !current.isEmpty && current != placeholder {

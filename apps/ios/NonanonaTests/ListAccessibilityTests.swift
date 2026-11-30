@@ -65,11 +65,26 @@ struct ListAccessibilityTests {
     #expect(!order.contains(nil), "\(row)")
     #expect(order.compactMap { $0 } == order.compactMap { $0 }.sorted(), "\(row)")
   }
+
+  /// 사람 칩은 화면 읽기에 켜고 끄는 단추로 읽히고, 고름이 값으로 간다(색과 체크만으로 알리지 않는다).
+  @Test func personChipReadsAsToggleWithState() async throws {
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label == "다라" } }) {
+      HStack {
+        PersonChip("가나", isOn: .constant(false))
+        PersonChip("다라", isOn: .constant(true))
+      }
+    }
+    let off = try #require(nodes.first { $0.label == "가나" }, "\(nodes.map(\.label))")
+    let on = try #require(nodes.first { $0.label == "다라" }, "\(nodes.map(\.label))")
+    #expect(off.traits.contains(.toggleButton) && on.traits.contains(.toggleButton))
+    #expect(off.value == "0" && on.value == "1", "\(String(describing: off.value)) \(String(describing: on.value))")
+  }
 }
 
 struct AccessibilityNode {
   let label: String
   let traits: UIAccessibilityTraits
+  var value: String? = nil
 }
 
 /// 창에 띄운 SwiftUI 화면에서 화면 읽기가 받는 접근성 요소를 모은다.
@@ -101,7 +116,9 @@ private func collect(_ root: NSObject) -> [AccessibilityNode] {
   func visit(_ object: NSObject) {
     guard seen.insert(ObjectIdentifier(object)).inserted else { return }
     if object.isAccessibilityElement {
-      nodes.append(AccessibilityNode(label: object.accessibilityLabel ?? "", traits: object.accessibilityTraits))
+      nodes.append(
+        AccessibilityNode(
+          label: object.accessibilityLabel ?? "", traits: object.accessibilityTraits, value: object.accessibilityValue))
     }
     if let elements = object.accessibilityElements as? [NSObject] {
       elements.forEach(visit)

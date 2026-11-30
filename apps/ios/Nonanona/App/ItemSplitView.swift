@@ -64,6 +64,8 @@ struct ItemSplitActions {
 
 /// 영수증 품목으로 사람마다 몫을 계산해 지출 검토의 "직접 나누기"에 채운다. 품목 이름·OCR 글자는 이 기기에만 있고,
 /// 여행방에는 방장이 검토에서 "포함하기"를 누를 때 사람마다 원 단위 몫만 간다(지금 직접 나누기와 같은 값).
+/// 맨 위 요약 카드가 확인한 영수증 합계와 줄 합계를 보이고, 채우기(올린 사람은 제안 보내기)는 하단 막대에 있다.
+/// 왜 누를 수 없는지는 막대의 한 줄 안내(`items-problem`)가 말한다.
 struct ItemSplitView: View {
   let content: ItemSplitContent
   let actions: ItemSplitActions
@@ -72,38 +74,44 @@ struct ItemSplitView: View {
 
   var body: some View {
     List {
-      Section {
-        Text(
-          content.proposal == nil
-            ? "품목 이름과 영수증 글자는 이 기기에만 있어요. 여행방에는 사람마다 부담 금액(원)만 \"직접 나누기\"로 올라가요."
-            : "품목 이름과 영수증 글자는 이 기기에만 있어요. 방장에게는 사람마다 부담 금액(원)만 제안으로 가고, 방장이 확인해야 정산에 들어가요."
-        )
-        .textRole(.supporting).foregroundStyle(.secondary)
-        .accessibilityIdentifier("items-privacy")
-      }
       if let plan = content.plan {
-        translationSection
-        linesSection(plan)
-        addSection
-        summarySection(plan)
-        if let proposal = content.proposal {
-          proposalSection(plan, proposal)
-        } else {
-          resultSection(plan)
+        summaryRows(plan)
+        band
+        privacyRow
+        translationRows
+        band
+        lineRows(plan)
+        addRows
+        band
+        if !plan.summary.isEmpty || plan.ocrDisagrees {
+          receiptSummaryRows(plan)
+          band
         }
-      } else if let failure = content.loadFailure {
-        Section {
-          Text(Self.loadFailureMessage(failure))
-            .textRole(.body).accessibilityIdentifier("items-load-failed")
-          Button("다시 불러오기", action: actions.retryLoad).accessibilityIdentifier("items-load-retry")
+        if let proposal = content.proposal {
+          proposalRows(plan, proposal)
+        } else {
+          resultRows(plan)
         }
       } else {
-        Section {
-          Text("이 영수증의 통화는 아직 품목별로 나눌 수 없어요. 지출 검토에서 직접 나눠 주세요.")
-            .textRole(.body).accessibilityIdentifier("items-unsupported")
+        privacyRow
+        Group {
+          if let failure = content.loadFailure {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+              Text(Self.loadFailureMessage(failure))
+                .textRole(.body).foregroundStyle(Palette.content).accessibilityIdentifier("items-load-failed")
+              Button("다시 불러오기", action: actions.retryLoad)
+                .buttonStyle(.secondaryAction)
+                .accessibilityIdentifier("items-load-retry")
+            }
+          } else {
+            Text("이 영수증의 통화는 아직 품목별로 나눌 수 없어요. 지출 검토에서 직접 나눠 주세요.")
+              .textRole(.body).foregroundStyle(Palette.content).accessibilityIdentifier("items-unsupported")
+          }
         }
+        .plainListRow(vertical: Spacing.s)
       }
     }
+    .plainDesignList()
     .itemRetranslationSheet(content.retranslation, actions.retranslation)
     .modifier(TranslationDownload(requested: $downloadRequested, onFinished: actions.recheckTranslation))
     .toolbar {
@@ -119,6 +127,9 @@ struct ItemSplitView: View {
     .navigationTitle("품목별로 나누기")
     .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("item-split-screen")
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let plan = content.plan { actionBar(plan) }
+    }
   }
 
   static func loadFailureMessage(_ failure: ItemPlanLoadFailure) -> String {
@@ -130,31 +141,66 @@ struct ItemSplitView: View {
     }
   }
 
+  private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
+
+  private var privacyRow: some View {
+    Text(
+      content.proposal == nil
+        ? "품목 이름과 영수증 글자는 이 기기에만 있어요. 여행방에는 사람마다 부담 금액(원)만 \"직접 나누기\"로 올라가요."
+        : "품목 이름과 영수증 글자는 이 기기에만 있어요. 방장에게는 사람마다 부담 금액(원)만 제안으로 가고, 방장이 확인해야 정산에 들어가요."
+    )
+    .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+    .accessibilityIdentifier("items-privacy")
+    .plainListRow(vertical: Spacing.s)
+  }
+
+  // MARK: 요약 카드
+
+  @ViewBuilder private func summaryRows(_ plan: ItemPlan) -> some View {
+    let lines = "줄 합계 \(Won.original(plan.linesTotal, plan.currency))"
+    SummaryCard(
+      label: "영수증 합계(확인한 값)", amount: Won.original(plan.receiptTotalMinor, plan.currency),
+      detail: plan.difference == 0 ? lines : "\(lines) · 차이 \(Won.original(plan.difference, plan.currency))"
+    )
+    .accessibilityIdentifier("items-lines-total")
+    .plainListRow(vertical: Spacing.s)
+    if plan.difference != 0 {
+      Text(
+        "차이 \(Won.original(plan.difference, plan.currency)) — 세금·할인·빠진 품목 때문일 수 있어요. 금액을 고치거나 조정 줄을 더해 주세요."
+      )
+      .textRole(.supporting).foregroundStyle(Palette.attention).accessibilityIdentifier("items-difference")
+      .plainListRow(vertical: Spacing.xs)
+    }
+  }
+
   // MARK: 번역
 
-  @ViewBuilder private var translationSection: some View {
-    Section {
-      Text(translationStatus).textRole(.supporting).accessibilityIdentifier("items-translation-status")
+  private var translationRows: some View {
+    VStack(alignment: .leading, spacing: Spacing.xs) {
+      SectionTitle("한국어 이름")
+      Text(translationStatus).textRole(.supporting).foregroundStyle(Palette.content)
+        .accessibilityIdentifier("items-translation-status")
       switch content.translation {
       case .available(.ready), .translated, .failed:
         Button(content.translation == .failed ? "다시 번역하기" : "이름 번역하기", action: actions.translate)
+          .buttonStyle(.textAction)
           .accessibilityIdentifier("items-translate")
       case .available(.needsDownload):
         Button("일본어·한국어 번역 언어 받기") { downloadRequested = true }
+          .buttonStyle(.textAction)
           .accessibilityIdentifier("items-translation-download")
       case .available(.unsupported), .checking, .translating, nil:
         EmptyView()
       }
-    } header: {
-      Text("한국어 이름").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-    } footer: {
       Text(
         content.translatorIsPreview
           ? "미리보기 대역은 정해 둔 사전이에요. 실제 기계 번역이 아니에요."
           : "번역은 이 기기 안에서만 해요. 번역한 이름은 제안이라 고칠 수 있어요."
       )
-      .textRole(.supporting)
+      .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .plainListRow(vertical: Spacing.s)
   }
 
   private var translationStatus: String {
@@ -172,51 +218,60 @@ struct ItemSplitView: View {
 
   // MARK: 줄
 
-  @ViewBuilder private func linesSection(_ plan: ItemPlan) -> some View {
-    Section {
-      if content.saveFailed {
-        HStack {
-          Text("품목을 기기에 저장하지 못했어요.").textRole(.supporting).foregroundStyle(Palette.error)
-          Spacer()
-          Button("다시 저장", action: actions.retrySave).accessibilityIdentifier("items-retry-save")
-        }
+  @ViewBuilder private func lineRows(_ plan: ItemPlan) -> some View {
+    SectionTitle("품목").frame(maxWidth: .infinity, alignment: .leading).plainListRow(vertical: Spacing.s)
+    if content.saveFailed {
+      HStack(spacing: Spacing.s) {
+        Text("품목을 기기에 저장하지 못했어요.").textRole(.supporting).foregroundStyle(Palette.error)
+        Spacer(minLength: Spacing.s)
+        Button("다시 저장", action: actions.retrySave).buttonStyle(.textAction).accessibilityIdentifier("items-retry-save")
       }
-      if plan.lines.isEmpty {
-        Text("영수증에서 품목을 찾지 못했어요. 아래에서 품목을 직접 더해 주세요.")
-          .textRole(.supporting).accessibilityIdentifier("items-empty")
-      }
-      if content.canRetranslate {
-        if content.retranslationLoadFailed {
+      .plainListRow(vertical: Spacing.xs)
+    }
+    if plan.lines.isEmpty {
+      Text("영수증에서 품목을 찾지 못했어요. 아래에서 품목을 직접 더해 주세요.")
+        .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-empty")
+        .plainListRow(vertical: Spacing.xs)
+    }
+    if content.canRetranslate {
+      if content.retranslationLoadFailed {
+        VStack(alignment: .leading, spacing: 0) {
           Text("저장한 번역 결과를 이 기기에서 읽지 못했어요. 결과는 지우거나 바꾸지 않았어요. 다시 불러와 주세요.")
-            .textRole(.supporting).accessibilityIdentifier("items-retranslation-load-failed")
+            .textRole(.supporting).foregroundStyle(Palette.content)
+            .accessibilityIdentifier("items-retranslation-load-failed")
           Button("다시 불러오기", action: actions.retryRetranslationLoad)
+            .buttonStyle(.textAction)
             .accessibilityIdentifier("items-retranslation-load-retry")
         }
-        let available = plan.retranslatableLines
-        if available.count > 1 {
-          Button("여러 품목 다시 번역") { actions.beginRetranslation(available) }
-            .disabled(!content.retranslationReady)
-            .accessibilityIdentifier("items-retranslate-batch")
-        }
+        .plainListRow(vertical: Spacing.xs)
       }
-      ForEach(plan.lines) { line in
-        ItemLineRow(line: line, currency: plan.currency, people: content.people, edit: actions.edit)
-        if content.canRetranslate, !line.originalName.isEmpty, !line.excluded {
-          Button("이 항목 다시 번역") { actions.beginRetranslation([line]) }
-            .disabled(!content.retranslationReady)
-            .accessibilityIdentifier("item-\(line.id)-retranslate")
-        }
+      let available = plan.retranslatableLines
+      if available.count > 1 {
+        Button("여러 품목 다시 번역") { actions.beginRetranslation(available) }
+          .buttonStyle(.textAction)
+          .disabled(!content.retranslationReady)
+          .accessibilityIdentifier("items-retranslate-batch")
+          .plainListRow()
       }
-    } header: {
-      Text("품목").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-    } footer: {
-      Text("여러 사람을 고르면 그 줄을 똑같이 나눠요. 세금·할인은 저절로 나누지 않아요. 필요하면 조정 줄을 더해 누가 낼지 정해 주세요.")
-        .textRole(.supporting)
     }
+    ForEach(plan.lines) { line in
+      ItemLineRow(line: line, currency: plan.currency, people: content.people, edit: actions.edit)
+        .plainListRow(vertical: Spacing.s)
+      if content.canRetranslate, !line.originalName.isEmpty, !line.excluded {
+        Button("이 항목 다시 번역") { actions.beginRetranslation([line]) }
+          .buttonStyle(.textAction)
+          .disabled(!content.retranslationReady)
+          .accessibilityIdentifier("item-\(line.id)-retranslate")
+          .plainListRow()
+      }
+    }
+    Text("여러 사람을 고르면 그 줄을 똑같이 나눠요. 세금·할인은 저절로 나누지 않아요. 필요하면 조정 줄을 더해 누가 낼지 정해 주세요.")
+      .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+      .plainListRow(vertical: Spacing.s)
   }
 
-  private var addSection: some View {
-    Section {
+  private var addRows: some View {
+    VStack(alignment: .leading, spacing: 0) {
       Button("품목 더하기") { actions.edit { $0.addLine(kind: .item, name: "", amountText: "") } }
         .accessibilityIdentifier("items-add-item")
       Button("조정 줄 더하기(세금·수수료·할인)") {
@@ -224,31 +279,25 @@ struct ItemSplitView: View {
       }
       .accessibilityIdentifier("items-add-adjustment")
     }
+    .buttonStyle(.textAction)
+    .plainListRow(vertical: Spacing.xs)
   }
 
-  @ViewBuilder private func summarySection(_ plan: ItemPlan) -> some View {
-    Section {
-      ForEach(plan.summary) { line in
-        LabeledContent(Self.summaryLabel(line.kind)) {
-          Text(line.amountMinor.map { Won.original($0, plan.currency) } ?? "읽지 못함")
-        }
-        .accessibilityIdentifier("items-summary-\(line.id)")
-      }
-      LabeledContent("줄 합계", value: Won.original(plan.linesTotal, plan.currency))
-        .accessibilityIdentifier("items-lines-total")
-      LabeledContent("영수증 합계(확인한 값)", value: Won.original(plan.receiptTotalMinor, plan.currency))
-      if plan.difference != 0 {
-        Text(
-          "차이 \(Won.original(plan.difference, plan.currency)) — 세금·할인·빠진 품목 때문일 수 있어요. 금액을 고치거나 조정 줄을 더해 주세요."
-        )
-        .textRole(.supporting).foregroundStyle(Palette.attention).accessibilityIdentifier("items-difference")
-      }
-      if let ocr = plan.ocrTotalMinor, ocr != plan.receiptTotalMinor {
-        Text("영수증에서 읽은 합계(\(Won.original(ocr, plan.currency)))가 확인한 합계와 달라요.")
-          .textRole(.supporting).foregroundStyle(Palette.attention)
-      }
-    } header: {
-      Text("영수증 요약(나누지 않음)").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
+  @ViewBuilder private func receiptSummaryRows(_ plan: ItemPlan) -> some View {
+    SectionTitle("영수증 요약(나누지 않음)").frame(maxWidth: .infinity, alignment: .leading)
+      .plainListRow(vertical: Spacing.s)
+    ForEach(Array(plan.summary.enumerated()), id: \.element.id) { index, line in
+      InfoRow(
+        name: Self.summaryLabel(line.kind), value: line.amountMinor.map { Won.original($0, plan.currency) } ?? "읽지 못함",
+        isAmount: true, showsDivider: index < plan.summary.count - 1
+      )
+      .accessibilityIdentifier("items-summary-\(line.id)")
+      .plainListRow()
+    }
+    if plan.ocrDisagrees, let ocr = plan.ocrTotalMinor {
+      Text("영수증에서 읽은 합계(\(Won.original(ocr, plan.currency)))가 확인한 합계와 달라요.")
+        .textRole(.supporting).foregroundStyle(Palette.attention)
+        .plainListRow(vertical: Spacing.xs)
     }
   }
 
@@ -264,82 +313,97 @@ struct ItemSplitView: View {
 
   // MARK: 결과
 
-  @ViewBuilder private func resultSection(_ plan: ItemPlan) -> some View {
-    Section {
-      if plan.currency != "KRW" {
-        Text(content.krw.map { "정산 원화 \(Won.text($0))(지출 검토에서 정한 값)을 줄 몫의 비율로 나눠요." } ?? "지출 검토에서 원화를 먼저 정해 주세요.")
-          .textRole(.supporting)
-      }
-      switch content.allocation {
-      case .success(let allocation)?:
-        allocationRows(allocation)
-        Button("직접 나누기에 채우기", action: actions.apply)
-          .buttonStyle(.primaryAction)
-          .accessibilityIdentifier("items-apply")
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-      case .failure(let problem)?:
-        Text(Self.message(problem, plan: plan, people: content.people))
-          .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier("items-problem")
-      case nil:
-        EmptyView()
-      }
-    } header: {
-      Text("사람마다 부담").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-    } footer: {
-      Text("채우기는 서버에 보내지 않아요. 지출 검토에서 확인하고 \"포함하기\"를 눌러야 여행방에 저장돼요.").textRole(.supporting)
+  @ViewBuilder private func resultRows(_ plan: ItemPlan) -> some View {
+    SectionTitle("사람마다 부담").frame(maxWidth: .infinity, alignment: .leading).plainListRow(vertical: Spacing.s)
+    if plan.currency != "KRW" {
+      Text(content.krw.map { "정산 원화 \(Won.text($0))(지출 검토에서 정한 값)을 줄 몫의 비율로 나눠요." } ?? "지출 검토에서 원화를 먼저 정해 주세요.")
+        .textRole(.supporting).foregroundStyle(Palette.content)
+        .plainListRow(vertical: Spacing.xs)
     }
+    if case .success(let allocation)? = content.allocation {
+      allocationRows(allocation)
+    }
+    Text("채우기는 서버에 보내지 않아요. 지출 검토에서 확인하고 \"포함하기\"를 눌러야 여행방에 저장돼요.")
+      .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+      .plainListRow(vertical: Spacing.s)
+  }
+
+  /// 하단 막대: 방장은 채우기, 올린 사람은 제안 보내기. 계산하지 못하면 단추를 막고 이유를 막대의 안내에 둔다.
+  private func actionBar(_ plan: ItemPlan) -> some View {
+    BottomBar {
+      if let problem = barProblem {
+        Text(Self.message(problem, plan: plan, people: content.people))
+          .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("items-problem")
+      }
+    } action: {
+      if let proposal = content.proposal {
+        Button(proposal.sendState == .sending ? "보내는 중…" : "방장에게 제안 보내기", action: actions.propose)
+          .disabled(proposal.request == nil || proposal.sendState == .sending)
+          .accessibilityIdentifier("items-propose")
+      } else {
+        Button("직접 나누기에 채우기", action: actions.apply)
+          .disabled(!allocated)
+          .accessibilityIdentifier("items-apply")
+      }
+    }
+  }
+
+  private var allocated: Bool {
+    if case .success? = content.allocation { true } else { false }
+  }
+
+  /// 제안 화면은 원화 기준이 준비됐을 때만 계산 문제를 알린다(준비되지 않은 이유는 기준 안내가 말한다).
+  private var barProblem: ItemAllocationProblem? {
+    guard case .failure(let problem)? = content.allocation else { return nil }
+    guard let proposal = content.proposal else { return problem }
+    if case .ready = proposal.basis { return problem }
+    return nil
   }
 
   // MARK: 제안(올린 사람)
 
-  @ViewBuilder private func proposalSection(_ plan: ItemPlan, _ proposal: ItemProposalPanel) -> some View {
-    Section {
-      Text(ShareProposalText.basis(proposal.basis))
-        .textRole(.supporting).accessibilityIdentifier("items-proposal-basis")
-      if case .ready = proposal.basis {
-        switch content.allocation {
-        case .success(let allocation)?:
-          switch allocation {
-          case .exact(let shares), .pairRule(let shares):
-            shareRows(shares)
-          case .remainder(let floors, let remaining):
-            shareRows(floors)
-            Text("원 단위로 나눠떨어지지 않아 \(Won.text(remaining))이 남아요. 남은 원을 낼 사람을 골라 주세요. 저절로 정하지 않아요.")
-              .textRole(.supporting).foregroundStyle(Palette.attention).accessibilityIdentifier("items-remainder")
-            ForEach(Array(floors.enumerated()), id: \.element.member) { index, share in
-              Button {
-                actions.chooseRemainder(share.member)
-              } label: {
-                HStack {
-                  Text("\(name(share.member))이(가) \(Won.text(remaining)) 더 내기")
-                  Spacer()
-                  if proposal.remainderChoice == share.member { Image(systemName: "checkmark") }
-                }
-              }
-              .accessibilityIdentifier("items-remainder-\(index + 1)")
-              .accessibilityAddTraits(proposal.remainderChoice == share.member ? .isSelected : [])
+  @ViewBuilder private func proposalRows(_ plan: ItemPlan, _ proposal: ItemProposalPanel) -> some View {
+    SectionTitle("방장에게 제안").frame(maxWidth: .infinity, alignment: .leading).plainListRow(vertical: Spacing.s)
+    Text(ShareProposalText.basis(proposal.basis))
+      .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-basis")
+      .plainListRow(vertical: Spacing.xs)
+    if case .ready = proposal.basis, case .success(let allocation)? = content.allocation {
+      switch allocation {
+      case .exact(let shares), .pairRule(let shares):
+        shareRows(shares)
+      case .remainder(let floors, let remaining):
+        shareRows(floors)
+        Text("원 단위로 나눠떨어지지 않아 \(Won.text(remaining))이 남아요. 남은 원을 낼 사람을 골라 주세요. 저절로 정하지 않아요.")
+          .textRole(.supporting).foregroundStyle(Palette.attention).accessibilityIdentifier("items-remainder")
+          .plainListRow(vertical: Spacing.xs)
+        ForEach(Array(floors.enumerated()), id: \.element.member) { index, share in
+          let chosen = proposal.remainderChoice == share.member
+          Button {
+            actions.chooseRemainder(share.member)
+          } label: {
+            HStack(spacing: Spacing.s) {
+              Text("\(name(share.member))이(가) \(Won.text(remaining)) 더 내기").textRole(.body)
+              Spacer(minLength: Spacing.s)
+              if chosen { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
             }
+            .foregroundStyle(Palette.ink)
+            .frame(maxWidth: .infinity, minHeight: Size.touchMin, alignment: .leading)
+            .contentShape(.rect)
           }
-          if let request = proposal.request {
-            Text(
-              "보낼 몫: " + request.shares.map { "\(name($0.member.value)) \(Won.text($0.krw))" }.joined(separator: " · ")
-            )
-            .textRole(.supporting).accessibilityIdentifier("items-proposal-preview")
-          }
-          Button(proposal.sendState == .sending ? "보내는 중…" : "방장에게 제안 보내기", action: actions.propose)
-            .buttonStyle(.primaryAction)
-            .disabled(proposal.request == nil || proposal.sendState == .sending)
-            .accessibilityIdentifier("items-propose")
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-        case .failure(let problem)?:
-          Text(Self.message(problem, plan: plan, people: content.people))
-            .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier("items-problem")
-        case nil:
-          EmptyView()
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("items-remainder-\(index + 1)")
+          .accessibilityAddTraits(chosen ? .isSelected : [])
+          .plainListRow(selected: chosen)
         }
       }
+      if let request = proposal.request {
+        Text("보낼 몫: " + request.shares.map { "\(name($0.member.value)) \(Won.text($0.krw))" }.joined(separator: " · "))
+          .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-preview")
+          .plainListRow(vertical: Spacing.xs)
+      }
+    }
+    Group {
       if proposal.consentChanged {
         Text("확인 창을 연 뒤 지출이나 원화 기준이 바뀌어 보내지 않았어요. 바뀐 값을 확인하고 다시 보내 주세요.")
           .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
@@ -348,7 +412,7 @@ struct ItemSplitView: View {
       switch proposal.sendState {
       case .sent?:
         Text("제안을 보냈어요. 방장이 확인하고 포함해야 정산에 들어가요.")
-          .textRole(.supporting).accessibilityIdentifier("items-proposal-sent")
+          .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-sent")
       case .failed(let failure)?:
         Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
           "items-proposal-failed")
@@ -357,14 +421,12 @@ struct ItemSplitView: View {
       }
       if let sent = proposal.sent {
         Text(ShareProposalText.uploaderState(sent.state))
-          .textRole(.supporting).accessibilityIdentifier("items-proposal-state")
+          .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-proposal-state")
       }
-    } header: {
-      Text("방장에게 제안").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-    } footer: {
       Text("보내는 값: 사람마다 금액(원), 원화 기준과 합계, 지출 버전. 품목 이름·품목 금액·영수증 글자·사진은 보내지 않아요.")
-        .textRole(.supporting)
+        .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
     }
+    .plainListRow(vertical: Spacing.xs)
   }
 
   private func name(_ member: String) -> String {
@@ -377,19 +439,24 @@ struct ItemSplitView: View {
       shareRows(shares)
       if case .pairRule = allocation {
         Text("두 사람 몫이 같아 남는 1원은 결제자가 더 부담해요(둘이 반씩과 같은 규칙).")
-          .textRole(.supporting).accessibilityIdentifier("items-pair-rule")
+          .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("items-pair-rule")
+          .plainListRow(vertical: Spacing.xs)
       }
     case .remainder(let floors, let remaining):
       shareRows(floors)
       Text("원 단위로 나눠떨어지지 않아 \(Won.text(remaining))이 남아요. 채운 뒤 \"직접 나누기\"에서 누가 낼지 정해 주세요.")
         .textRole(.supporting).foregroundStyle(Palette.attention).accessibilityIdentifier("items-remainder")
+        .plainListRow(vertical: Spacing.xs)
     }
   }
 
   private func shareRows(_ shares: [ItemMemberShare]) -> some View {
     ForEach(Array(shares.enumerated()), id: \.element.member) { index, share in
-      LabeledContent(content.people.first { $0.id == share.member }?.name ?? "알 수 없는 구성원", value: Won.text(share.krw))
-        .accessibilityIdentifier("items-share-\(index + 1)")
+      InfoRow(
+        name: name(share.member), value: Won.text(share.krw), isAmount: true, showsDivider: index < shares.count - 1
+      )
+      .accessibilityIdentifier("items-share-\(index + 1)")
+      .plainListRow()
     }
   }
 
@@ -416,76 +483,102 @@ struct ItemSplitView: View {
   }
 }
 
-/// 한 줄: 영수증 원문, 한국어 이름, 금액, 확인 표시, 낼 사람.
+/// 한 줄: 영수증 원문, 한국어 이름과 금액 입력 칸, 확인 표시, 낼 사람.
 private struct ItemLineRow: View {
   let line: ItemPlanLine
   let currency: String
   let people: [ItemSplitPerson]
   let edit: ((inout ItemPlan) -> Void) -> Void
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.s) {
       Text(
         line.originalText.isEmpty ? (line.kind == .adjustment ? "직접 더한 조정 줄" : "직접 더한 품목") : "원문: \(line.originalText)"
       )
-      .textRole(.supporting).foregroundStyle(.secondary)
+      .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
       .accessibilityIdentifier("item-\(line.id)-original")
-      TextField(
-        line.kind == .adjustment ? "이름(예: 소비세, 할인)" : "한국어 이름",
-        text: Binding(get: { line.name }, set: { text in edit { $0.setName(line.id, text) } })
-      )
-      .accessibilityIdentifier("item-\(line.id)-name")
+      fields
       if let source = sourceLabel {
-        Text(source).textRole(.supporting).foregroundStyle(.secondary).accessibilityIdentifier("item-\(line.id)-source")
-      }
-      LabeledContent(line.kind == .adjustment ? "금액(\(currency), 할인은 -)" : "금액(\(currency))") {
-        TextField("0", text: Binding(get: { line.amountText }, set: { text in edit { $0.setAmount(line.id, text) } }))
-          .keyboardType(line.kind == .adjustment ? .numbersAndPunctuation : .numberPad)
-          .multilineTextAlignment(.trailing)
-          .accessibilityIdentifier("item-\(line.id)-amount")
+        Text(source).textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .accessibilityIdentifier("item-\(line.id)-source")
       }
       if line.needsCheck {
-        HStack {
-          Text(line.flags.map(Self.flagText).joined(separator: " ")).textRole(.supporting).foregroundStyle(
-            Palette.attention)
-          Spacer()
+        HStack(alignment: .top, spacing: Spacing.s) {
+          VStack(alignment: .leading, spacing: Spacing.xs) {
+            StatusLabel("확인 필요", role: .attention)
+            Text(line.flags.map(Self.flagText).joined(separator: " ")).textRole(.supporting)
+              .foregroundStyle(Palette.attention)
+          }
+          Spacer(minLength: Spacing.s)
           Button("확인함") { edit { $0.markChecked(line.id) } }
-            .buttonStyle(.bordered).accessibilityIdentifier("item-\(line.id)-check")
+            .buttonStyle(.textAction).accessibilityIdentifier("item-\(line.id)-check")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("item-\(line.id)-flags")
       }
       if !line.excluded {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack {
-            ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
-              Toggle(
-                person.name,
-                isOn: Binding(
-                  get: { line.assignees.contains(person.id) },
-                  set: { on in edit { $0.setAssignee(line.id, member: person.id, on: on) } })
-              )
-              .toggleStyle(.button)
-              .accessibilityIdentifier("item-\(line.id)-person-\(index + 1)")
-            }
+        FlowLayout(spacing: Spacing.s, lineSpacing: Spacing.s) {
+          ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
+            PersonChip(
+              person.name,
+              isOn: Binding(
+                get: { line.assignees.contains(person.id) },
+                set: { on in edit { $0.setAssignee(line.id, member: person.id, on: on) } })
+            )
+            .accessibilityIdentifier("item-\(line.id)-person-\(index + 1)")
           }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(displayName)을(를) 낼 사람")
       }
       if line.isManual {
         Button("이 줄 지우기", role: .destructive) { edit { $0.removeManual(line.id) } }
+          .buttonStyle(.textAction)
           .accessibilityIdentifier("item-\(line.id)-remove")
       } else {
         Toggle(
           "품목 아님(나누기에서 빼기)",
           isOn: Binding(get: { line.excluded }, set: { value in edit { $0.setExcluded(line.id, value) } })
         )
+        .textRole(.body)
+        .foregroundStyle(Palette.content)
+        .tint(Palette.ink)
         .accessibilityIdentifier("item-\(line.id)-exclude")
       }
     }
-    .padding(.vertical, Spacing.xs)
     .opacity(line.excluded ? 0.6 : 1)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("item-\(line.id)")
+  }
+
+  /// 이름과 금액 칸. 큰 글자에서는 금액 칸이 이름 아래로 내려가 둘 다 넓게 쓴다.
+  private var fields: some View {
+    let large = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s))
+      : AnyLayout(HStackLayout(alignment: .bottom, spacing: Spacing.s))
+    return layout {
+      InputField(
+        label: line.kind == .adjustment ? "이름(예: 소비세, 할인)" : "한국어 이름",
+        text: Binding(get: { line.name }, set: { text in edit { $0.setName(line.id, text) } }),
+        id: "item-\(line.id)-name")
+      InputField(
+        label: line.kind == .adjustment ? "금액(\(currency), 할인은 -)" : "금액(\(currency))",
+        text: Binding(get: { line.amountText }, set: { text in edit { $0.setAmount(line.id, text) } }),
+        kind: .amount, keyboard: line.kind == .adjustment ? .numbersAndPunctuation : .numberPad,
+        id: "item-\(line.id)-amount"
+      )
+      .frame(width: large ? nil : 128)
+    }
+  }
+
+  private var displayName: String {
+    if !line.name.isEmpty { return line.name }
+    if !line.originalName.isEmpty { return line.originalName }
+    return line.kind == .adjustment ? "조정 줄" : "품목"
   }
 
   private var sourceLabel: String? {
@@ -542,4 +635,9 @@ private struct TranslationDownload: ViewModifier {
       content
     #endif
   }
+}
+
+extension ItemPlan {
+  /// 영수증에서 읽은 합계가 사람이 확인한 합계와 다르다.
+  fileprivate var ocrDisagrees: Bool { ocrTotalMinor.map { $0 != receiptTotalMinor } ?? false }
 }

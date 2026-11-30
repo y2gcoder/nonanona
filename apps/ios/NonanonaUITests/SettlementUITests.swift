@@ -659,7 +659,7 @@ final class SettlementUITests: XCTestCase {
   private func replaceText(_ field: XCUIElement, _ text: String) {
     // 열린 키보드와 그 위로 올라온 하단 막대가 목록 가운데를 덮어, 목록을 넘기는 스와이프가 목록에 닿지 않는다.
     dismissKeyboard()
-    scrollTo(field).tap()
+    tapAtTextEnd(scrollTo(field))
     let current = field.value as? String ?? ""
     let placeholder = field.placeholderValue ?? ""
     if !current.isEmpty && current != placeholder {

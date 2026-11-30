@@ -353,7 +353,7 @@ final class ReceiptReviewUITests: XCTestCase {
 
   private func replaceText(_ field: XCUIElement, _ text: String) {
     dismissKeyboard()
-    scrollTo(field).tap()
+    tapAtTextEnd(scrollTo(field))
     let current = field.value as? String ?? ""
     let placeholder = field.placeholderValue ?? ""
     if !current.isEmpty && current != placeholder {

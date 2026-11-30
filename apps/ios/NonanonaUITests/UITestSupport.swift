@@ -46,6 +46,26 @@ extension XCTestCase {
     XCTAssertTrue(nonanona.staticTexts["여행방에 초대받았어요"].waitForExistence(timeout: 15))
   }
 
+  /// 상단 막대와 하단 막대(`BottomBar`)에 가리지 않았는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데,
+  /// 그 자리를 누르면 막대가 눌린다(위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 막대의 단추가 눌린다).
+  /// 하단 막대는 그 안의 단추·안내로 찾는다. 막대 안의 요소 자신은 그대로 누를 수 있다.
+  func isClearOfBars(_ element: XCUIElement) -> Bool {
+    guard element.exists, element.isHittable else { return false }
+    let frame = element.frame
+    let nav = nonanona.navigationBars.firstMatch
+    if nav.exists, frame.minY < nav.frame.maxY { return false }
+    let bar = ["pick-photos", "open-settlement", "items-apply", "items-propose", "items-problem"]
+      .map { nonanona.descendants(matching: .any)[$0] }.filter(\.exists)
+    if bar.contains(where: { $0.frame == frame }) { return true }
+    return bar.allSatisfy { frame.maxY <= $0.frame.minY - 4 }
+  }
+
+  /// 글자 칸의 오른쪽 끝을 눌러 커서를 글자 끝에 둔다. 금액 칸은 오른쪽 정렬이라, 가운데를 누르면 커서가 글자 앞에 가서
+  /// 지우기가 아무것도 지우지 못한다.
+  func tapAtTextEnd(_ field: XCUIElement) {
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+  }
+
   func failureText(contains text: String) -> XCUIElement {
     nonanona.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
   }

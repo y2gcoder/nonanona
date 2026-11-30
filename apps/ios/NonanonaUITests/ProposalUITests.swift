@@ -226,7 +226,7 @@ final class ProposalUITests: XCTestCase {
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
     for direction in Array(repeating: true, count: 12) + Array(repeating: false, count: 24) {
-      if element.exists && element.isHittable { return element }
+      if isClearOfBars(element) { return element }
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
         continue
@@ -237,7 +237,7 @@ final class ProposalUITests: XCTestCase {
       if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(element.exists && element.isHittable, "\(element) not reachable")
+    XCTAssertTrue(isClearOfBars(element), "\(element) not reachable: \(element.frame)")
     return element
   }
 

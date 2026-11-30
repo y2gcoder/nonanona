@@ -7,7 +7,7 @@ struct ActionButtonStyle: ButtonStyle {
     /// 화면당 하나, 하단 고정 막대 안 전체 너비.
     case primary
     case secondary
-    /// 바탕 없는 `ink` 글자. "가림 영역 더하기", "확인함".
+    /// 바탕 없는 `ink` 글자. "가림 영역 더하기", "확인함". 지우는 동작(`role: .destructive`)은 `error` 글자.
     case text
   }
 
@@ -33,7 +33,9 @@ struct ActionButtonStyle: ButtonStyle {
     case .text:
       configuration.label
         .textRole(.bodyStrong)
-        .foregroundStyle(isEnabled ? Palette.ink : Palette.contentSecondary)
+        .foregroundStyle(
+          isEnabled ? (configuration.role == .destructive ? Palette.error : Palette.ink) : Palette.contentSecondary
+        )
         .frame(minWidth: Size.touchMin, minHeight: Size.touchMin)
         .contentShape(.rect)
         .opacity(configuration.isPressed ? 0.6 : 1)

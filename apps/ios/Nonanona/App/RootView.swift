@@ -261,7 +261,7 @@ private struct ItemSplitDestination: View {
           ? ItemProposalPanel(
             basis: basis, remainderChoice: model.proposalRemainder(split)?.value,
             request: model.proposalRequest(split), sent: expense?.shareProposal,
-            sendState: rooms.proposalState[split.expense],
+            sendState: rooms.proposalStatus(split.expense, current: model.proposalRequest(split)),
             consentChanged: rooms.proposalConsentChanged.contains(split.expense)) : nil,
         canRetranslate: model.retranslation.translate != nil,
         retranslationReady: model.retranslation.canBegin(split.receipt),

@@ -887,7 +887,7 @@ final class AppModel {
     else { return }
     Task {
       await loadItemPlan(receipt, with: processor)
-      rooms.clearProposalState(target)
+      rooms.proposalScreenOpened(target)
       proposalSplit = ItemSplitTarget(expense: target, receipt: receipt, purpose: .proposal)
       await retranslation.restore(receipt)
       await checkTranslation(receipt)

@@ -46,6 +46,13 @@ struct ProposalOperation: Equatable, Sendable {
   let requestID: UUID
 }
 
+/// 올린 사람의 제안 보내기 한 번. 같은 요청 키로 다시 보내도(불확실한 재시도) 보내기마다 `id`가 다르다.
+struct ProposalAttempt: Equatable {
+  let id = UUID()
+  let operation: ProposalOperation
+  var state: ProposalSendState
+}
+
 struct SubmittedProposal: Equatable, Sendable {
   let proposalID: String
   let replayed: Bool

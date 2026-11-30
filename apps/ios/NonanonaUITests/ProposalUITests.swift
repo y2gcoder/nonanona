@@ -47,6 +47,7 @@ final class ProposalUITests: XCTestCase {
 
   /// 장부에서 제안 화면을 열고 품목마다 낼 사람을 고른다. 남은 원은 고르기 전에는 보낼 수 없고, 고른 사람(`P_REMAINDER`)에게만 간다.
   /// 확인 창에서 보낼 값을 보고 보낸 뒤, 같은 내용을 다시 동의해 한 번 더 보낸다(새 보내기 → 새 행, 가장 최근은 같은 값).
+  /// 보내는 중·보내지 못함·보냄은 목록이 어디에 있든 단추 바로 위 막대에서 보인다(`send`).
   func testU3_ProposeWithExplicitRemainder() throws {
     openProposal()
     XCTAssertTrue(app.staticTexts["items-privacy"].label.contains("방장에게는 사람마다 부담 금액(원)만"))
@@ -74,8 +75,19 @@ final class ProposalUITests: XCTestCase {
     waitFor(timeout: 5) { preview.exists }
     XCTAssertEqual(scrollTo(preview).label, env["P_PREVIEW"])
     snapshot("ios-proposal-ready")
-    send()
-    // 같은 내용을 다시 동의해 보낸다(새 보내기). 불확실한 재시도의 같은 키는 단위 시험이 본다.
+    send(firstAttemptDropped: env["P_FAULT"] == "1")
+    snapshot("ios-proposal-sent-now")
+    // 보낸 뒤 값을 바꾸면 "보냈어요"는 지난 값의 결과라 사라지고, 되돌리면 그 값을 보낸 결과가 다시 보인다.
+    let other = app.buttons.matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'items-remainder-' AND NOT (label BEGINSWITH %@)", env["P_REMAINDER"] ?? "?")
+    ).firstMatch
+    scrollTo(other).tap()
+    waitFor(timeout: 5) { !self.app.staticTexts["items-proposal-sent"].exists }
+    scrollTo(choice).tap()
+    waitFor(timeout: 5) { self.app.staticTexts["items-proposal-sent"].exists }
+    XCTAssertEqual(scrollTo(preview).label, env["P_PREVIEW"])
+    // 같은 내용을 다시 동의해 보낸다(새 보내기). 불확실한 재시도의 같은 키는 단위 시험과 스크립트(P_FAULT)가 본다.
     send()
     XCTAssertEqual(scrollTo(app.staticTexts["items-proposal-state"]).label, "보낸 제안: 방장 확인을 기다려요.")
     snapshot("ios-proposal-sent")
@@ -134,16 +146,53 @@ final class ProposalUITests: XCTestCase {
 
   // MARK: - 도우미
 
-  private func send() {
-    scrollTo(app.buttons["items-propose"]).tap()
+  /// 막대의 단추로 동의 창을 열고 보낸다. 결과(보냄, 보내지 못함)는 단추 바로 위 막대 안내로 보여야 한다.
+  /// `P_FAULT=1`이면 스크립트의 기록 프록시가 첫 보내기를 늦게(8초) 서버에 넘기고 응답 없이 연결을 끊는다(느린 연결 뒤 끊김):
+  /// 보내는 동안 단추는 "보내는 중…"으로 막혀 다시 눌러도, 화면을 닫았다 다시 열어 눌러도 또 보내지 않는다. 끊긴 뒤 실패 문장이
+  /// 보이고, 다시 보내면 같은 요청 키로 보낸다(스크립트가 키를 본다).
+  private func send(firstAttemptDropped: Bool = false) {
+    let button = scrollTo(app.buttons["items-propose"])
+    consentAndSend(button)
+    if firstAttemptDropped {
+      waitFor(timeout: 5) { button.label == "보내는 중…" }
+      XCTAssertFalse(button.isEnabled)
+      snapshot("ios-proposal-sending")
+      button.tap()
+      XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1.5), "보내는 중에는 다시 눌러도 동의 창이 뜨지 않는다")
+      // 보내는 중에 화면을 닫았다 다시 열어도 그 보내기는 남는다. 단추는 여전히 막혀 같은 지출을 또 보내지 않는다.
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(app.descendants(matching: .any)["room-screen"].waitForExistence(timeout: 10))
+      scrollTo(app.buttons["propose-items-1"]).tap()
+      XCTAssertTrue(app.descendants(matching: .any)["item-split-screen"].waitForExistence(timeout: 15))
+      let reopened = scrollTo(app.buttons["items-propose"])
+      XCTAssertEqual(reopened.label, "보내는 중…", "다시 연 화면도 보내는 중인 보내기를 안다")
+      XCTAssertFalse(reopened.isEnabled)
+      reopened.tap()
+      XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1.5), "다시 연 화면에서 눌러도 또 보내지 않는다")
+      snapshot("ios-proposal-sending-reopened")
+      let failed = app.staticTexts["items-proposal-failed"]
+      waitFor(timeout: 30) { failed.exists }
+      XCTAssertTrue(isClearOfBars(failed), "실패가 단추 바로 위에 보인다: \(failed.frame) in \(visibleArea())")
+      XCTAssertEqual(failed.label, "인터넷에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.")
+      XCTAssertEqual(button.label, "방장에게 제안 보내기")
+      XCTAssertTrue(button.isEnabled)
+      snapshot("ios-proposal-failed")
+      consentAndSend(button)
+    }
+    let sent = app.staticTexts["items-proposal-sent"]
+    waitFor(timeout: 20) { sent.exists }
+    XCTAssertTrue(isClearOfBars(sent), "보낸 결과가 단추 바로 위에 보인다: \(sent.frame) in \(visibleArea())")
+    XCTAssertFalse(app.staticTexts["items-proposal-failed"].exists)
+  }
+
+  private func consentAndSend(_ button: XCUIElement) {
+    button.tap()
     let alert = app.alerts["방장에게 제안을 보낼까요?"]
     XCTAssertTrue(alert.waitForExistence(timeout: 10))
     let body = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
     XCTAssertTrue(body.contains("품목 이름·품목 금액·영수증 글자는 보내지 않아요"), body)
     XCTAssertTrue(body.contains(env["P_CONSENT"] ?? "?"), body)
     alert.buttons["보내기"].firstMatch.tap()
-    let sent = app.staticTexts["items-proposal-sent"]
-    waitFor(timeout: 20) { sent.exists }
   }
 
   private func openProposal() {
@@ -225,19 +274,23 @@ final class ProposalUITests: XCTestCase {
 
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    for direction in Array(repeating: true, count: 12) + Array(repeating: false, count: 24) {
-      if element.exists && element.isHittable { return element }
+    let ids = ["item-split-screen", "expense-review-screen"]
+    for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
+      let list = self.list(containing: element, preferring: ids)
+      if isClearOfBars(element, in: list) { return element }
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
         continue
       }
-      let list =
-        ["item-split-screen", "expense-review-screen"].lazy
-        .map { self.app.collectionViews[$0] }.first { $0.exists } ?? app.collectionViews.firstMatch
-      if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      if !drag(toward: element, in: list) {
+        scrollStep(list, up: direction)
+      }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(element.exists && element.isHittable, "\(element) not reachable")
+    let list = self.list(containing: element, preferring: ids)
+    XCTAssertTrue(
+      isClearOfBars(element, in: list),
+      "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
     return element
   }
 

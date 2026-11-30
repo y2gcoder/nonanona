@@ -10,6 +10,8 @@ struct InputFrame<Content: View>: View {
   var isActive = false
   /// 좁은 통화 칸은 12.
   var horizontalPadding = Spacing.m
+  /// 오류 문장의 접근성 식별자.
+  var errorID: String?
   @ViewBuilder var content: Content
 
   var body: some View {
@@ -24,7 +26,7 @@ struct InputFrame<Content: View>: View {
           RoundedRectangle(cornerRadius: Radius.radiusM).strokeBorder(border.color, lineWidth: InputBorder.width)
         }
       if let error {
-        Text(error).textRole(.supporting).foregroundStyle(Palette.error)
+        Text(error).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(errorID ?? "")
       }
     }
   }
@@ -64,17 +66,22 @@ struct InputField: View {
   var kind = Kind.text
   /// 무엇이 틀렸는지와 예시: "예: 2026-11-03 또는 20261103".
   var error: String?
+  /// 종류가 정하는 키보드 대신 쓸 것(정수만 받는 금액, 부호가 있는 조정 금액, 날짜).
+  var keyboard: UIKeyboardType?
+  /// 글자 칸의 접근성 식별자. 오류 문장은 뒤에 `-problem`을 붙인다.
+  var id: String?
 
   @FocusState private var focused: Bool
 
   var body: some View {
-    InputFrame(label: label, error: error, isActive: focused) {
+    InputFrame(label: label, error: error, isActive: focused, errorID: id.map { "\($0)-problem" }) {
       TextField(label, text: $text)
         .font(kind == .amount ? TextRole.rowTitle.font.monospacedDigit() : TextRole.rowTitle.font)
         .foregroundStyle(Palette.content)
         .multilineTextAlignment(kind == .amount ? .trailing : .leading)
-        .keyboardType(kind == .amount ? .decimalPad : .default)
+        .keyboardType(keyboard ?? (kind == .amount ? .decimalPad : .default))
         .focused($focused)
+        .accessibilityIdentifier(id ?? "")
         .frame(maxHeight: .infinity)
         .contentShape(.rect)
         .onTapGesture { focused = true }
@@ -134,6 +141,7 @@ struct CurrencyInputField: View {
   @Binding var code: String
   let codes: [String]
   var error: String?
+  var id: String?
 
   var body: some View {
     InputFrame(label: label, error: error, horizontalPadding: 12) {
@@ -155,6 +163,7 @@ struct CurrencyInputField: View {
       }
       .accessibilityLabel(label)
       .accessibilityValue(code)
+      .accessibilityIdentifier(id ?? "")
     }
   }
 }

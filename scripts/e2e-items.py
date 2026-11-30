@@ -4,8 +4,9 @@
 가상 방장(다라)이 가상 품목 영수증 2장(apps/fixtures/items)을 공유·확인하고 정산 여행방(가상 후쿠오카 정산)에 사본을 올린다.
 i01(3,500엔, 공유 셋·한 사람 둘): 실제 기기 번역 제공자 상태를 기록 → 미리보기 대역(정해 둔 사전, 실제 번역 아님)으로
 직접 적은 이름은 그대로 두고 첫 실패 뒤 다시 번역 → 31,500원은 나눠떨어지지 않아 남은 1원을 보임 → 채우기(서버에 아무것도 안 감)
-→ 방장이 남은 1원을 정해 포함. i02(699엔, 외세·할인): 품목 합 698엔은 저절로 나누지 않음 → 조정 줄(할인 -50·세금 51)을
-더하면 6,990원이 정확히 나뉨 → 앱 SIGKILL → 다시 열어도 계획이 남음 → 채우고 포함. 단계마다 서버의 지출·몫을 확인하고,
+→ 방장이 남은 1원을 정해 포함. i02(699엔, 외세·할인): iOS는 가장 큰 글자(AX5)·가로에서 긴 이름을 적고(키보드가 뜬 동안
+하단 막대가 내려감, 막대 안내는 짧은 문장, 이름이 든 문제 전문은 목록) → 품목 합 698엔은 저절로 나누지 않음 → 조정 줄(할인
+-50·세금 51)을 더하면 6,990원이 정확히 나뉨 → 앱 SIGKILL → 다시 열어도 계획이 남음 → 채우고 포함. 단계마다 서버의 지출·몫을 확인하고,
 끝에 서버 DB 전체(pg_dump 데이터)와 저장소 객체 이름에 품목 이름·번역 이름·조정 줄 이름이 없는지 확인한다.
 
 사전 조건: mise run local:up. iOS는 부팅한 시뮬레이터, Android는 실행 중인 에뮬레이터 하나(adb 기기 하나).
@@ -43,7 +44,9 @@ LOG = []
 FORBIDDEN = ["枝豆", "鶏の唐揚げ", "生ビール", "ウーロン茶", "だし巻き", "おにぎり", "緑茶ボトル", "サンドイッチ",
              "풋콩", "닭튀김", "생맥주", "우롱차", "달걀말이", "(미리보기)", "소비세", "할인",
              # Android 화면 자판 도우미는 한글을 칠 수 없어 Android 단계는 이 ASCII 이름을 쓴다.
-             "edamame-user", "disc-adj", "tax-adj"]
+             "edamame-user", "disc-adj", "tax-adj",
+             # iOS가 가장 큰 글자에서 적는 긴 이름(ItemSplitUITests.longName의 한 조각).
+             "가상긴품목이름"]
 
 if PLATFORM == "android":
     sys.argv = [sys.argv[0], str(APK), str(OUT)]
@@ -151,6 +154,12 @@ def ios_launch(translation=""):
     log(f"iOS launch (item translation: {translation or 'Apple Translation'})")
 
 
+def ios_content_size(size):
+    run(["xcrun", "simctl", "ui", UDID, "content_size", size])
+    log(f"iOS content size {size}")
+    time.sleep(1)
+
+
 def ios_kill():
     out = subprocess.run(["xcrun", "simctl", "spawn", UDID, "launchctl", "list"], capture_output=True, text=True).stdout
     pid = next((ln.split()[0] for ln in out.splitlines() if "UIKitApplication:app.nonanona[" in ln and ln.split()[0].isdigit()), None)
@@ -210,11 +219,19 @@ def ios_main():
     server("filled-not-sent", expect_pending_no_shares)
     ios_test("testI4_HostDecidesRemainderAndIncludes")
     server("i01-included", expect_i01_included)
+    # i02는 보통 글자에서 연 뒤 가장 큰 글자(AX5)·가로에서 고치고 채운다(긴 이름, 키보드와 하단 막대).
+    ios_test("testI5a_OpenI02")
+    ios_content_size("accessibility-extra-extra-extra-large")
     ios_test("testI5_AdjustmentsMakeExactThenStop")
+    ios_content_size("large")
     server("i02-planned-not-sent", lambda by: assert_pending(by[699]))
     ios_kill()
     ios_launch("preview")
-    ios_test("testI6_ReopenKeepsPlanApplyAndInclude")
+    ios_test("testI6a_ReopenI02")
+    ios_content_size("accessibility-extra-extra-extra-large")
+    ios_test("testI6_ReopenKeepsPlanAndApply")
+    ios_content_size("large")
+    ios_test("testI6b_Include")
     server("i02-included", expect_i02_included)
     device_plans_ios()
 

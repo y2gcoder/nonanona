@@ -113,8 +113,10 @@ final class RoomModel {
 
   func isSaving(_ target: ExpenseTarget) -> Bool { inFlight[target] != nil || keeping.contains(target) }
 
-  /// 올린 사람의 품목 나누기 제안 보내기 상태(지출마다).
-  private(set) var proposalState: [ExpenseTarget: ProposalSendState] = [:]
+  /// 올린 사람의 마지막 품목 나누기 제안 보내기(지출마다). 화면 생명주기와 따로 남는다: 화면을 닫았다 다시 열어도 보내는
+  /// 중이면 같은 지출을 다시 보내지 않고, 응답은 그 보내기에만 붙는다.
+  private(set) var proposalAttempts: [ExpenseTarget: ProposalAttempt] = [:]
+  var proposalState: [ExpenseTarget: ProposalSendState] { proposalAttempts.mapValues(\.state) }
   /// 응답이 불확실하게 끝난 보내기(지출마다). 같은 요청을 다시 보낼 때만 그 요청 키를 다시 쓴다.
   private var pendingProposals: [ExpenseTarget: ProposalOperation] = [:]
   /// 열린 동의 창(연 순간 고정한 보낼 값). 배치가 바뀌어도 남도록 모델에 둔다.
@@ -396,22 +398,32 @@ final class RoomModel {
   /// 올린 사람이 동의한 제안을 보낸다. 서버로 가는 값은 `ShareProposalRequest`와 요청 키뿐이다(품목 정보 없음).
   /// 요청 키는 동의한 보내기마다 새로 만든다. 응답이 불확실하게 끝난(연결·일시 장애·알 수 없음) 같은 요청을 다시 보낼 때만 그
   /// 키를 다시 쓴다. 재시도한 제안이 이미 가장 최근이 아니면(latest=false) 보냈다고 보이지 않는다.
+  /// 이 지출의 보내기가 아직 끝나지 않았으면(화면을 다시 열었어도) 보내지 않는다.
   /// 보낸 뒤나 지출·고시값이 바뀌어 거절되면 장부를 새로 불러온다(장부의 제안 상태와 새 기준을 보인다).
   func propose(_ request: ShareProposalRequest, target: ExpenseTarget) async {
-    if proposalState[target] == .sending { return }
+    if proposalAttempts[target]?.state == .sending { return }
     let operation =
       pendingProposals[target].flatMap { $0.request == request ? $0 : nil }
       ?? ProposalOperation(request: request, requestID: UUID())
+    let attempt = ProposalAttempt(operation: operation, state: .sending)
     pendingProposals[target] = operation
-    proposalState[target] = .sending
+    proposalAttempts[target] = attempt
+    let result: Result<SubmittedProposal, SettlementFailure>
     do {
-      let sent = try await settlement.propose(operation, in: target.tripID)
-      pendingProposals[target] = nil
-      proposalState[target] = sent.replayed && !sent.latest ? .failed(.stale) : .sent(replayed: sent.replayed)
-      await loadLedger(target.tripID)
+      result = .success(try await settlement.propose(operation, in: target.tripID))
     } catch {
-      let failure = await settlementFailure(error)
-      proposalState[target] = .failed(failure)
+      result = .failure(await settlementFailure(error))
+    }
+    // 이 지출의 자리를 다른 보내기가 가져갔으면 그 보내기의 결과와 재시도 키를 덮지 않는다.
+    guard proposalAttempts[target]?.id == attempt.id else { return }
+    switch result {
+    case .success(let sent):
+      pendingProposals[target] = nil
+      proposalAttempts[target]?.state =
+        sent.replayed && !sent.latest ? .failed(.stale) : .sent(replayed: sent.replayed)
+      await loadLedger(target.tripID)
+    case .failure(let failure):
+      proposalAttempts[target]?.state = .failed(failure)
       switch failure {
       case .network, .unavailable, .unknown:
         // 서버가 받았는지 모른다. 같은 요청을 다시 보내면 같은 키를 쓴다.
@@ -426,7 +438,19 @@ final class RoomModel {
     }
   }
 
-  func clearProposalState(_ target: ExpenseTarget) { proposalState[target] = nil }
+  /// 제안 화면을 (다시) 열었다. 지난 방문의 보내지 못함 안내만 지운다. 보내는 중인 보내기, 보낸 결과(그 값일 때만 보인다),
+  /// 불확실한 보내기의 재시도 키는 화면과 상관없이 남는다.
+  func proposalScreenOpened(_ target: ExpenseTarget) {
+    if case .failed? = proposalAttempts[target]?.state { proposalAttempts[target] = nil }
+  }
+
+  /// 지금 보낼 값(`current`)에 대해 보일 보내기 상태. 보내는 중과 보내지 못함은 마지막 보내기의 상태라 그대로 보이고,
+  /// 보냄은 그 값을 보낸 때만 보인다(보낸 뒤 사람·금액을 바꾸면 새 값은 아직 보내지 않았다. 보낼 값이 없어도 붙이지 않는다).
+  func proposalStatus(_ target: ExpenseTarget, current: ShareProposalRequest?) -> ProposalSendState? {
+    guard let attempt = proposalAttempts[target] else { return nil }
+    if case .sent = attempt.state, attempt.operation.request != current { return nil }
+    return attempt.state
+  }
 
   /// 방장: 올린 사람의 지금 제안을 검토의 "직접 나누기"에 채운다. 서버에는 보내지 않는다(결제자를 고르고 "포함하기"를 눌러야 간다).
   @discardableResult

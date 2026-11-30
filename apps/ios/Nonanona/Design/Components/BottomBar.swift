@@ -4,6 +4,8 @@ import SwiftUI
 /// 버튼은 쓰는 쪽이 `Button`으로 넘기고 막대가 주 버튼 모양을 입힌다. 누를 수 없으면 버튼에 `.disabled(true)`를 건다.
 /// `safeAreaInset`으로 붙여 스크롤 목록 끝이 막대 높이만큼 저절로 비고, 바탕은 홈 표시 막대 자리까지 내려간다.
 struct BottomBar<Note: View, Action: View>: View {
+  /// false면 화면이 목록 끝 행으로 둔 막대다(`BottomBarPlacement`). 그림자가 없다.
+  var pinned = true
   @ViewBuilder var note: Note
   @ViewBuilder var action: Action
 
@@ -16,10 +18,22 @@ struct BottomBar<Note: View, Action: View>: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       Palette.container
-        .shadow(color: Elevation.sheetColor, radius: Elevation.sheetRadius, y: Elevation.sheetY)
+        .shadow(color: pinned ? Elevation.sheetColor : .clear, radius: Elevation.sheetRadius, y: Elevation.sheetY)
         .ignoresSafeArea(edges: .bottom)
     }
+    // 막대 묶음. 안의 안내·단추는 각자 읽히고 묶음 자체는 읽지 않는다. UI 테스트가 막대의 실제 프레임을 읽는다.
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier(pinned ? "bottom-bar" : "bottom-bar-inline")
   }
+}
+
+/// 하단 막대를 화면 아래에 고정할지, 목록 끝 행으로 둘지. 가로 휴대폰(높이 compact)에서는 고정한 막대가 화면 높이의 3분의 1
+/// (접근성 글자 크기면 절반 넘게)을 덮고, 키보드가 뜨면 고치는 칸이 키보드와 막대 사이에 갇혀 보이지 않았다(보통 글자 가로의
+/// 금액 칸). 그때는 화면이 막대를 목록 끝에 두어 다른 행처럼 넘겨서 닿게 한다.
+struct BottomBarPlacement: DynamicProperty {
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+  var inline: Bool { verticalSizeClass == .compact }
 }
 
 extension BottomBar where Note == BottomBarNote {
@@ -34,6 +48,7 @@ struct BottomBarNote: View {
   var body: some View {
     if let text {
       Text(text).textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        .accessibilityIdentifier("bottom-bar-note")
     }
   }
 }

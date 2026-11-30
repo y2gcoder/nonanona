@@ -119,39 +119,77 @@ final class ItemSplitUITests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any)["room-screen"].waitForExistence(timeout: 15))
   }
 
-  /// i02(699엔, 외세·할인): 품목 합 698엔은 저절로 나누지 않는다. 방장이 할인(-50, 다라)·세금(51, 둘) 조정 줄을 더하면
-  /// 6,990원이 3,345 / 3,645원으로 정확히 나뉜다. 채우지 않고 멈춘다(스크립트가 앱을 죽이고 다시 연다).
-  func testI5_AdjustmentsMakeExactThenStop() throws {
+  /// i02(699엔)를 보통 글자에서 연다. 다음 단계는 스크립트가 가장 큰 글자(AX5)로 바꾼 뒤 이 화면에서 이어 간다.
+  func testI5a_OpenI02() throws {
     app.activate()
     openItemSplit(amount: "699 JPY", krw: "6990")
+    // 보통 글자·가로: 금액 칸을 누르면 자판과 "완료" 줄이 다 뜬 뒤 그 칸 전체가 그 위에 보인다(값은 바꾸지 않는다).
+    rotate(.landscapeLeft)
+    let amount = scrollTo(app.textFields["item-ocr-6-amount"])
+    tapAtTextEnd(amount)
+    expectFocusedFieldVisible(amount, "normal-landscape-ocr-6-amount")
+    snapshot("ios-items-landscape-amount-keyboard")
+    dismissKeyboard()
+    rotate(.portrait)
+  }
+
+  /// i02(699엔, 외세·할인)를 가장 큰 글자(AX5)·가로에서 고친다. 막대는 화면을 덮지 않게 목록 끝에 있고, 막대 안내는 짧은
+  /// 문장이며 이름이 든 문제 전문은 목록에 있다. 키보드로 긴 이름을 적고, 사람을 고르고, 조정 줄을 더한다. 품목 합 698엔은
+  /// 저절로 나누지 않는다. 할인(-50, 다라)·세금(51, 둘) 조정 줄을 더하면 6,990원이 3,345 / 3,645원으로 정확히 나뉜다. 채우지 않고 멈춘다.
+  func testI5_AdjustmentsMakeExactThenStop() throws {
+    app.activate()
+    XCTAssertTrue(app.collectionViews["item-split-screen"].waitForExistence(timeout: 10))
+    rotate(.landscapeLeft)
+    replaceText(app.textFields["item-ocr-2-name"], Self.longName)
+    expectFocusedFieldVisible(app.textFields["item-ocr-2-name"], "ax5-landscape-ocr-2-name")
+    snapshot("ios-items-landscape-keyboard")
+    dismissKeyboard()
+    XCTAssertEqual(scrollTo(app.staticTexts["items-bar-note"]).label, "채우려면 위에서 표시한 문제를 고쳐 주세요.")
+    XCTAssertFalse(scrollTo(app.buttons["items-apply"]).isEnabled)
+    XCTAssertEqual(scrollTo(app.staticTexts["items-problem"]).label, "'\(Self.longName)'을(를) 낼 사람을 골라 주세요.")
+    snapshot("ios-items-landscape-largest-problem")
     person("ocr-2", "다라")
     person("ocr-4", "가나")
     person("ocr-6", "가나")
     person("ocr-6", "다라")
     XCTAssertEqual(scrollTo(app.staticTexts["items-problem"]).label, "줄 합계가 영수증 합계와 1 JPY 달라요. 저절로 나누지 않아요.")
-    XCTAssertTrue(app.staticTexts["items-difference"].exists)
-    XCTAssertTrue(app.descendants(matching: .any)["items-summary-ocr-8"].exists, "할인 줄은 요약에만 있다")
+    XCTAssertTrue(scrollTo(app.staticTexts["items-difference"]).exists)
+    XCTAssertTrue(scrollTo(app.descendants(matching: .any)["items-summary-ocr-8"]).exists, "할인 줄은 요약에만 있다")
     snapshot("ios-items-mismatch")
     scrollTo(app.buttons["items-add-adjustment"]).tap()
     replaceText(app.textFields["item-manual-1-name"], "할인")
     replaceText(app.textFields["item-manual-1-amount"], "-50")
+    expectFocusedFieldVisible(app.textFields["item-manual-1-amount"], "ax5-landscape-manual-1-amount")
+    snapshot("ios-items-landscape-amount-keyboard-ax5")
     person("manual-1", "다라")
     scrollTo(app.buttons["items-add-adjustment"]).tap()
     replaceText(app.textFields["item-manual-2-name"], "소비세")
     replaceText(app.textFields["item-manual-2-amount"], "51")
+    expectFocusedFieldVisible(app.textFields["item-manual-2-amount"], "ax5-landscape-manual-2-amount")
     dismissKeyboard()
     person("manual-2", "가나")
     person("manual-2", "다라")
     XCTAssertTrue(shareRow(containing: "3,345원").exists)
     XCTAssertTrue(shareRow(containing: "3,645원").exists)
     XCTAssertFalse(app.staticTexts["items-remainder"].exists)
+    XCTAssertTrue(scrollTo(app.buttons["items-apply"]).isEnabled)
+    XCTAssertFalse(app.staticTexts["items-bar-note"].exists, "채울 수 있으면 막대 안내가 없다")
     snapshot("ios-items-exact")
+    rotate(.portrait)
   }
 
-  /// 앱을 죽였다 다시 연 뒤: 검토 입력(원화·결제자)은 다시 적지만 품목 계획(이름·조정 줄·사람)은 기기에 남아 있다.
-  func testI6_ReopenKeepsPlanApplyAndInclude() throws {
+  /// 앱을 죽였다 다시 연 뒤 i02를 보통 글자에서 연다(검토 입력인 원화·결제자는 다시 적는다).
+  func testI6a_ReopenI02() throws {
     app.activate()
     openItemSplit(amount: "699 JPY", krw: "6990")
+  }
+
+  /// 가장 큰 글자(AX5)·가로: 품목 계획(이름·조정 줄·사람)은 기기에 남아 있고, 막대의 채우기로 지출 검토에 채운다.
+  func testI6_ReopenKeepsPlanAndApply() throws {
+    app.activate()
+    XCTAssertTrue(app.collectionViews["item-split-screen"].waitForExistence(timeout: 10))
+    rotate(.landscapeLeft)
+    XCTAssertEqual(scrollTo(app.textFields["item-ocr-2-name"]).value as? String, Self.longName)
     XCTAssertEqual(scrollTo(app.textFields["item-manual-1-name"]).value as? String, "할인")
     XCTAssertEqual(scrollTo(app.textFields["item-manual-2-amount"]).value as? String, "51")
     XCTAssertTrue(shareRow(containing: "3,345원").exists)
@@ -160,11 +198,59 @@ final class ItemSplitUITests: XCTestCase {
     scrollTo(app.buttons["items-apply"]).tap()
     XCTAssertTrue(app.collectionViews["expense-review-screen"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["review-share-problem"].exists)
+    rotate(.portrait)
+  }
+
+  /// 보통 글자로 돌아와 채운 몫 그대로 포함한다.
+  func testI6b_Include() throws {
+    app.activate()
     scrollTo(app.buttons["review-include"]).tap()
     XCTAssertTrue(app.descendants(matching: .any)["room-screen"].waitForExistence(timeout: 15))
   }
 
   // MARK: - 도우미
+
+  /// 자판과 그 위 "완료" 줄이 다 뜬 뒤 초점 칸 전체가 상단 막대 아래·자판과 "완료" 줄 위에 보이는지. 잰 좌표를 기록으로 남긴다.
+  /// 두 막대 사이가 칸보다 낮으면(가로 AX5: "완료" 줄 윗변 134, 상단 막대 아랫변 78, 칸 57) 칸 위쪽이 상단 막대 바로 아래에
+  /// 있어야 한다(넘겨서 보일 수 있는 가장 많은 부분).
+  private func expectFocusedFieldVisible(_ field: XCUIElement, _ label: String) {
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    var note = ""
+    var visible = false
+    let deadline = Date().addingTimeInterval(5)
+    repeat {
+      let keyboard = app.keyboards.firstMatch.frame
+      let done = app.buttons["keyboard-done"].firstMatch
+      let doneTop = done.exists ? done.frame.minY : keyboard.minY
+      let navBottom = app.navigationBars.firstMatch.frame.maxY
+      let frame = field.frame
+      note =
+        "\(label): field y \(frame.minY)-\(frame.maxY) (h \(frame.height)), nav bottom \(navBottom), "
+        + "keyboard top \(keyboard.minY), done top \(doneTop), window \(app.windows.firstMatch.frame.size)"
+      let room = min(keyboard.minY, doneTop) - navBottom
+      note += ", room \(room)"
+      visible =
+        field.isHittable && frame.minY >= navBottom - 0.5
+        && (frame.height <= room ? frame.maxY <= navBottom + room + 0.5 : frame.minY <= navBottom + 0.5)
+      if !visible { Thread.sleep(forTimeInterval: 0.3) }
+    } while !visible && Date() < deadline
+    let attachment = XCTAttachment(string: note)
+    attachment.name = "focused-\(label)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertTrue(visible, note)
+  }
+
+  /// 막대에 넣으면 막대가 끝없이 커질 만큼 긴 이름(가상).
+  private static let longName = String(repeating: "가상긴품목이름", count: 6)
+
+  private func rotate(_ orientation: UIDeviceOrientation) {
+    XCUIDevice.shared.orientation = orientation
+    waitFor(timeout: 10) {
+      let window = self.app.windows.firstMatch.frame
+      return (window.width > window.height) == orientation.isLandscape
+    }
+  }
 
   private func openItemSplit(amount: String, krw: String) {
     goHome()
@@ -244,37 +330,29 @@ final class ItemSplitUITests: XCTestCase {
 
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    for direction in Array(repeating: true, count: 10) + Array(repeating: false, count: 20) {
-      if isClear(element) { return element }
+    let ids = ["item-split-screen", "expense-review-screen"]
+    for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
+      let list = self.list(containing: element, preferring: ids)
+      if isClearOfBars(element, in: list) { return element }
       // 자판이 목록 아래를 가리면 닫고 다시 본다.
       if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
         app.buttons["keyboard-done"].firstMatch.tap()
         continue
       }
-      let list =
-        ["item-split-screen", "expense-review-screen"].lazy.map { self.app.collectionViews[$0] }.first { $0.exists }
-        ?? app.collectionViews.firstMatch
-      if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      if !drag(toward: element, in: list) {
+        scrollStep(list, up: direction)
+      }
       Thread.sleep(forTimeInterval: 0.8)
     }
-    XCTAssertTrue(isClear(element), "\(element) not reachable: \(element.frame)")
+    let list = self.list(containing: element, preferring: ids)
+    XCTAssertTrue(
+      isClearOfBars(element, in: list),
+      "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
     return element
   }
 
-  /// 상단 막대와 하단 막대에 가리지 않았는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면 막대가 눌린다
-  /// (위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 "사진 고르기"가 눌린다).
-  private func isClear(_ element: XCUIElement) -> Bool {
-    guard element.exists, element.isHittable else { return false }
-    let frame = element.frame
-    let nav = app.navigationBars.firstMatch
-    if nav.exists, frame.minY < nav.frame.maxY { return false }
-    let bars = ["pick-photos", "open-settlement"].map { app.descendants(matching: .any)[$0] }.filter(\.exists)
-    return bars.allSatisfy { frame.maxY <= $0.frame.minY - 4 }
-  }
-
   private func replaceText(_ field: XCUIElement, _ text: String) {
-    // 오른쪽 끝을 눌러 커서를 글자 끝에 둔다(가운데를 누르면 지우기가 앞부분만 지운다).
-    scrollTo(field).coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+    tapAtTextEnd(scrollTo(field))
     let current = field.value as? String ?? ""
     let placeholder = field.placeholderValue ?? ""
     if !current.isEmpty && current != placeholder {

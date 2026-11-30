@@ -44,100 +44,129 @@ struct ReceiptReviewActions {
 }
 
 /// 영수증 한 장의 검토: 기기 안 원본과 가린 사본을 비교하고, 가림(OCR 줄·직접 더한 띠)과 읽은 값을 고친 뒤
-/// "확인하고 다음"으로 확인한다. 읽지 못한 사진은 이 사진만 다시 읽거나 값을 직접 입력한다.
+/// 하단 막대의 "확인하고 다음"으로 확인한다. 읽지 못한 사진은 이 사진만 다시 읽거나 값을 직접 입력한다.
 /// 한 열로만 쌓는다(넓은 창에서는 분할 보기의 상세 열 안에 있고, 열은 시스템이 접힘을 피해 둔다).
 struct ReceiptReviewView: View {
   let content: ReceiptReviewContent
   @Binding var showsMaskedPreview: Bool
   let actions: ReceiptReviewActions
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  private let barPlacement = BottomBarPlacement()
+
   private var item: ProcessingItem { content.item }
 
   var body: some View {
-    List {
-      Section {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-          HStack(spacing: Spacing.s) {
-            StatusLabel(item.reviewStatusText, role: item.reviewStatusRole)
-              .accessibilityIdentifier("review-status")
-            Text("확인 \(content.confirmedCount)/\(content.totalCount)")
-              .textRole(.supporting)
-              .foregroundStyle(.secondary)
-              .accessibilityIdentifier("review-progress")
+    list.revealsFocusedField()
+      .toolbar {
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("완료") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
           }
-          Text(item.reviewGuidance).textRole(.supporting)
-          if item.state == .ready, let proposal = content.proposal, proposal.needsMaskReview != false {
-            Text("가림이 충분한지 확실하지 않아요. 번호가 보이지 않는지 확인해 주세요.")
-              .textRole(.supporting)
-              .accessibilityIdentifier("review-mask-warning")
-          }
+          .accessibilityIdentifier("keyboard-done")
         }
       }
-      imageSection
+      .navigationTitle("사진 \(item.position)")
+      .navigationBarTitleDisplayMode(.inline)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if !barPlacement.inline && hasConfirmBar { confirmBar(pinned: true) }
+      }
+      .task(id: previewKey) {
+        if showsMaskedPreview, item.state == .ready, content.preview == nil { actions.requestPreview() }
+      }
+  }
+
+  private var list: some View {
+    List {
+      statusRows
+      imageRows
       switch item.state {
       case .ready:
-        maskSection
-        fieldsSection(editable: true)
+        band
+        maskRows
+        band
+        fieldRows(editable: true)
       case .failed:
-        failedSection
-        fieldsSection(editable: true)
+        band
+        failedRows
+        band
+        fieldRows(editable: true)
       case .confirmed:
-        fieldsSection(editable: false)
+        band
+        fieldRows(editable: false)
       case .queued, .processing:
         EmptyView()
       }
+      if barPlacement.inline && hasConfirmBar {
+        confirmBar(pinned: false).plainListRow(edgeToEdge: true, vertical: Spacing.s)
+      }
     }
+    .plainDesignList()
     .adaptiveContentMargins()
     // 숫자 자판에는 닫기 키가 없다. 목록을 끌거나 자판 위 "완료"로 닫는다.
     .scrollDismissesKeyboard(.interactively)
-    .toolbar {
-      ToolbarItemGroup(placement: .keyboard) {
-        Spacer()
-        Button("완료") {
-          UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-        .accessibilityIdentifier("keyboard-done")
-      }
-    }
-    .navigationTitle("사진 \(item.position)")
-    .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("review-screen")
-    .safeAreaInset(edge: .bottom) {
-      if item.state == .ready || item.state == .failed { confirmBar }
-    }
-    .task(id: previewKey) {
-      if showsMaskedPreview, item.state == .ready, content.preview == nil { actions.requestPreview() }
-    }
   }
 
   private var previewKey: String {
     "\(showsMaskedPreview)-\(item.state.rawValue)-\(content.preview == nil)-\(content.proposal != nil)"
   }
 
+  private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
+
+  private var statusRows: some View {
+    VStack(alignment: .leading, spacing: Spacing.s) {
+      FlowLayout(spacing: Spacing.s, lineSpacing: Spacing.xs) {
+        StatusLabel(item.reviewStatusText, role: item.reviewStatusRole)
+          .accessibilityIdentifier("review-status")
+        Text("확인 \(content.confirmedCount)/\(content.totalCount)")
+          .textRole(.supporting)
+          .foregroundStyle(Palette.contentSecondary)
+          .accessibilityIdentifier("review-progress")
+      }
+      Text(item.reviewGuidance).textRole(.supporting).foregroundStyle(Palette.content)
+      if item.state == .ready, let proposal = content.proposal, proposal.needsMaskReview != false {
+        Text("가림이 충분한지 확실하지 않아요. 번호가 보이지 않는지 확인해 주세요.")
+          .textRole(.supporting)
+          .foregroundStyle(Palette.attention)
+          .accessibilityIdentifier("review-mask-warning")
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .plainListRow(vertical: Spacing.s)
+  }
+
   // MARK: 사진
 
-  @ViewBuilder private var imageSection: some View {
-    Section {
-      if item.state == .ready {
-        Picker("보기", selection: $showsMaskedPreview) {
-          Text("원본").tag(false)
-          Text("가린 사본").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("review-view-mode")
+  @ViewBuilder private var imageRows: some View {
+    if item.state == .ready {
+      Picker("보기", selection: $showsMaskedPreview) {
+        Text("원본").tag(false)
+        Text("가린 사본").tag(true)
       }
-      Group {
-        if item.state == .confirmed {
-          if let data = content.confirmedArtifact, let image = UIImage(data: data) {
+      .pickerStyle(.segmented)
+      .controlSize(.large)
+      .accessibilityIdentifier("review-view-mode")
+      .plainListRow(vertical: Spacing.s)
+    }
+    Group {
+      if item.state == .confirmed {
+        if let data = content.confirmedArtifact, let image = UIImage(data: data) {
+          photoFrame {
             Image(uiImage: image).resizable().scaledToFit()
               .accessibilityLabel("확인한 가린 사본. 가린 곳의 글자는 읽어 주지 않아요.")
               .accessibilityIdentifier("review-confirmed-artifact")
-          } else {
-            Text("사진 없이 직접 입력했어요. 이 사진은 이 기기에만 있고 여행방에 올라가지 않아요.")
-              .textRole(.supporting)
-              .accessibilityIdentifier("review-manual-note")
           }
-        } else if showsMaskedPreview, item.state == .ready {
+        } else {
+          Text("사진 없이 직접 입력했어요. 이 사진은 이 기기에만 있고 여행방에 올라가지 않아요.")
+            .textRole(.supporting)
+            .foregroundStyle(Palette.contentSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("review-manual-note")
+        }
+      } else if showsMaskedPreview, item.state == .ready {
+        photoFrame {
           if let preview = content.preview, let image = UIImage(data: preview.pngData) {
             Image(uiImage: image).resizable().scaledToFit()
               .accessibilityLabel("가린 사본 미리보기, 가림 \(preview.maskCount)곳. 가린 곳의 글자는 읽어 주지 않아요.")
@@ -145,7 +174,9 @@ struct ReceiptReviewView: View {
           } else {
             ProgressView("가린 사본을 만드는 중").frame(maxWidth: .infinity, minHeight: 120)
           }
-        } else {
+        }
+      } else {
+        photoFrame {
           OriginalPhoto(
             url: content.photoURL, proposal: content.proposal,
             masked: item.state == .ready ? content.review : nil
@@ -160,120 +191,170 @@ struct ReceiptReviewView: View {
           .accessibilityIdentifier("review-original")
         }
       }
-      .frame(maxWidth: .infinity)
-    } footer: {
-      if item.state == .ready {
-        Text("원본과 읽은 글자 전체는 이 기기에만 남아요. 여행방에는 확인한 가린 사본과 날짜·금액·통화·가게만 올라가요.")
-          .textRole(.supporting)
-      }
     }
+    .plainListRow(vertical: Spacing.s)
+    if item.state == .ready {
+      Text("원본과 읽은 글자 전체는 이 기기에만 남아요. 여행방에는 확인한 가린 사본과 날짜·금액·통화·가게만 올라가요.")
+        .textRole(.supporting)
+        .foregroundStyle(Palette.contentSecondary)
+        .plainListRow(vertical: Spacing.xs)
+    }
+  }
+
+  /// 사진을 container 면 안에 둔다. 사진은 둥근 모서리로 자르지 않는다(가린 사본의 귀퉁이까지 보여야 확인할 수 있다).
+  private func photoFrame(@ViewBuilder _ photo: () -> some View) -> some View {
+    photo()
+      .frame(maxWidth: .infinity)
+      .padding(Spacing.m)
+      .background(Palette.container, in: .rect(cornerRadius: Radius.radiusXl))
   }
 
   // MARK: 가림
 
-  @ViewBuilder private var maskSection: some View {
-    Section {
-      Label {
-        Text("자동으로 찾지 못한 정보가 있을 수 있어요. 카드·회원·예약 번호나 전화번호가 보이면 그 줄을 가리거나, 줄이 목록에 없으면 가림 영역을 더해 주세요.")
-          .textRole(.supporting)
-      } icon: {
-        Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+  @ViewBuilder private var maskRows: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Spacing.s) {
+        maskCount
+        Spacer(minLength: Spacing.s)
+        addRegionButton
       }
-      .accessibilityIdentifier("mask-warning")
-      if let lines = content.proposal?.ocr.lines {
-        let suggested = Set(content.proposal?.suggestedMaskLineIDs ?? [])
-        ForEach(lines, id: \.id) { line in
-          Toggle(
-            isOn: Binding(
-              get: { content.review.maskLineIDs.contains(line.id) },
-              set: { _ in actions.edit(.toggleLine(line.id)) })
-          ) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-              Text(line.text).textRole(.body)
-              if suggested.contains(line.id) {
-                Text("자동 제안").textRole(.supporting).foregroundStyle(.secondary)
-              }
+      VStack(alignment: .leading, spacing: 0) {
+        maskCount
+        addRegionButton
+      }
+    }
+    .plainListRow(vertical: Spacing.xs)
+    Label {
+      Text("자동으로 찾지 못한 정보가 있을 수 있어요. 카드·회원·예약 번호나 전화번호가 보이면 그 줄을 가리거나, 줄이 목록에 없으면 가림 영역을 더해 주세요.")
+        .textRole(.supporting)
+        .foregroundStyle(Palette.content)
+    } icon: {
+      Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.attention).accessibilityHidden(true)
+    }
+    .accessibilityIdentifier("mask-warning")
+    .plainListRow(vertical: Spacing.s)
+    ForEach(Array(content.review.regions.enumerated()), id: \.element.id) { index, region in
+      RegionRow(number: index + 1, region: region, edit: actions.edit)
+        .plainListRow(vertical: Spacing.s)
+    }
+    if let lines = content.proposal?.ocr.lines {
+      let suggested = Set(content.proposal?.suggestedMaskLineIDs ?? [])
+      ForEach(lines, id: \.id) { line in
+        Toggle(
+          isOn: Binding(
+            get: { content.review.maskLineIDs.contains(line.id) },
+            set: { _ in actions.edit(.toggleLine(line.id)) })
+        ) {
+          VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(line.text).textRole(.body).foregroundStyle(Palette.content)
+            if suggested.contains(line.id) {
+              Text("자동 제안").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
             }
           }
-          .accessibilityHint("켜면 이 줄을 검은 띠로 가려요")
-          .accessibilityIdentifier("mask-line-\(line.id)")
         }
+        .tint(Palette.ink)
+        .frame(minHeight: Size.touchMin)
+        .accessibilityHint("켜면 이 줄을 검은 띠로 가려요")
+        .accessibilityIdentifier("mask-line-\(line.id)")
+        .plainListRow(vertical: Spacing.xs)
       }
-      ForEach(Array(content.review.regions.enumerated()), id: \.element.id) { index, region in
-        RegionRow(number: index + 1, region: region, edit: actions.edit)
-      }
-      Button {
-        actions.edit(.addRegion)
-      } label: {
-        Label("가림 영역 더하기", systemImage: "plus.rectangle")
-      }
-      .accessibilityIdentifier("mask-add-region")
-    } header: {
-      Text("가림 \(content.review.maskCount)곳").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-        .accessibilityIdentifier("mask-count")
     }
+  }
+
+  private var maskCount: some View {
+    Text("가림 \(content.review.maskCount)곳")
+      .textRole(.rowTitle)
+      .foregroundStyle(Palette.content)
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityIdentifier("mask-count")
+  }
+
+  private var addRegionButton: some View {
+    Button("가림 영역 더하기") { actions.edit(.addRegion) }
+      .buttonStyle(.textAction)
+      .accessibilityIdentifier("mask-add-region")
   }
 
   // MARK: 실패
 
-  @ViewBuilder private var failedSection: some View {
-    Section {
-      Text(item.failureText).textRole(.body)
+  @ViewBuilder private var failedRows: some View {
+    VStack(alignment: .leading, spacing: Spacing.s) {
+      SectionTitle("읽지 못했어요")
+      Text(item.failureText).textRole(.body).foregroundStyle(Palette.content)
       Button("이 사진만 다시 읽기", action: actions.retry)
+        .buttonStyle(.secondaryAction)
         .accessibilityIdentifier("review-retry")
       Text("다시 읽어도 안 되면 아래에 값을 직접 입력해 주세요. 직접 입력한 값만 저장하고, 이 사진은 이 기기에만 남아 여행방에 올라가지 않아요.")
         .textRole(.supporting)
-        .foregroundStyle(.secondary)
-    } header: {
-      Text("읽지 못했어요").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
+        .foregroundStyle(Palette.contentSecondary)
     }
+    .plainListRow(vertical: Spacing.s)
   }
 
   // MARK: 값
 
-  @ViewBuilder private func fieldsSection(editable: Bool) -> some View {
-    Section {
-      if editable {
-        FieldRow(
-          label: "가게", text: content.review.merchant, problem: problem(.merchant), id: "review-merchant",
-          keyboard: .default
-        ) { actions.edit(.merchant($0)) }
-        FieldRow(
-          label: "날짜(예: 2026-11-03 또는 20261103)", text: content.review.date, problem: problem(.date), id: "review-date",
-          keyboard: .numbersAndPunctuation
-        ) { actions.edit(.date($0)) }
-        FieldRow(
-          label: "금액", text: content.review.amount, problem: problem(.amount), id: "review-amount",
-          keyboard: .decimalPad
-        ) { actions.edit(.amount($0)) }
+  @ViewBuilder private func fieldRows(editable: Bool) -> some View {
+    SectionTitle(editable && item.state == .failed ? "직접 입력" : "읽어 낸 값")
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .plainListRow(vertical: Spacing.s)
+    if editable {
+      InputField(
+        label: "가게", text: binding(content.review.merchant, ReviewEdit.merchant), error: problem(.merchant),
+        id: "review-merchant"
+      )
+      .autocorrectionDisabled()
+      .textInputAutocapitalization(.never)
+      .plainListRow(vertical: Spacing.s)
+      InputField(
+        label: "날짜(예: 2026-11-03 또는 20261103)", text: binding(content.review.date, ReviewEdit.date),
+        error: problem(.date), keyboard: .numbersAndPunctuation, id: "review-date"
+      )
+      .autocorrectionDisabled()
+      .textInputAutocapitalization(.never)
+      .plainListRow(vertical: Spacing.s)
+      let layout =
+        dynamicTypeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.m))
+        : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.s))
+      layout {
+        InputField(
+          label: "금액", text: binding(content.review.amount, ReviewEdit.amount), kind: .amount,
+          error: problem(.amount), id: "review-amount"
+        )
+        CurrencyInputField(
+          label: "통화", code: binding(content.review.currency, ReviewEdit.currency),
+          codes: ReviewForm.currencies.map(\.code), id: "review-currency"
+        )
+        .frame(minWidth: 88)
+        .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
+      }
+      .plainListRow(vertical: Spacing.s)
+      VStack(alignment: .leading, spacing: Spacing.m) {
         if content.proposal?.needsTotalReview == true {
           Text("기울어진 사진에서 찾은 합계예요. 원본의 합계와 비교해 주세요.")
-            .textRole(.supporting).foregroundStyle(.secondary)
+            .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
         }
-        Picker(
-          "통화",
-          selection: Binding(get: { content.review.currency }, set: { actions.edit(.currency($0)) })
-        ) {
-          ForEach(ReviewForm.currencies, id: \.code) { Text($0.code).tag($0.code) }
-        }
-        .accessibilityIdentifier("review-currency")
-      } else if let fields = item.confirmed?.fields {
-        LabeledContent("가게", value: fields.merchant ?? "없음")
-        LabeledContent("날짜", value: fields.date)
-        LabeledContent(
-          "금액",
-          value: "\(ReviewForm.amountText(minor: fields.amountMinor, currency: fields.currency)) \(fields.currency)"
+        Text("통화는 영수증에 적힌 통화예요. 원화 금액은 여행방에서 방장이 확인해요.")
+          .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+      }
+      .plainListRow(vertical: Spacing.s)
+    } else if let fields = item.confirmed?.fields {
+      VStack(spacing: 0) {
+        InfoRow(name: "가게", value: fields.merchant ?? "없음")
+        InfoRow(name: "날짜", value: fields.date)
+        InfoRow(
+          name: "금액",
+          value: "\(ReviewForm.amountText(minor: fields.amountMinor, currency: fields.currency)) \(fields.currency)",
+          isAmount: true, showsDivider: false
         )
         .accessibilityIdentifier("review-confirmed-amount")
       }
-    } header: {
-      Text(editable && item.state == .failed ? "직접 입력" : "읽어 낸 값")
-        .textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-    } footer: {
-      if editable {
-        Text("통화는 영수증에 적힌 통화예요. 원화 금액은 여행방에서 방장이 확인해요.").textRole(.supporting)
-      }
+      .plainListRow(vertical: Spacing.xs)
     }
+  }
+
+  private func binding(_ value: String, _ edit: @escaping (String) -> ReviewEdit) -> Binding<String> {
+    Binding(get: { value }, set: { actions.edit(edit($0)) })
   }
 
   private func problem(_ field: FieldProblem) -> String? {
@@ -288,8 +369,10 @@ struct ReceiptReviewView: View {
 
   // MARK: 확인
 
-  private var confirmBar: some View {
-    VStack(spacing: Spacing.s) {
+  private var hasConfirmBar: Bool { item.state == .ready || item.state == .failed }
+
+  private func confirmBar(pinned: Bool) -> some View {
+    BottomBar(pinned: pinned) {
       if content.confirmFailed {
         Text("확인을 저장하지 못했어요. 아직 확인되지 않았고 입력은 그대로예요. 다시 눌러 주세요.")
           .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)
@@ -300,7 +383,7 @@ struct ReceiptReviewView: View {
           Text("입력을 기기에 저장하지 못했어요. 화면의 입력은 그대로예요.")
             .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("review-save-error")
-          Button("다시 저장", action: actions.retrySave).buttonStyle(.bordered)
+          Button("다시 저장", action: actions.retrySave).buttonStyle(.textAction)
             .accessibilityIdentifier("review-save-retry")
         }
       }
@@ -308,16 +391,16 @@ struct ReceiptReviewView: View {
         if !content.problems.isEmpty {
           Text("확인하려면 위에서 표시한 값을 고쳐 주세요.").foregroundStyle(Palette.error)
         } else if item.state == .failed {
-          Text("확인하면 직접 입력한 값만 저장해요.")
+          Text("확인하면 직접 입력한 값만 저장해요.").foregroundStyle(Palette.contentSecondary)
         } else {
-          Text("확인하면 가린 사본을 만들어요. 원본은 이 기기에만 남아요.")
+          Text("확인하면 가린 사본을 만들어요. 원본은 이 기기에만 남아요.").foregroundStyle(Palette.contentSecondary)
         }
       }
       .textRole(.supporting)
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityIdentifier("review-confirm-hint")
+    } action: {
       Button("확인하고 다음", action: actions.confirmAndNext)
-        .buttonStyle(.primaryAction)
         .disabled(!content.problems.isEmpty || content.busy)
         .accessibilityHint(
           content.readyCount > 1 || (content.readyCount == 1 && item.state != .ready)
@@ -325,9 +408,6 @@ struct ReceiptReviewView: View {
         )
         .accessibilityIdentifier("review-confirm-next")
     }
-    .padding(.horizontal, Spacing.m)
-    .padding(.vertical, Spacing.s)
-    .background(.bar)
   }
 }
 
@@ -341,6 +421,7 @@ private struct RegionRow: View {
     VStack(alignment: .leading, spacing: Spacing.s) {
       Text("직접 더한 영역 \(number) · 위에서 \(region.topPercent)–\(region.bottomPercent)%")
         .textRole(.body)
+        .foregroundStyle(Palette.content)
         .accessibilityLabel("직접 더한 영역 \(number)")
         .accessibilityValue("사진 위에서 \(region.topPercent)퍼센트부터 \(region.bottomPercent)퍼센트까지")
         .accessibilityAdjustableAction { direction in
@@ -356,9 +437,8 @@ private struct RegionRow: View {
         VStack(alignment: .leading, spacing: Spacing.s) { buttons }
       }
       // 목록 행 안의 여러 버튼은 스타일이 있어야 각자 눌린다(없으면 한 번 누르면 행의 버튼이 모두 동작해 "삭제"까지 불린다).
-      .buttonStyle(.bordered)
+      .buttonStyle(.secondaryAction)
     }
-    .padding(.vertical, Spacing.xs)
   }
 
   @ViewBuilder private var buttons: some View {
@@ -375,35 +455,9 @@ private struct RegionRow: View {
       .accessibilityLabel("영역 \(number) 좁게")
       .accessibilityIdentifier("region-\(number)-shrink")
     Button("삭제", role: .destructive) { edit(.removeRegion(region.id)) }
+      .buttonStyle(.textAction)
       .accessibilityLabel("영역 \(number) 삭제")
       .accessibilityIdentifier("region-\(number)-remove")
-  }
-}
-
-/// 이름표를 위에 둔 입력 칸. 큰 글자에서도 이름표와 값이 한 줄에 갇히지 않는다.
-private struct FieldRow: View {
-  let label: String
-  let text: String
-  let problem: String?
-  let id: String
-  let keyboard: UIKeyboardType
-  let onChange: (String) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: Spacing.xs) {
-      Text(label).textRole(.supporting).foregroundStyle(.secondary).accessibilityHidden(true)
-      TextField(label, text: Binding(get: { text }, set: { onChange($0) }))
-        .keyboardType(keyboard)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
-        .textFieldStyle(.roundedBorder)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
-      if let problem {
-        Text(problem).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier("\(id)-problem")
-      }
-    }
-    .padding(.vertical, Spacing.xs)
   }
 }
 
@@ -415,7 +469,7 @@ private struct OriginalPhoto: View {
   @State private var image: UIImage?
 
   var body: some View {
-    Color(uiColor: .tertiarySystemFill)
+    Palette.background
       .aspectRatio(aspect, contentMode: .fit)
       .overlay {
         if let image { Image(uiImage: image).resizable().scaledToFit() }

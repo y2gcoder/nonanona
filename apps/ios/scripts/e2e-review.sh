@@ -2,7 +2,7 @@
 # iOS 시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). 사전 조건: mise run local:up
 # 가상 영수증 10장 공유 → 목록에서 읽는 중·대기·확인 필요·읽지 못함 → 읽지 못한 사진만 다시 읽기(입력 유지) → 직접 입력
 # → 값 고쳐 확인하고 다음 → 제안이 놓친 가림을 OCR 줄·가림 영역으로 고치고 미리보기 → 입력 중 SIGKILL → 다시 열어 이어서
-# → 회전(넓은 창)·가장 큰 글자 → 올릴 곳 없음 → 참여 → 최종 확인 전 0건 → 취소 0건 → 구성원 아님 0건 → 올리기 → 반복은 같은 지출
+# → 회전(넓은 창)·가장 큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음 → 참여 → 최종 확인 전 0건 → 취소 0건 → 구성원 아님 0건 → 올리기 → 반복은 같은 지출
 # → 서버가 받은 사본·필드와 기기 디스크를 검사한다.
 # 사용: apps/ios/scripts/e2e-review.sh <simulator-udid> [증거 폴더]
 #   가로가 regular 폭인 기기(iPhone 18 Pro Max 등)는 EXPECT_WIDE_LANDSCAPE=1로 넓은 창(목록 옆 검토 화면)도 확인한다.
@@ -110,6 +110,12 @@ run_test testV7_RecoverAfterRestartAndRotate TEST_RUNNER_TYPED_POSITION="$TYPED_
 xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
 log "content size: accessibility-extra-extra-extra-large"
 run_test testV8_LargestTextStillReachable
+printf 'reviews/\n' > "$FAULTS"
+log "inject storage failure: draft saves (largest text, landscape)"
+run_test testV8b_LargestLandscapeSaveFailure TEST_RUNNER_TYPED_POSITION="$TYPED_POSITION"
+rm -f "$FAULTS"
+run_test testV8c_LargestLandscapeRetryAndCurrency
+inspect saved --position "$TYPED_POSITION" --amount 777 --currency KRW  # 다시 저장한 금액과 바꾼 통화가 기기에 남았다
 xcrun simctl ui "$UDID" content_size large
 
 run_test testV9_NoDestinationThenJoinAndStopAtFinalConfirmation

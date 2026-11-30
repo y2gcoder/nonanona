@@ -160,7 +160,7 @@ dir = "apps/ios"
 run = "scripts/e2e-upload.sh"
 
 [tasks."ios:e2e-review"]
-description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 새 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자 → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
+description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 새 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
 dir = "apps/ios"
 run = "scripts/e2e-review.sh"
 
@@ -222,7 +222,7 @@ description = "기기를 켜기 전에 e2e:settlement·e2e:fx·e2e:fx-correction
 run = "python3 -I scripts/e2e-prebuild.py"
 
 [tasks."e2e:settlement"]
-description = "두 기기 정산 E2E(로컬 Supabase 모드): 부팅한 iOS 시뮬레이터 하나 + 실행 중인 Android 에뮬레이터 하나. 한쪽이 가상 방장, 다른 쪽이 가상 회원으로 올리기·직접 입력 → 검토·보류 → 미리보기 → 오래된 revision 확정 거절 → 확정 → 다시 열어도 같은 확정본. local:up 뒤. 인자: <시뮬레이터 UDID> <방장 기기 ios|android> [증거 폴더]. E2E_PREBUILT=<e2e:prebuild 산출물 폴더>면 빌드하지 않고 그 앱을 설치한다"
+description = "두 기기 정산 E2E(로컬 Supabase 모드): 부팅한 iOS 시뮬레이터 하나 + 실행 중인 Android 에뮬레이터 하나. 한쪽이 가상 방장, 다른 쪽이 가상 회원으로 올리기·직접 입력 → 검토·보류 → 미리보기 → 오래된 revision 확정 거절 → 확정 → 다시 열어도 같은 확정본. local:up 뒤. 인자: <시뮬레이터 UDID> <방장 기기 ios|android|none> [증거 폴더]. none은 Android 없이 iOS 회원 단계(M1~M4)만 본다. E2E_PREBUILT=<e2e:prebuild 산출물 폴더>면 빌드하지 않고 그 앱을 설치한다"
 run = "python3 -I scripts/e2e-settlement.py"
 
 [tasks."e2e:fx"]
@@ -238,7 +238,7 @@ description = "품목별 나누기 E2E(로컬 Supabase 모드, 방장 기기 하
 run = "python3 -I scripts/e2e-items.py"
 
 [tasks."e2e:proposals"]
-description = "두 기기 품목 나누기 제안 E2E(ADR-0011, 로컬 Supabase 모드): 올린 회원이 품목 계획으로 몫을 계산해 남은 원을 직접 고르고 동의해 제안 → 방장이 제안·입력 몫을 보고 채운 뒤 포함 → 기준환율 정정 뒤 stale·다시 보내기 → 확정. 오간 REST/RPC 본문과 서버 DB 전체에 품목 글자 없음. 새 가상 여행방을 만든다(DB를 지우지 않는다). local:up 뒤. 인자: <시뮬레이터 UDID> <올린 회원 기기 ios|android> [증거 폴더]. Android 기기가 여럿이면 ANDROID_SERIAL"
+description = "두 기기 품목 나누기 제안 E2E(ADR-0011, 로컬 Supabase 모드): 올린 회원이 품목 계획으로 몫을 계산해 남은 원을 직접 고르고 동의해 제안 → 방장이 제안·입력 몫을 보고 채운 뒤 포함 → 기준환율 정정 뒤 stale·다시 보내기 → 확정. 오간 REST/RPC 본문과 서버 DB 전체에 품목 글자 없음. 새 가상 여행방을 만든다(DB를 지우지 않는다). local:up 뒤. 인자: <시뮬레이터 UDID> <올린 회원 기기 ios|android|ios-only> [증거 폴더]. ios-only는 Android 없이 iOS 한 대로 회원 첫 제안(U3)과 방장 단계(H1·H2)를 보고, 두 번째 제안은 API로 보낸다. Android 기기가 여럿이면 ANDROID_SERIAL"
 run = "python3 -I scripts/e2e-proposals.py"
 
 [tasks."local:down"]

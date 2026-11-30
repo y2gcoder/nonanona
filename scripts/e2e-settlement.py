@@ -9,7 +9,8 @@
 두 기기: 같은 확정본(확정 번호·송금·제외) → 두 앱을 SIGKILL 뒤 다시 열어도 같음. 단계마다 서버 행을 확인한다.
 
 사전 조건: mise run local:up, 부팅한 iOS 시뮬레이터 하나와 실행 중인 Android 에뮬레이터 하나(adb 기기 하나).
-사용: python3 -I scripts/e2e-settlement.py <iOS 시뮬레이터 UDID> <방장 기기: ios|android> [증거 폴더]
+사용: python3 -I scripts/e2e-settlement.py <iOS 시뮬레이터 UDID> <방장 기기: ios|android|none> [증거 폴더]
+  none: Android 없이 iOS 회원 단계(M1~M4)와 서버의 올린 지출만 본다.
 E2E_PREBUILT=<폴더>면 기기를 켜기 전에 scripts/e2e-prebuild.py로 만든 앱을 설치하고 빌드하지 않는다.
 """
 
@@ -26,7 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UDID, HOST_PLATFORM = sys.argv[1], sys.argv[2]
-assert HOST_PLATFORM in ("ios", "android")
+# none: Android 없이 iOS 한 대로 회원 단계만 본다(공유·확인·직접 입력 M2·올리기 M3·방장 동작 없음 M4, 서버의 직접 입력 지출).
+assert HOST_PLATFORM in ("ios", "android", "none")
 MEMBER_PLATFORM = "android" if HOST_PLATFORM == "ios" else "ios"
 OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(tempfile.mkdtemp(prefix="nonanona-settlement-"))
 WORK = Path(tempfile.mkdtemp(prefix="nonanona-settlement-work-"))
@@ -554,7 +556,8 @@ def main():
                                                  "com.apple.share-services"], capture_output=True, text=True).stdout:
             break
         time.sleep(1)
-    a_install()
+    if HOST_PLATFORM != "none":
+        a_install()
     ios_launch()
 
     # 회원
@@ -579,6 +582,9 @@ def main():
         ios_test("testM4_MemberSeesSameExpensesWithoutHostActions")
     else:
         a_member_sees_without_host_actions()
+    if HOST_PLATFORM == "none":
+        log("PASS (member steps only, no host device)")
+        return
 
     # 방장
     if HOST_PLATFORM == "ios":

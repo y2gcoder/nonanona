@@ -852,7 +852,29 @@ extension ReceiptViewFailure {
   }
 }
 
+/// 송금표 맨 위 탑승권의 "내가 보낼 돈": 서버가 계산한 송금 가운데 내가 보내는 것만 모은다. 송금은 다시 계산하지 않는다.
+struct MyTransfers: Equatable {
+  let totalKRW: Int
+  /// 받는 사람 이름(송금표 순서, 겹치지 않게).
+  let recipients: [String]
+
+  init(_ transfers: [Transfer], me: MemberID, name: (MemberID) -> String) {
+    let mine = transfers.filter { $0.from == me }
+    totalKRW = mine.reduce(0) { $0 + $1.krw }
+    var seen = Set<MemberID>()
+    recipients = mine.compactMap { seen.insert($0.to).inserted ? name($0.to) : nil }
+  }
+
+  /// 미리보기는 아직 바뀔 수 있어 받는 사람만 알린다("받는 사람 다라·마바"). 보내라는 말("다라에게 보내면 끝나요")은 확정본에서만 한다.
+  func detail(finalized: Bool) -> String {
+    guard !recipients.isEmpty else { return "보낼 돈이 없어요" }
+    let names = recipients.joined(separator: "·")
+    return finalized ? "\(names)에게 보내면 끝나요" : "받는 사람 \(names)"
+  }
+}
+
 /// 송금표. 확정 전에는 서버가 지금 입력으로 계산한 미리보기, 확정 뒤에는 고정된 확정본을 그린다.
+/// 맨 위 탑승권(상태와 내가 보낼 돈), 송금 행, 함께 쓴 돈 요약, 원화 환산 근거와 제외된 지출을 띠로 나눠 쌓는다.
 struct SettlementView: View {
   let ledger: RoomLedger?
   let preview: SettlementPreview?
@@ -867,18 +889,21 @@ struct SettlementView: View {
   var body: some View {
     List {
       if let final {
-        settlementSummary(total: final.includedTotalKRW)
+        pass(status: "정산 확정됨", transfers: final.transfers, name: final.name)
         finalSections(final)
       } else if let preview, let ledger {
-        settlementSummary(total: preview.includedTotalKRW)
+        pass(status: "미리보기 · 아직 확정 전", transfers: preview.transfers, name: ledger.name(of:))
         previewSections(preview, ledger)
       } else if case .failed(let failure) = state {
         Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
-          "settlement-failure")
+          "settlement-failure"
+        )
+        .plainListRow(vertical: Spacing.s)
       } else {
-        ProgressView()
+        ProgressView().frame(maxWidth: .infinity).plainListRow(vertical: Spacing.m)
       }
     }
+    .plainDesignList()
     .id(final?.id)
     .refreshable { await onRefresh() }
     .adaptiveContentMargins()
@@ -896,25 +921,33 @@ struct SettlementView: View {
     }
   }
 
-  private func settlementSummary(total: Int) -> some View {
-    SummaryCard(label: "함께 쓴 돈", amount: Won.text(total), settlement: true) {
+  private var band: some View { SectionBand().plainListRow(edgeToEdge: true, vertical: Spacing.s) }
+
+  /// 탑승권. 내가 누구인지 모르면(장부를 아직 못 받음) 함께 쓴 돈을 보인다.
+  /// 서버 송금에는 사람마다의 예상액 포함 여부가 없어 "예상 포함"을 붙이지 않는다. 방 전체 예상액은 요약 행이 보인다.
+  @ViewBuilder private func pass(status: String, transfers: [Transfer], name: (MemberID) -> String) -> some View {
+    let mine = ledger.map { MyTransfers(transfers, me: $0.me, name: name) }
+    TransferPass(
+      status: status, label: mine == nil ? "함께 쓴 돈" : "내가 보낼 돈",
+      amount: Won.text(mine?.totalKRW ?? final?.includedTotalKRW ?? preview?.includedTotalKRW ?? 0),
+      detail: mine?.detail(finalized: final != nil) ?? "", statusIdentifier: "settlement-status",
+      amountIdentifier: "settlement-mine"
+    ) {
       Image(systemName: "airplane")
         .font(.system(size: 32, weight: .semibold))
         .foregroundStyle(Palette.onSettlementSummarySoft)
     }
-    .accessibilityIdentifier("settlement-total")
-    .listRowBackground(Color.clear)
-    .listRowSeparator(.hidden)
-    .listRowInsets(EdgeInsets(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m))
+    .plainListRow(vertical: Spacing.s)
   }
 
   @ViewBuilder private func previewSections(_ preview: SettlementPreview, _ ledger: RoomLedger) -> some View {
-    Section {
+    let blocked = preview.pendingCount > 0 || !preview.fxCorrectionIDs.isEmpty || refreshed
+    let failed: SettlementFailure? = if case .failed(let failure) = state { failure } else { nil }
+    if blocked || failed != nil {
       VStack(alignment: .leading, spacing: Spacing.s) {
-        StatusLabel("미리보기 · 아직 확정 전", role: .attention).accessibilityIdentifier("settlement-status")
         if preview.pendingCount > 0 {
           Text("확인 필요 지출 \(preview.pendingCount)건이 있어 확정할 수 없어요. 방장이 포함하거나 보류해야 해요.")
-            .textRole(.supporting).accessibilityIdentifier("settlement-pending")
+            .textRole(.supporting).foregroundStyle(Palette.content).accessibilityIdentifier("settlement-pending")
         }
         if !preview.fxCorrectionIDs.isEmpty {
           Text("기준환율이 정정된 예상 금액 \(preview.fxCorrectionIDs.count)건이 있어 확정할 수 없어요.")
@@ -923,18 +956,17 @@ struct SettlementView: View {
         if refreshed {
           Text("미리보기 뒤에 바뀐 내용이 있어 확정하지 않았어요. 새 송금표를 확인하고 다시 확정해 주세요.")
             .textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier("settlement-refreshed")
-        } else if case .failed(let failure) = state {
-          Text(failure.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
+        } else if let failed {
+          Text(failed.message).textRole(.supporting).foregroundStyle(Palette.error).accessibilityIdentifier(
             "settlement-failure")
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .plainListRow(vertical: Spacing.s)
     }
-    .listRowBackground(Color.clear)
-    .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
     correctionSection(preview.fxCorrectionIDs, ledger)
-    transfersSection(preview.transfers, estimated: preview.estimatedTotalKRW) {
-      ledger.name(of: $0)
-    }
+    transfersSection(preview.transfers, name: ledger.name(of:))
+    totalsSection(total: preview.includedTotalKRW, estimated: preview.estimatedTotalKRW)
     conversionSection(
       ledger.expenses.filter { $0.status == .included }.map {
         ConvertedExpense(
@@ -945,30 +977,33 @@ struct SettlementView: View {
       ledger.expenses.first { $0.id == id }.map { ($0.merchant, $0.date, Won.original($0.amountMinor, $0.currency)) }
     }
     if !ledger.isHost {
-      Section {
-        Text("방장이 확정하면 이 송금표가 고정돼요.").textRole(.supporting)
-      }
+      Text("방장이 확정하면 이 송금표가 고정돼요.").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        .plainListRow(vertical: Spacing.m)
     }
   }
 
   /// 기준환율 정정으로 방장 결정이 필요한 지출(ADR-0009). 방장은 눌러서 그 지출 검토로 간다.
   @ViewBuilder private func correctionSection(_ ids: [String], _ ledger: RoomLedger) -> some View {
     if !ids.isEmpty {
-      Section {
-        ForEach(Array(ids.enumerated()), id: \.element) { index, id in
-          let expense = ledger.expenses.first { $0.id == id }
-          let row = VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(expense?.merchant ?? "가게 이름 없음").textRole(.body).foregroundStyle(.primary)
-            Text(expense.map { "\($0.date) · \(Won.original($0.amountMinor, $0.currency))" } ?? "")
-              .textRole(.supporting).foregroundStyle(.secondary)
-            Text(expense.map(FXCorrectionText.summary) ?? "").textRole(.supporting).foregroundStyle(Palette.attention)
-          }
+      band
+      SectionTitle("기준환율 정정 · 결정 필요").plainListRow(vertical: Spacing.s)
+      ForEach(Array(ids.enumerated()), id: \.element) { index, id in
+        let expense = ledger.expenses.first { $0.id == id }
+        let row = VStack(alignment: .leading, spacing: Spacing.xs) {
+          Text(expense?.merchant ?? "가게 이름 없음").textRole(.rowTitle).foregroundStyle(Palette.content)
+          Text(expense.map { "\($0.date) · \(Won.original($0.amountMinor, $0.currency))" } ?? "")
+            .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          Text(expense.map(FXCorrectionText.summary) ?? "").textRole(.supporting).foregroundStyle(Palette.attention)
+        }
+        .frame(maxWidth: .infinity, minHeight: Size.rowMin, alignment: .leading)
+        Group {
           if ledger.isHost {
             Button {
               onOpenExpense(id)
             } label: {
-              row
+              row.contentShape(.rect)
             }
+            .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("settlement-fx-\(index + 1)")
             .accessibilityHint("검토하기")
@@ -976,15 +1011,15 @@ struct SettlementView: View {
             row.accessibilityElement(children: .combine).accessibilityIdentifier("settlement-fx-\(index + 1)")
           }
         }
-      } header: {
-        Text("기준환율 정정 · 결정 필요").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        Text(
-          ledger.isHost
-            ? "지출을 눌러 고정 금액 유지나 새 예상 금액 적용을 골라 주세요. 쓸 고시값이 없는 지출은 보류하거나 실제 청구액·환전 원가로 포함해 주세요."
-            : "방장이 정해야 확정할 수 있어요."
-        ).textRole(.supporting)
+        .plainListRow(vertical: Spacing.xs)
       }
+      Text(
+        ledger.isHost
+          ? "지출을 눌러 고정 금액 유지나 새 예상 금액 적용을 골라 주세요. 쓸 고시값이 없는 지출은 보류하거나 실제 청구액·환전 원가로 포함해 주세요."
+          : "방장이 정해야 확정할 수 있어요."
+      )
+      .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+      .plainListRow(vertical: Spacing.s)
     }
   }
 
@@ -995,20 +1030,16 @@ struct SettlementView: View {
   }
 
   @ViewBuilder private func finalSections(_ final: FinalSettlement) -> some View {
-    Section {
-      VStack(alignment: .leading, spacing: Spacing.s) {
-        StatusLabel("정산 확정됨", role: .positive).accessibilityIdentifier("settlement-status")
-        Text("확정 \(final.version)판 · \(Self.localTime(final.finalizedAt))")
-          .textRole(.supporting)
-        Text("확정 번호 \(final.id.prefix(8)) · 기록 \(final.snapshotSHA256.prefix(8))")
-          .textRole(.supporting).foregroundStyle(.secondary).accessibilityIdentifier("settlement-final-id")
-      }
+    VStack(alignment: .leading, spacing: Spacing.xs) {
+      Text("확정 \(final.version)판 · \(Self.localTime(final.finalizedAt))")
+        .textRole(.supporting).foregroundStyle(Palette.content)
+      Text("확정 번호 \(final.id.prefix(8)) · 기록 \(final.snapshotSHA256.prefix(8))")
+        .textRole(.supporting).foregroundStyle(Palette.contentSecondary).accessibilityIdentifier("settlement-final-id")
     }
-    .listRowBackground(Color.clear)
-    .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
-    transfersSection(final.transfers, estimated: final.estimatedTotalKRW) {
-      final.name(of: $0)
-    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .plainListRow(vertical: Spacing.s)
+    transfersSection(final.transfers, name: final.name)
+    totalsSection(total: final.includedTotalKRW, estimated: final.estimatedTotalKRW)
     conversionSection(
       final.expenses.filter { $0.kind == "shared" || $0.kind == "personal" }.map {
         ConvertedExpense(
@@ -1036,86 +1067,105 @@ struct SettlementView: View {
   @ViewBuilder private func conversionSection(_ all: [ConvertedExpense]) -> some View {
     let converted = all.filter { $0.basis == .referenceEstimate || $0.basis == .acquisitionCost }
     if !converted.isEmpty {
-      Section {
-        ForEach(Array(converted.enumerated()), id: \.offset) { index, x in
-          VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(alignment: .firstTextBaseline) {
-              Text(x.merchant ?? "가게 이름 없음").textRole(.body)
-              Spacer()
-              Text("\(KRWBasisText.label(x.basis) ?? "") \(x.krw.map(Won.text) ?? "")").textRole(.body)
-                .monospacedDigit()
-            }
-            Text("\(x.date) · \(x.original)").textRole(.supporting).foregroundStyle(.secondary)
-            ForEach(
-              KRWBasisText.detail(basis: x.basis, fx: x.fx, acquisition: x.acquisition, currency: x.currency),
-              id: \.self
-            ) { line in
-              Text(line).textRole(.supporting).foregroundStyle(.secondary)
-            }
+      band
+      SectionTitle("원화 환산 근거").plainListRow(vertical: Spacing.s)
+      ForEach(Array(converted.enumerated()), id: \.offset) { index, x in
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+          HStack(alignment: .firstTextBaseline) {
+            Text(x.merchant ?? "가게 이름 없음").textRole(.rowTitle).foregroundStyle(Palette.content)
+            Spacer()
+            Text("\(KRWBasisText.label(x.basis) ?? "") \(x.krw.map(Won.text) ?? "")").textRole(.bodyStrong)
+              .foregroundStyle(Palette.content).monospacedDigit()
           }
-          .accessibilityElement(children: .combine)
-          .accessibilityIdentifier("converted-\(index + 1)")
+          Text("\(x.date) · \(x.original)").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          ForEach(
+            KRWBasisText.detail(basis: x.basis, fx: x.fx, acquisition: x.acquisition, currency: x.currency),
+            id: \.self
+          ) { line in
+            Text(line).textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          }
         }
-      } header: {
-        Text("원화 환산 근거").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        Text("실제 청구액이 아닌 지출이에요. 예상 금액은 확정해도 예상으로 남아요.").textRole(.supporting)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("converted-\(index + 1)")
+        .plainListRow(vertical: Spacing.s)
       }
+      Text("실제 청구액이 아닌 지출이에요. 예상 금액은 확정해도 예상으로 남아요.").textRole(.supporting)
+        .foregroundStyle(Palette.contentSecondary)
+        .plainListRow(vertical: Spacing.s)
     }
   }
 
-  @ViewBuilder private func transfersSection(
-    _ transfers: [Transfer], estimated: Int, name: @escaping (MemberID) -> String
-  ) -> some View {
-    Section {
-      if transfers.isEmpty {
-        Text("보낼 돈이 없어요.").textRole(.body).accessibilityIdentifier("transfer-none")
-      }
-      ForEach(Array(transfers.enumerated()), id: \.offset) { index, t in
-        HStack {
-          Text("\(name(t.from)) → \(name(t.to))").textRole(.body)
-          Spacer()
-          Text(Won.text(t.krw)).textRole(.body).monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("transfer-\(index + 1)")
-      }
-      if estimated > 0 {
-        HStack {
-          Text("이 중 예상 금액(기준환율)").textRole(.supporting)
-          Spacer()
-          Text(Won.text(estimated)).textRole(.supporting).monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("settlement-estimated")
-      }
-    } header: {
-      Text("송금").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
+  /// 송금 한 건 = 목록 행 하나: 종이비행기 원, 금액, "가나 → 다라 · 1 / 3"(순번만 고정폭). 화면 읽기는 "가나 → 다라, 25,688원".
+  @ViewBuilder private func transfersSection(_ transfers: [Transfer], name: @escaping (MemberID) -> String)
+    -> some View
+  {
+    band
+    SectionTitle("송금").plainListRow(vertical: Spacing.s)
+    if transfers.isEmpty {
+      Text("보낼 돈이 없어요.").textRole(.body).foregroundStyle(Palette.content).accessibilityIdentifier("transfer-none")
+        .frame(maxWidth: .infinity, minHeight: Size.rowMin, alignment: .leading)
+        .plainListRow(vertical: Spacing.s)
     }
+    ForEach(Array(transfers.enumerated()), id: \.offset) { index, t in
+      HStack(spacing: Spacing.m) {
+        CategoryIcon(.other, systemImage: "paperplane.fill")
+        VStack(alignment: .leading, spacing: 0) {
+          Text(Won.text(t.krw)).textRole(.amount).foregroundStyle(Palette.content)
+          let order = Text(verbatim: "\(index + 1) / \(transfers.count)").font(TextRole.routeCode.font)
+          Text("\(name(t.from)) → \(name(t.to)) · \(order)")
+            .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: Size.rowMin, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(name(t.from)) → \(name(t.to)), \(Won.text(t.krw))")
+      .accessibilityIdentifier("transfer-\(index + 1)")
+      .plainListRow(vertical: Spacing.s)
+    }
+  }
+
+  /// 함께 쓴 돈과 그 가운데 기준환율 예상액(서버 값).
+  @ViewBuilder private func totalsSection(total: Int, estimated: Int) -> some View {
+    band
+    VStack(spacing: 0) {
+      InfoRow(name: "함께 쓴 돈", value: Won.text(total), isAmount: true, showsDivider: estimated > 0)
+        .accessibilityIdentifier("settlement-total")
+      if estimated > 0 {
+        InfoRow(name: "이 중 예상 금액(기준환율)", value: Won.text(estimated), isAmount: true, showsDivider: false)
+          .accessibilityIdentifier("settlement-estimated")
+      }
+    }
+    .plainListRow(vertical: Spacing.xs)
   }
 
   @ViewBuilder private func excludedSection(
     _ excluded: [ExcludedExpense], describe: @escaping (String) -> (String?, String, String)?
   ) -> some View {
     if !excluded.isEmpty {
-      Section {
-        ForEach(Array(excluded.enumerated()), id: \.offset) { index, x in
-          let d = describe(x.expenseID)
-          VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(d?.0 ?? "가게 이름 없음").textRole(.body)
-            Text([d?.1, d?.2].compactMap { $0 }.joined(separator: " · ")).textRole(.supporting).foregroundStyle(
-              .secondary)
-            Text(x.kind == .held ? "보류: \(x.reason ?? "")" : "개인 지출(결제자 혼자 부담)")
-              .textRole(.supporting).foregroundStyle(.secondary)
-          }
-          .accessibilityElement(children: .combine)
-          .accessibilityIdentifier("excluded-\(index + 1)")
-        }
-      } header: {
-        Text("제외된 지출").textRole(.sectionTitle).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        Text("보류한 지출과 개인 지출은 송금에 들어가지 않아요.").textRole(.supporting)
+      band
+      HStack(alignment: .firstTextBaseline) {
+        SectionTitle("제외된 지출")
+        Spacer()
+        Text("\(excluded.count)건").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
       }
+      .plainListRow(vertical: Spacing.s)
+      ForEach(Array(excluded.enumerated()), id: \.offset) { index, x in
+        let d = describe(x.expenseID)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+          Text(d?.0 ?? "가게 이름 없음").textRole(.rowTitle).foregroundStyle(Palette.content)
+          Text([d?.1, d?.2].compactMap { $0 }.joined(separator: " · ")).textRole(.supporting).foregroundStyle(
+            Palette.contentSecondary)
+          Text(x.kind == .held ? "보류: \(x.reason ?? "")" : "개인 지출(결제자 혼자 부담)")
+            .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("excluded-\(index + 1)")
+        .plainListRow(vertical: Spacing.s)
+      }
+      Text("보류한 지출과 개인 지출은 송금에 들어가지 않아요.").textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+        .plainListRow(vertical: Spacing.s)
     }
   }
 }

@@ -645,10 +645,11 @@ final class SettlementUITests: XCTestCase {
     let list = review.exists ? review : app.collectionViews.firstMatch
     for direction in Array(repeating: true, count: 8) + Array(repeating: false, count: 16) {
       if clear() { return element }
-      if direction { list.swipeUp(velocity: .slow) } else { list.swipeDown(velocity: .slow) }
+      // 자리를 알면 두 막대 사이로 모자란 만큼만 끈다(넘기기 한 번이 틈을 건너뛰지 않게).
+      if !drag(toward: element, in: list) { scrollStep(list, up: direction) }
       Thread.sleep(forTimeInterval: 0.5)
     }
-    XCTAssertTrue(clear(), "\(element) not reachable")
+    XCTAssertTrue(clear(), "\(element) not reachable: \(element.frame) between \(visibleBand())")
     return element
   }
 

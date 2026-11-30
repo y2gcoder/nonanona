@@ -67,7 +67,9 @@ class KoreanOcrRulesTest {
                         val fields = proposal.fields
                         val masks =
                             checked.joinToString("") { if (it in proposal.suggestedMaskLineIds) " masked $it" else " unmasked $it" }
-                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}$masks"
+                        // 제안 가게명(빈 글은 가게명 없음).
+                        val merchant = if (expect.has("merchant")) " merchant ${fields.merchant.orEmpty()}" else ""
+                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}$masks$merchant"
                     } catch (e: ProcessingException) {
                         e.failure.wire()
                     }
@@ -79,7 +81,8 @@ class KoreanOcrRulesTest {
                             "amount",
                         )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}" +
                             indexes("masked").joinToString("") { " masked $it" } +
-                            indexes("unmasked").joinToString("") { " unmasked $it" }
+                            indexes("unmasked").joinToString("") { " unmasked $it" } +
+                            (if (expect.has("merchant")) " merchant ${expect.getString("merchant")}" else "")
                     }
                 "${case.getString("id")}: expected $expected, got $actual".takeIf { actual != expected }
             }

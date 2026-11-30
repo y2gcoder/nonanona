@@ -42,9 +42,12 @@ struct KoreanOCRRulesTests {
     /// 가림 후보여야 하는 줄 번호와 아니어야 하는 줄 번호.
     let masked: [Int]?
     let unmasked: [Int]?
+    /// 제안 가게명. 빈 글은 가게명 없음이다.
+    let merchant: String?
 
     var maskSuffix: String {
       (masked ?? []).map { " masked \($0)" }.joined() + (unmasked ?? []).map { " unmasked \($0)" }.joined()
+        + (merchant.map { " merchant \($0)" } ?? "")
     }
   }
 
@@ -101,6 +104,7 @@ struct KoreanOCRRulesTests {
         let maskSuffix =
           (entry.expect.masked ?? []).map { ids.contains($0) ? " masked \($0)" : " unmasked \($0)" }.joined()
           + (entry.expect.unmasked ?? []).map { ids.contains($0) ? " masked \($0)" : " unmasked \($0)" }.joined()
+          + (entry.expect.merchant == nil ? "" : " merchant \(fields.merchant ?? "")")
         actual =
           "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)" + maskSuffix
       } catch let error as ProcessingFailure {

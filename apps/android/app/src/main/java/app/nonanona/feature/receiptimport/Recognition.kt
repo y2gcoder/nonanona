@@ -162,10 +162,11 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 currency(total.text, ocr.lines.map { it.text }),
+                // 가게명은 가림이 고른 줄과 민감 라벨 줄을 건너뛴 첫 줄이다(`항공사 예약번호 Q7K2M9`가 가게명이 되지 않게). 없으면 비운다.
                 ocr.lines
-                    .first()
-                    .text
-                    .trim(),
+                    .firstOrNull { it.id !in selection.lineIds && !isSensitiveLabel(it.text) }
+                    ?.text
+                    ?.trim(),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
@@ -211,71 +212,73 @@ object ProposalBuilder {
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
     private val captureKeyword = Regex(CAPTURE_TOTAL)
 
-    // 숫자 바로 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니다(`点数`의 `点`은 아니다). 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는
-    // 건너뛴다.
-    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!数))"
-    private const val SKIP = "(?:[^0-9]|[0-9][0-9,，.]*点(?!数))*?"
-    private val labeledNumber = Regex("(?:$TOTAL)$SKIP$AMOUNT", RegexOption.IGNORE_CASE)
-    private val firstNumber = Regex(AMOUNT)
+    // 숫자 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(2点)`)는 점수라 금액이 아니다(`点数`·`点検`의 `点`은 아니다).
+    private const val AMOUNT = "(?<![0-9])([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))"
+    private val amountToken = Regex(AMOUNT)
 
-    /** 결제 캡처 낱말 뒤의 금액. 금액은 통화 기호·코드나 원·円 단위가 붙거나 숫자만이다(`총액 RSV-12345`, `총액 CARDNO 4938`은 아니다). */
-    private const val AMOUNT_FORM = "(?:[¥￥₩W\\\\]|JPY|KRW)?$WS*([0-9][0-9,，.]*)$WS*(?:円|원|JPY|KRW)?"
+    /** 결제 캡처 낱말 뒤의 금액 꼴: 통화 기호·코드나 원·円 단위가 붙거나 숫자만이고, 쉼표는 세 자리마다다(`RSV-12345`, `010.1234.5678`은 아니다). */
+    private const val GROUPED = "[0-9]{1,3}(?:[,，][0-9]{3})+|[0-9]+"
+    private const val AMOUNT_FORM = "(?:[¥￥₩W\\\\]|JPY|KRW)?$WS*($GROUPED)$WS*(?:円|원|JPY|KRW)?"
     private val captureInline = Regex("(?:$CAPTURE_TOTAL)(?:$WS|[:：])*$AMOUNT_FORM(?:$WS|\\p{P})*$", RegexOption.IGNORE_CASE)
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
-    private val captureAmountBox =
-        Regex("^$WS*(?:[¥￥₩W\\\\]|JPY|KRW)?$WS*[0-9][0-9,，.]*$WS*(?:円|원|JPY|KRW)?$WS*$", RegexOption.IGNORE_CASE)
+    private val captureAmountBox = Regex("^$WS*$AMOUNT_FORM$WS*$", RegexOption.IGNORE_CASE)
+
+    /** 가격 표시: 앞의 통화 기호·코드나 뒤의 円·원·통화 코드. 가림도 가격은 보존하므로 이 표시가 붙은 금액은 민감 번호가 아니다. */
+    private val pricedBefore = Regex("(?:[¥￥₩$€£]|JPY|KRW)$WS*$", RegexOption.IGNORE_CASE)
+    private val pricedAfter = Regex("^$WS*(?:円|원|JPY|KRW)", RegexOption.IGNORE_CASE)
+
+    /** 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL, 전화번호 형식, 값이 따로 읽힌 약한 라벨). */
+    private fun isSensitiveLabel(text: String) = SensitiveText.isLabel(text) || SensitiveText.isWeakStandaloneLabel(text)
 
     private fun total(rows: ProposalRows): Total? = mainTotal(rows) ?: captureTotal(rows)
 
-    /** main의 합계 낱말([TOTAL]). 세금·점수 문구는 지우고 읽는다. */
+    /** main의 합계 낱말([TOTAL]). 세금·점수 문구는 지우고 읽는다. 민감 번호로 보이는 금액 조각은 건너뛴다([ProposalRows.amountAfter]). */
     private fun mainTotal(rows: ProposalRows): Total? {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         for (line in labels) {
             val text = withoutTax(line.text)
+            val keyword = totalKeyword.find(text) ?: continue
             // 통화는 세액 문구를 지우기 전 줄로 판정한다(`合計 1,100 (内消費税 ¥100)`의 ¥).
-            number(labeledNumber, text)?.let { return Total(it, line.text) }
+            rows.amountAfter(line, text, keyword.range.last + 1, labelBox = true)?.let { return Total(it, line.text) }
             rows
                 .observedRightOf(line)
-                .firstNotNullOfOrNull { number(firstNumber, it.text)?.let { amount -> Total(amount, it.text) } }
+                .firstNotNullOfOrNull { other -> rows.amountAfter(other, other.text)?.let { Total(it, other.text) } }
                 ?.let { return it }
         }
         return rows.correctedValue(labels) { other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
-            number(firstNumber, other.text)?.let { Total(it, other.text, needsReview = true) }
+            rows.amountAfter(other, other.text)?.let { Total(it, other.text, needsReview = true) }
         }
     }
 
     /**
-     * 결제 캡처의 합계 낱말([CAPTURE_TOTAL]). 고른 값이 금액 꼴이 아니거나, 그 값 상자가 가림 후보로 잡히거나, 라벨·값 연결과 같은 보정 행에
-     * 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인 맥락이 있으면 합계가 아니다. 그 숫자는 번호나 할인액일 수 있다.
+     * 결제 캡처의 합계 낱말([CAPTURE_TOTAL]). 고른 값이 금액 꼴이 아니거나, 라벨·값 연결과 같은 보정 행에 민감 라벨이나 할인 맥락이 있거나,
+     * 민감 번호로 보이면([ProposalRows.amountAfter]) 합계가 아니다. 그 숫자는 번호나 할인액일 수 있다.
      */
     private fun captureTotal(rows: ProposalRows): Total? {
-        fun rowClear(box: OcrLine) =
-            rows.rowOf(box).none {
-                discount.containsMatchIn(it.text) || SensitiveText.isLabel(it.text) || SensitiveText.isWeakStandaloneLabel(it.text)
-            }
-
-        fun value(box: OcrLine): Boolean = box.id !in rows.masked && rowClear(box)
+        fun rowClear(box: OcrLine) = rows.rowOf(box).none { discount.containsMatchIn(it.text) || isSensitiveLabel(it.text) }
         val labels = rows.lines.filter { captureKeyword.containsMatchIn(it.text) && !subtotal.containsMatchIn(it.text) && rowClear(it) }
         for (line in labels) {
-            if (value(line)) number(captureInline, line.text)?.let { return Total(it, line.text) }
+            captureInline.find(line.text)?.let { m ->
+                rows.amountAt(line, line.text, m.range.first, m.groups[1]!!.range, labelBox = true)?.let { return Total(it, line.text) }
+            }
             rows
                 .observedRightOf(line)
                 .firstNotNullOfOrNull { other ->
                     if (captureAmountBox.matches(other.text) &&
-                        value(other)
+                        rowClear(other)
                     ) {
-                        number(firstNumber, other.text)?.let { Total(it, other.text) }
+                        rows.amountAfter(other, other.text)?.let { Total(it, other.text) }
                     } else {
                         null
                     }
                 }?.let { return it }
         }
         return rows.correctedValue(labels) { other ->
-            if (!captureAmountBox.matches(other.text) || isoDate(other.text) != null || !value(other)) return@correctedValue null
-            number(firstNumber, other.text)?.let { Total(it, other.text, needsReview = true) }
+            if (!captureAmountBox.matches(other.text) || isoDate(other.text) != null || !rowClear(other)) return@correctedValue null
+            rows.amountAfter(other, other.text)?.let { Total(it, other.text, needsReview = true) }
         }
     }
 
@@ -303,6 +306,50 @@ object ProposalBuilder {
             if (correction == null) return observed
             val self = boxes.first { it.line.id == box.id }
             return (observed + boxes.filter { it.distance(self) < 0.5 }.map { it.line }).distinct()
+        }
+
+        /** 그 상자의 글에서 [from] 뒤의 금액 조각 중 민감 번호가 아닌 첫 값. */
+        fun amountAfter(
+            box: OcrLine,
+            text: String,
+            from: Int = 0,
+            labelBox: Boolean = false,
+        ): Long? = amountToken.findAll(text, from).firstNotNullOfOrNull { amountAt(box, text, from, it.groups[1]!!.range, labelBox) }
+
+        /**
+         * 금액 조각이 민감 번호가 아니면 그 값. 가격 표시가 붙은 조각은 가림도 보존하므로 쓴다. 그 밖에는 가림이 그 상자를 고르거나(합계 라벨 상자는
+         * 라벨 뒤 금액이라 제외), 라벨과 조각 사이에 민감 라벨이 있거나, 같은 행 왼쪽(관측·보정)이나 바로 위 행의 숫자 없는 민감 라벨과 짝지어지면
+         * 버린다.
+         */
+        fun amountAt(
+            box: OcrLine,
+            text: String,
+            from: Int,
+            token: IntRange,
+            labelBox: Boolean,
+        ): Long? {
+            val priced =
+                pricedBefore.containsMatchIn(text.substring(0, token.first)) || pricedAfter.containsMatchIn(text.substring(token.last + 1))
+            val sensitive =
+                !priced && (
+                    (!labelBox && box.id in masked) || isSensitiveLabel(text.substring(from, token.first)) || pairedWithLabel(box)
+                )
+            return if (sensitive) null else text.substring(token).filter { it in '0'..'9' }.toLongOrNull()
+        }
+
+        private fun hasDigit(line: OcrLine) = line.text.any { it in '0'..'9' }
+
+        private fun isBareLabel(line: OcrLine) = !hasDigit(line) && isSensitiveLabel(line.text)
+
+        /** 같은 행 왼쪽에 숫자 없는 민감 라벨 상자가 있고 그 사이에 숫자 상자가 없거나, 바로 위 행이 숫자 없이 민감 라벨을 가진 행이다. */
+        private fun pairedWithLabel(box: OcrLine): Boolean {
+            val row = rowOf(box)
+            val left = row.filter { it.id != box.id && it.x < box.x && isBareLabel(it) }.maxByOrNull { it.x }
+            if (left != null && row.none { it.x > left.x && it.x < box.x && hasDigit(it) }) return true
+            val above = lines.filter { it.y + it.height <= box.y + box.height / 2 && box.y - (it.y + it.height) < box.height * 1.5 }
+            val bottom = above.maxOfOrNull { it.y + it.height } ?: return false
+            val previous = above.filter { abs(it.y + it.height - bottom) < box.height / 2 }
+            return previous.none(::hasDigit) && previous.any { isBareLabel(it) && it.x < box.x + box.width }
         }
 
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.
@@ -359,17 +406,6 @@ object ProposalBuilder {
         val hangulLines = allTexts.count { text -> text.any { it in '\uAC00'..'\uD7A3' } }
         return if (hangulLines >= 2) "KRW" else "JPY"
     }
-
-    private fun number(
-        regex: Regex,
-        text: String,
-    ): Long? =
-        regex
-            .find(text)
-            ?.groupValues
-            ?.get(1)
-            ?.filter { it in '0'..'9' }
-            ?.toLongOrNull()
 
     fun sha256Hex(bytes: ByteArray): String =
         java.security.MessageDigest

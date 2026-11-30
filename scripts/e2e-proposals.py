@@ -621,10 +621,13 @@ def uploader_propose(v, shot, drop_first=False):
         # 앱처럼 같은 값을 두 번 동의해 보낸다(보내기마다 새 요청 키).
         member, host = API["member"], API["host"]
         e = member.rpc("get_room_ledger", p_trip=API["trip"])[1]["expenses"][0]
+        # 방장이 아직 원화를 정하지 않은 지출의 예상 금액은 고시값 제안(fx_proposal)이다(앱의 원화 기준과 같은 값).
+        quote = e["fx_proposal"]
+        assert quote["status"] == "proposed" and quote["krw"] == v["host"] + v["member"], quote
         for _ in range(2):
             st, body, _ = member.rpc("propose_expense_shares", p_expense=e["expense_id"], p_expected_version=e["version"],
                                      p_request_id=str(uuid.uuid4()), p_krw_basis="reference_rate_estimate",
-                                     p_krw_total=v["host"] + v["member"], p_fx_quote_id=e["fx"]["quote_id"],
+                                     p_krw_total=quote["krw"], p_fx_quote_id=quote["quote_id"],
                                      p_shares=[{"user_id": host.uid, "krw": v["host"]}, {"user_id": member.uid, "krw": v["member"]}])
             assert st == 200, (st, body)
         log(f"member proposed through the API ({shot}): {v['host']} / {v['member']}")

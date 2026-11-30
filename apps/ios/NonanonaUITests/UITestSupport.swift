@@ -104,7 +104,7 @@ extension XCTestCase {
 
   /// 요소가 막대 밑에 있으면 모자란 만큼 끌고 놓는다(놓을 때 멈춰 있어 더 미끄러지지 않는다).
   /// 큰 글자에서는 한 번 넘기는 거리가 요소가 들어갈 틈(두 막대 사이 − 요소 높이)보다 길어 건너뛸 수 있다.
-  /// 끌었으면 true, 자리를 모르거나(목록이 아직 만들지 않은 행) 이미 보이면 false. 손가락은 보이는 영역의 위아래 10% 안쪽에
+  /// 끌어서 요소가 움직였으면 true, 자리를 모르거나(목록이 아직 만들지 않은 행) 이미 보이거나 움직이지 않았으면 false. 손가락은 보이는 영역의 위아래 10% 안쪽에
   /// 두어 상태 막대·홈 표시 막대 자리에서 시작하지 않는다.
   func drag(toward element: XCUIElement, in list: XCUIElement) -> Bool {
     guard element.exists, list.exists else { return false }
@@ -127,7 +127,9 @@ extension XCTestCase {
     start.press(
       forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: shift)), withVelocity: .slow,
       thenHoldForDuration: 0.4)
-    return true
+    // 큰 제목 화면은 짧은 끌기를 제목 접기로 쓰고 놓으면 되돌아가 목록이 그대로다(홈의 초안 행, 37pt). 움직이지 않았으면
+    // false를 돌려 부른 쪽이 넘기기(`scrollStep`)를 하게 한다.
+    return element.exists && abs(element.frame.minY - frame.minY) >= 1
   }
 
   /// 목록을 한 번 넘긴다(`up`이면 아래 내용으로). 세로 화면은 목록의 swipe를 쓴다. 가로 화면은 목록의 swipe가 목록을 움직이지

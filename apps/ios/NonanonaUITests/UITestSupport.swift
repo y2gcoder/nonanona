@@ -48,8 +48,8 @@ extension XCTestCase {
 
   /// 화면 아래에 고정한 하단 막대(`BottomBar`)들의 실제 프레임. 막대 바탕 전체가 `bottom-bar` 묶음이다. 목록 끝 행으로 둔
   /// 막대(`bottom-bar-inline`)는 목록 내용이라 여기 없다. 넓은 창에서는 목록 열과 상세 열에 막대가 하나씩 있을 수 있다.
-  func pinnedBottomBars() -> [CGRect] {
-    nonanona.descendants(matching: .any).matching(identifier: "bottom-bar").allElementsBoundByIndex.map(\.frame)
+  func pinnedBottomBars() -> [XCUIElement] {
+    nonanona.descendants(matching: .any).matching(identifier: "bottom-bar").allElementsBoundByIndex
   }
 
   /// 요소가 속한 목록. 넓은 창에서는 목록 열과 상세 열에 목록이 하나씩 있다. 요소의 가로 가운데를 품은 목록을 고르고(`ids`의
@@ -71,7 +71,7 @@ extension XCTestCase {
     var area = (list.flatMap { $0.exists ? $0.frame : nil } ?? window).intersection(window)
     func overlaps(_ frame: CGRect) -> Bool { frame.minX < area.maxX && frame.maxX > area.minX }
     let navBottom = nonanona.navigationBars.allElementsBoundByIndex.map(\.frame).filter(overlaps).map(\.maxY).max()
-    let barTop = pinnedBottomBars().filter(overlaps).map(\.minY).min()
+    let barTop = pinnedBottomBars().map(\.frame).filter(overlaps).map(\.minY).min()
     let top = max(area.minY, navBottom ?? area.minY)
     let bottom = min(area.maxY, barTop ?? area.maxY)
     area = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
@@ -80,13 +80,15 @@ extension XCTestCase {
 
   /// 상단 막대와 고정 하단 막대에 가리지 않고 눌 수 있는지. XCUI는 막대 밑에 깔린 요소도 눌린다고 보는데, 그 자리를 누르면
   /// 막대가 눌린다(위쪽은 상태 막대를 눌러 목록이 맨 위로 가고, 아래쪽은 막대의 단추가 눌린다).
-  /// 고정 막대 안의 안내·단추는 그 막대가 창 안에 다 있을 때 누를 수 있다. 나머지는 `list`가 보이는 영역 안에 다 들어와야 한다.
+  /// 고정 막대 묶음 안의 안내·단추는 그 막대가 창 안에 다 있을 때 누를 수 있다(막대 밑에 깔린 목록 행은 막대 프레임 안에 있어도
+  /// 막대의 자식이 아니다). 나머지는 `list`가 보이는 영역 안에 다 들어와야 한다.
   func isClearOfBars(_ element: XCUIElement, in list: XCUIElement? = nil) -> Bool {
     guard element.exists, element.isHittable else { return false }
     let frame = element.frame
-    let window = nonanona.windows.firstMatch.frame
-    if let bar = pinnedBottomBars().first(where: { $0.insetBy(dx: -0.5, dy: -0.5).contains(frame) }) {
-      return window.insetBy(dx: -0.5, dy: -0.5).contains(bar)
+    let window = nonanona.windows.firstMatch.frame.insetBy(dx: -0.5, dy: -0.5)
+    let id = element.identifier
+    if !id.isEmpty, let bar = pinnedBottomBars().first(where: { $0.descendants(matching: .any)[id].exists }) {
+      return window.contains(bar.frame) && bar.frame.insetBy(dx: -0.5, dy: -0.5).contains(frame)
     }
     return visibleArea(of: list).insetBy(dx: -0.5, dy: -0.5).contains(frame)
   }

@@ -70,6 +70,8 @@ struct InputField: View {
   var keyboard: UIKeyboardType?
   /// 글자 칸의 접근성 식별자. 오류 문장은 뒤에 `-problem`을 붙인다.
   var id: String?
+  /// 칸에 초점이 들어왔다(목록이 그 행을 키보드 위로 넘길 때 쓴다, `revealsFocusedRow`).
+  var onFocus: (() -> Void)?
 
   @FocusState private var focused: Bool
 
@@ -81,6 +83,7 @@ struct InputField: View {
         .multilineTextAlignment(kind == .amount ? .trailing : .leading)
         .keyboardType(keyboard ?? (kind == .amount ? .decimalPad : .default))
         .focused($focused)
+        .onChange(of: focused) { _, now in if now { onFocus?() } }
         .accessibilityIdentifier(id ?? "")
         .frame(maxHeight: .infinity)
         .contentShape(.rect)

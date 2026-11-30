@@ -72,8 +72,32 @@ struct ItemSplitView: View {
 
   @State private var downloadRequested = false
   private let barPlacement = BottomBarPlacement()
+  /// 초점이 있는 입력 칸의 줄(`revealsFocusedRow`, 줄 ID).
+  @State private var focusedLine: String?
 
   var body: some View {
+    ScrollViewReader { proxy in
+      list.revealsFocusedRow(focusedLine, with: proxy)
+    }
+    .itemRetranslationSheet(content.retranslation, actions.retranslation)
+    .modifier(TranslationDownload(requested: $downloadRequested, onFinished: actions.recheckTranslation))
+    .toolbar {
+      ToolbarItemGroup(placement: .keyboard) {
+        Spacer()
+        Button("완료") {
+          UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .accessibilityIdentifier("keyboard-done")
+      }
+    }
+    .navigationTitle("품목별로 나누기")
+    .navigationBarTitleDisplayMode(.inline)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let plan = content.plan, !barPlacement.inline { actionBar(plan, pinned: true) }
+    }
+  }
+
+  private var list: some View {
     List {
       if let plan = content.plan {
         summaryRows(plan)
@@ -116,24 +140,8 @@ struct ItemSplitView: View {
     .plainDesignList()
     // 숫자 자판에는 닫기 키가 없다. 목록을 끌거나 자판 위 "완료"로 닫는다.
     .scrollDismissesKeyboard(.interactively)
-    .itemRetranslationSheet(content.retranslation, actions.retranslation)
-    .modifier(TranslationDownload(requested: $downloadRequested, onFinished: actions.recheckTranslation))
-    .toolbar {
-      ToolbarItemGroup(placement: .keyboard) {
-        Spacer()
-        Button("완료") {
-          UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-        .accessibilityIdentifier("keyboard-done")
-      }
-    }
     .adaptiveContentMargins()
-    .navigationTitle("품목별로 나누기")
-    .navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("item-split-screen")
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      if let plan = content.plan, !barPlacement.inline { actionBar(plan, pinned: true) }
-    }
   }
 
   static func loadFailureMessage(_ failure: ItemPlanLoadFailure) -> String {
@@ -259,8 +267,12 @@ struct ItemSplitView: View {
       }
     }
     ForEach(plan.lines) { line in
-      ItemLineRow(line: line, currency: plan.currency, people: content.people, edit: actions.edit)
-        .plainListRow(vertical: Spacing.s)
+      ItemLineRow(
+        line: line, currency: plan.currency, people: content.people, edit: actions.edit,
+        onFocus: { focusedLine = line.id }
+      )
+      .id(line.id)
+      .plainListRow(vertical: Spacing.s)
       if content.canRetranslate, !line.originalName.isEmpty, !line.excluded {
         Button("이 항목 다시 번역") { actions.beginRetranslation([line]) }
           .buttonStyle(.textAction)
@@ -542,6 +554,8 @@ private struct ItemLineRow: View {
   let currency: String
   let people: [ItemSplitPerson]
   let edit: ((inout ItemPlan) -> Void) -> Void
+  /// 이 줄의 이름·금액 칸에 초점이 들어왔다.
+  let onFocus: () -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -617,12 +631,12 @@ private struct ItemLineRow: View {
       InputField(
         label: line.kind == .adjustment ? "이름(예: 소비세, 할인)" : "한국어 이름",
         text: Binding(get: { line.name }, set: { text in edit { $0.setName(line.id, text) } }),
-        id: "item-\(line.id)-name")
+        id: "item-\(line.id)-name", onFocus: onFocus)
       InputField(
         label: line.kind == .adjustment ? "금액(\(currency), 할인은 -)" : "금액(\(currency))",
         text: Binding(get: { line.amountText }, set: { text in edit { $0.setAmount(line.id, text) } }),
         kind: .amount, keyboard: line.kind == .adjustment ? .numbersAndPunctuation : .numberPad,
-        id: "item-\(line.id)-amount"
+        id: "item-\(line.id)-amount", onFocus: onFocus
       )
       .frame(width: large ? nil : 128)
     }

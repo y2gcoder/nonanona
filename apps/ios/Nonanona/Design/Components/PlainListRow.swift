@@ -23,3 +23,24 @@ extension View {
     .listRowBackground(selected ? Palette.container : Palette.background)
   }
 }
+
+extension View {
+  /// 가로 휴대폰(높이 compact)에서 키보드가 다 뜨면 고치는 칸이 있는 목록 행(`row`, 행의 `id`)을 보이는 영역 맨 위로 넘긴다.
+  /// 시스템은 칸이 조금이라도 보이면 더 넘기지 않아, 보통 글자 가로에서 금액 칸이 숫자 자판에 거의 다 가렸다.
+  func revealsFocusedRow(_ row: AnyHashable?, with proxy: ScrollViewProxy) -> some View {
+    modifier(RevealFocusedRow(row: row, proxy: proxy))
+  }
+}
+
+private struct RevealFocusedRow: ViewModifier {
+  let row: AnyHashable?
+  let proxy: ScrollViewProxy
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+  func body(content: Content) -> some View {
+    content.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+      guard verticalSizeClass == .compact, let row else { return }
+      withAnimation { proxy.scrollTo(row, anchor: .top) }
+    }
+  }
+}

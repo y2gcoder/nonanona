@@ -195,18 +195,25 @@ final class ReceiptReviewUITests: XCTestCase {
       XCTAssertTrue(app.staticTexts["account-status"].isHittable, "넓은 창: 목록 옆에 검토 화면")
     }
     snapshot("ios-review-landscape")
-    // 보통 글자·가로: 금액 칸을 누르면 키보드가 뜬 동안 고정 막대가 내려가 칸이 보이고, 키보드를 닫으면 막대가 돌아온다.
+    // 보통 글자·가로: 막대는 목록 끝 행이다. 금액 칸을 누르면 키보드와 그 위 "완료" 줄 위로 칸이 다 보이고, 키보드를 닫은 뒤
+    // 목록 끝의 "확인하고 다음"까지 넘겨서 닿는다.
     let amountField = scrollTo(app.textFields["review-amount"])
     tapAtTextEnd(amountField)
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-    waitFor(timeout: 5) { !self.app.buttons["review-confirm-next"].exists }
-    XCTAssertTrue(amountField.isHittable, "키보드가 떠 있어도 고치는 칸이 보인다")
+    // 키보드가 올라오며 목록이 고치는 칸까지 넘어가는 동안 기다린다.
+    waitFor(timeout: 5) {
+      let done = self.app.buttons["keyboard-done"].firstMatch
+      let top = min(self.app.keyboards.firstMatch.frame.minY, done.exists ? done.frame.minY : .infinity)
+      return amountField.isHittable && amountField.frame.maxY <= top
+    }
     snapshot("ios-review-landscape-keyboard")
     dismissKeyboard()
-    let confirm = app.buttons["review-confirm-next"]
-    waitFor(timeout: 5) { confirm.exists }
-    XCTAssertTrue(isClear(confirm), "키보드를 닫으면 막대가 돌아온다")
-    XCTAssertEqual(amountField.value as? String, "999")
+    let confirm = scrollTo(app.buttons["review-confirm-next"])
+    XCTAssertTrue(
+      app.descendants(matching: .any)["bottom-bar-inline"].descendants(matching: .any)["review-confirm-next"].exists,
+      "가로에서는 막대가 목록 끝 행이다")
+    XCTAssertTrue(isClear(confirm))
+    XCTAssertEqual(scrollTo(amountField).value as? String, "999")
     XCUIDevice.shared.orientation = .portrait
     waitFor(timeout: 10) { self.app.windows.firstMatch.frame.width < self.app.windows.firstMatch.frame.height }
     XCTAssertEqual(currentTitle(), title)

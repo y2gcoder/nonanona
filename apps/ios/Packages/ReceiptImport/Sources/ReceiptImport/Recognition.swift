@@ -280,38 +280,23 @@ enum ProposalBuilder {
   // 품목 추출에서 쓰던 제외 패턴은 그대로 유지한다.
   static let sensitivePattern =
     #"TEL|電話|カード|card|会員|承認|予約\s*(?:番号|ID|コード|No)|reservation|booking|PIN|\d{2,4}-\d{2,4}-\d{3,4}"#
-  /// 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 달라 같은 입력의 날짜가 갈렸다(ADR-0013).
-  static let whitespace = #"[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"#
-  static let datePattern =
-    "([0-9]{4})\(whitespace)*[-/.年년]\(whitespace)*([0-9]{1,2})\(whitespace)*[-/.月월]\(whitespace)*([0-9]{1,2})"
-  /// 결제일 라벨 바로 뒤나 값 상자 맨 앞의 날짜 앞에 올 수 있는 글자: 공백, 구분 부호, 괄호, `DATE`.
-  static let dateLead = "^(?:\(whitespace)|[:：.\\-–—(（\\[])*(?:DATE)?(?:\(whitespace)|[:：.\\-–—(（\\[])*"
-  /// 카드 전표의 두 자리 연도(`26年11月15日`, `26/11/15`). 결제일 라벨 바로 뒤나 값 상자 맨 앞에 있을 때만 20YY로 읽는다. 숫자 사이
-  /// 공백을 접지 않고 끝 뒤에 숫자가 이어지면 받지 않아, 뒤의 시각(`26/11/1 20:55`)이나 전표 번호(`26/11/1507`)를 삼키지 않는다.
-  static let shortYearDatePattern =
-    dateLead
-    + "([0-9]{2})\(whitespace)*[年/]\(whitespace)*([0-9]{1,2})\(whitespace)*[月/]\(whitespace)*([0-9]{1,2})(?![0-9/])"
-  /// main의 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다.
-  static let totalKeyword = "合計|お会計|支払額|決済金額|total|합계|결제\(whitespace)*금액|총\(whitespace)*금액"
-  /// 결제 캡처의 합계 낱말(`총액`·`총요금`). `totalKeyword`로 합계를 찾지 못했을 때만 쓴다.
-  static let captureTotalKeyword = "총액|총\(whitespace)*요금"
-  /// 약한 합계 라벨: 카드 전표·교통카드 영수증의 줄 맨 앞 `金額`(품목표 머리 `品名 数量 金額`, `上記金額`·`返金額`은 아니다). 앞의 두
-  /// 낱말로 찾지 못했을 때만 쓴다. 숙박 앱의 `지금 결제`는 `지금 결제: 10,000원 할인` 같은 할인 문구와 가를 수 없어 합계 낱말로 쓰지 않는다.
-  static let weakTotalKeyword = "^(?:\(whitespace)|\\p{P})*金\(whitespace)*額(?!\\p{L})"
-  /// 할인·쿠폰·포인트 맥락. 이 낱말이 있는 줄의 결제 캡처 낱말·`金額`은 합계 라벨이 아니다(`쿠폰 할인 총액 5,000원`).
-  static let discount = "할인|쿠폰|포인트|적립|割引|値引|クーポン|ポイント"
-  static let addedLabels = "\(captureTotalKeyword)|金\(whitespace)*額"
-  /// 민감 번호 라벨. 같은 상자에서 이 라벨 뒤에 붙은 숫자, 같은 행에서 이 라벨 상자 바로 오른쪽 숫자는 합계 후보가 아니다.
-  static let sensitiveLabel =
-    "(?:승인|카드|회원|예약|전화)\(whitespace)*번호|(?:承認|カード|会員|予約)\(whitespace)*(?:番号|No)|電話番号"
-    + "|(?<![A-Za-z])TEL(?![A-Za-z])"
+  static let datePattern = #"(\d{4})\s*[-/.年년]\s*(\d{1,2})\s*[-/.月월]\s*(\d{1,2})"#
+  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다.
+  static let totalKeyword = #"合計|お会計|支払額|決済金額|total|합계|결제\s*금액|총\s*금액"#
   static let subtotalKeyword = "小計|소계"
+  /// 새 규칙의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 달라 같은 입력의 결과가 갈렸다(ADR-0013).
+  static let whitespace = #"[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"#
   /// 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄에서 지운 나머지로 합계를 찾는다.
   /// 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
   static let taxOrCount =
     "(?:税額\(whitespace)*合計|内\(whitespace)*消費税等?(?:\(whitespace)*合計)?|合計\(whitespace)*税抜|合計\(whitespace)*点数)"
-    + "[^0-9)）\\p{L}]*"
-    + "(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?"
+    + "[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?"
+  /// 결제 캡처의 합계 낱말(`총액`·`총요금`). `totalKeyword`로 합계를 찾지 못했을 때만 쓴다.
+  static let captureTotalKeyword = "총액|총\(whitespace)*요금"
+  /// 할인·쿠폰·포인트 맥락. 같은 행에 이 낱말이 있으면 결제 캡처 낱말 후보가 아니다(`쿠폰 할인 총액 5,000원`).
+  static let discount = "할인|쿠폰|포인트|적립|割引|値引|クーポン|ポイント"
+  /// Android 가림의 라벨 판정은 전화번호 형식도 라벨로 센다. 두 앱이 같은 행을 같게 거르도록 맞춘다.
+  static let phoneNumber = "(?<![0-9])[0-9]{2,4}-[0-9]{2,4}-[0-9]{3,4}"
 
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
@@ -330,72 +315,29 @@ enum ProposalBuilder {
   }
 
   /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
-  static let paymentDateLabel = "결제\(whitespace)*(?:일시|일자|일)(?![가-힣])"
-  /// 카드 전표의 결제일 라벨 `ご利用日`(`ご利用日時`). 두 자리 연도 날짜에만 쓴다. 네 자리 연도는 main처럼 위에서부터 첫 날짜를 쓴다(숙박
-  /// 영수증의 `ご利用日`은 이용일이다). 뒤에 가나·한자가 이어지면(`ご利用日の変更期限`) 다른 필드다.
-  static let slipDateLabel =
-    "ご利用日時?(?![\\u3041-\\u3096\\u30A1-\\u30FA\\u30FC-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF])"
+  static let paymentDateLabel = #"결제\s*(?:일시|일자|일)(?![가-힣])"#
 
-  /// 지출 날짜. 결제일 라벨 바로 뒤의 날짜, 그 줄의 다른 날짜, 같은 행 오른쪽 상자의 날짜(가까운 순), 보정 좌표의 같은 행 순이다. 다음은
-  /// `ご利用日` 뒤나 그 행의 두 자리 연도 날짜, 마지막은 위에서부터 첫 날짜다. 라벨 높이 안쪽으로 엇갈린 오른쪽 상자(카드 전표는 값을
-  /// 라벨보다 반 줄쯤 낮게 찍는다)는 두 자리 연도 날짜만 받는다. main이 날짜를 찾던 입력에서는 결과가 바뀌지 않게 하기 위해서다.
+  /// 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
+  /// 위에서부터 첫 날짜.
   private static func date(_ rows: ProposalRows) -> String? {
     let labels = rows.lines.filter { matches(paymentDateLabel, $0.text) }
-    let valueBox = { (line: OCRLine) in leadingDate(line.text) ?? isoDate(line.text) }
-    let shortBox = { (line: OCRLine) in shortYear(line.text) }
     for line in labels {
-      if let date = leadingDate(after(paymentDateLabel, in: line.text)) { return date }
       if let date = isoDate(line.text) { return date }
-      if let date = rows.observedRight(of: line).sorted(by: { $0.x < $1.x }).lazy.compactMap(valueBox).first {
-        return date
-      }
-      if let date = rows.staggeredRight(of: line).lazy.compactMap(shortBox).first { return date }
+      let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
+      if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
-    if let date = rows.correctedValue(labels, value: valueBox) { return date }
-    let slips = rows.lines.filter { matches(slipDateLabel, $0.text) }
-    for line in slips {
-      if let date = shortYear(after(slipDateLabel, in: line.text)) { return date }
-      if let date = rows.observedRight(of: line).sorted(by: { $0.x < $1.x }).lazy.compactMap(shortBox).first {
-        return date
-      }
-      if let date = rows.staggeredRight(of: line).lazy.compactMap(shortBox).first { return date }
-    }
-    return rows.correctedValue(slips, value: shortBox) ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
-  }
-
-  private static func after(_ label: String, in text: String) -> String {
-    guard let range = text.range(of: label, options: .regularExpression) else { return "" }
-    return String(text[range.upperBound...])
+    return rows.correctedValue(labels) { isoDate($0.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
   }
 
   static func isoDate(_ raw: String) -> String? {
-    ymd(datePattern, in: joinedDigits(raw), century: 0)
-  }
-
-  /// 글 맨 앞의 날짜(네 자리 연도, 없으면 두 자리 연도). 네 자리 연도는 그대로인 글, 날짜 안의 공백을 접은 글(`2026-1 1-07`) 순으로
-  /// 보고 유효한 첫 후보를 쓴다. 일 뒤에 숫자가 이어지면 받지 않는다. 접은 글을 먼저 보면 `2026/11/1 2:55`가 `2026/11/12:55`가 되어
-  /// 시각을 일로 읽는다.
-  private static func leadingDate(_ text: String) -> String? {
-    let full = dateLead + datePattern + "(?![0-9])"
-    return ymd(full, in: text, century: 0) ?? ymd(full, in: joinedDigits(text), century: 0) ?? shortYear(text)
-  }
-
-  private static func shortYear(_ text: String) -> String? {
-    ymd(shortYearDatePattern, in: text, century: 2000)
-  }
-
-  // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
-  private static func joinedDigits(_ text: String) -> String {
-    text.replacingOccurrences(of: "(?<=[0-9])\(whitespace)+(?=[0-9])", with: "", options: .regularExpression)
-  }
-
-  private static func ymd(_ pattern: String, in text: String, century: Int) -> String? {
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+    // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
+    let text = raw.replacingOccurrences(of: #"(?<=\d)\s+(?=\d)"#, with: "", options: .regularExpression)
+    guard let regex = try? NSRegularExpression(pattern: datePattern),
       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
     else { return nil }
     let parts = (1...3).compactMap { Range(m.range(at: $0), in: text).flatMap { Int(text[$0]) } }
     guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
-    return String(format: "%04d-%02d-%02d", century + parts[0], parts[1], parts[2])
+    return String(format: "%04d-%02d-%02d", parts[0], parts[1], parts[2])
   }
 
   /// 합계 금액과 그 금액을 읽은 글자(통화 판정용).
@@ -406,52 +348,65 @@ enum ProposalBuilder {
   }
 
   // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
-  private static let amountBox =
+  private static let amountBox = #"^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$"#
+  private static let captureAmountBox =
     "^\(whitespace)*(?:[¥￥₩W\\\\]|JPY|KRW)?\(whitespace)*[0-9][0-9,，.]*\(whitespace)*(?:円|원|JPY|KRW)?\(whitespace)*$"
 
-  /// main의 낱말(`totalKeyword`), 결제 캡처 낱말(`captureTotalKeyword`), 약한 라벨(`weakTotalKeyword`) 순으로 찾는다. 쉼표 뒤 자릿수가
-  /// 3이 아닌 금액(`¥4,8080`, OCR 오독)은 먼저 건너뛰고, 그런 금액밖에 없을 때만 main처럼 쓴다.
   private static func total(_ rows: ProposalRows) -> Total? {
-    for strict in [true, false] {
-      for keyword in [totalKeyword, captureTotalKeyword, weakTotalKeyword] {
-        if let found = labeledTotal(rows, keyword: keyword, strict: strict) { return found }
-      }
-    }
-    return nil
+    mainTotal(rows) ?? captureTotal(rows)
   }
 
-  private static func labeledTotal(_ rows: ProposalRows, keyword: String, strict: Bool) -> Total? {
-    // 민감 번호 라벨에 붙은 숫자(같은 상자에서 라벨과 숫자 사이, 같은 행 왼쪽 라벨 상자)는 그 번호라 합계가 아니다.
-    func candidate(_ found: (token: Substring, lead: Substring)?, _ text: String, _ box: OCRLine) -> Total? {
-      guard let found, !strict || isWellFormed(found.token), !matches(sensitiveLabel, String(found.lead)),
-        !rows.followsSensitiveLabel(box), let value = Int(String(found.token.filter { $0.isASCII && $0.isNumber }))
-      else { return nil }
-      return Total(amount: value, text: text)
-    }
-    let labels = rows.lines.filter { matches(keyword, cleaned($0.text)) && !matches(subtotalKeyword, $0.text) }
+  /// main의 합계 낱말(`totalKeyword`). 세금·점수 문구는 지우고 읽는다.
+  private static func mainTotal(_ rows: ProposalRows) -> Total? {
+    let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     for line in labels {
-      let text = cleaned(line.text)
-      if let found = candidate(number(after: keyword, in: text), text, line) { return found }
+      let text = withoutTax(line.text)
+      if let value = number(after: totalKeyword, in: text) { return Total(amount: value, text: text) }
       if let found = rows.observedRight(of: line).lazy.compactMap({ other in
-        candidate(number(after: "", in: other.text), other.text, other)
+        number(after: "", in: other.text).map { Total(amount: $0, text: other.text) }
       }).first {
         return found
       }
     }
     return rows.correctedValue(labels) { other in
-      guard matches(amountBox, other.text), isoDate(other.text) == nil,
-        var found = candidate(number(after: "", in: other.text), other.text, other)
+      guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+        isoDate(other.text) == nil, let amount = number(after: "", in: other.text)
       else { return nil }
-      found.needsReview = true
-      return found
+      return Total(amount: amount, text: other.text, needsReview: true)
     }
   }
 
-  /// 세금·점수 문구를 지우고, 할인 맥락이 있으면 결제 캡처 낱말과 `金額`도 지운 글.
-  private static func cleaned(_ text: String) -> String {
-    let withoutTax = text.replacingOccurrences(of: taxOrCount, with: " ", options: .regularExpression)
-    guard withoutTax.range(of: discount, options: .regularExpression) != nil else { return withoutTax }
-    return withoutTax.replacingOccurrences(of: addedLabels, with: " ", options: .regularExpression)
+  /// 결제 캡처의 합계 낱말(`captureTotalKeyword`). 같은 행에 가림이 인식하는 민감 라벨(승인·AUTH·承認·카드·会員·예약·TEL 등)이나 할인
+  /// 맥락이 있는 상자는 라벨로도 값으로도 쓰지 않는다. 그 행의 숫자는 그 번호나 할인액일 수 있다.
+  private static func captureTotal(_ rows: ProposalRows) -> Total? {
+    func usable(_ box: OCRLine) -> Bool {
+      !rows.row(of: box).contains { other in
+        let text = SensitiveText(other.text)
+        return matches(discount, other.text) || text.hasLabel || text.isWeakStandaloneLabel
+          || text.text.range(of: phoneNumber, options: .regularExpression) != nil
+      }
+    }
+    let labels = rows.lines.filter {
+      matches(captureTotalKeyword, $0.text) && !matches(subtotalKeyword, $0.text) && usable($0)
+    }
+    for line in labels {
+      if let value = number(after: captureTotalKeyword, in: line.text) { return Total(amount: value, text: line.text) }
+      if let found = rows.observedRight(of: line).lazy.compactMap({ other in
+        usable(other) ? number(after: "", in: other.text).map { Total(amount: $0, text: other.text) } : nil
+      }).first {
+        return found
+      }
+    }
+    return rows.correctedValue(labels) { other in
+      guard matches(captureAmountBox, other.text), isoDate(other.text) == nil, usable(other),
+        let amount = number(after: "", in: other.text)
+      else { return nil }
+      return Total(amount: amount, text: other.text, needsReview: true)
+    }
+  }
+
+  private static func withoutTax(_ text: String) -> String {
+    text.replacingOccurrences(of: taxOrCount, with: " ", options: .regularExpression)
   }
 
   private final class ProposalRows {
@@ -461,34 +416,17 @@ enum ProposalBuilder {
 
     init(ocr: OCRResult) { self.ocr = ocr }
 
-    func observedRight(of label: OCRLine, within: Double? = nil) -> [OCRLine] {
-      let mid = label.y + label.height / 2
-      let within = within ?? label.height / 2
-      return lines.filter {
-        $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < within
-      }
-    }
-
-    /// 같은 행보다 낮거나 높게, 라벨 높이 안쪽으로 엇갈린 오른쪽 상자(가까운 순).
-    func staggeredRight(of label: OCRLine) -> [OCRLine] {
-      let mid = label.y + label.height / 2
-      let sameIDs = Set(observedRight(of: label).map(\.id))
-      return observedRight(of: label, within: label.height).filter { !sameIDs.contains($0.id) }.sorted {
-        (abs($0.y + $0.height / 2 - mid), $0.x) < (abs($1.y + $1.height / 2 - mid), $1.x)
-      }
-    }
-
-    /// 같은 행 왼쪽에 숫자 없는 민감 번호 라벨 상자가 있고, 그 사이에 숫자가 든 상자가 없다(그 라벨의 값이다).
-    func followsSensitiveLabel(_ box: OCRLine) -> Bool {
+    /// 그 상자와 같은 행의 상자(자신 포함).
+    func row(of box: OCRLine) -> [OCRLine] {
       let mid = box.y + box.height / 2
-      let row = lines.filter { $0.id != box.id && abs($0.y + $0.height / 2 - mid) < box.height / 2 }
-      func hasDigit(_ line: OCRLine) -> Bool { line.text.contains { ("0"..."9").contains($0) } }
-      guard
-        let label = row.filter({
-          $0.x < box.x && !hasDigit($0) && ProposalBuilder.matches(ProposalBuilder.sensitiveLabel, $0.text)
-        }).max(by: { $0.x < $1.x })
-      else { return false }
-      return !row.contains { $0.x > label.x && $0.x < box.x && hasDigit($0) }
+      return lines.filter { abs($0.y + $0.height / 2 - mid) < box.height / 2 }
+    }
+
+    func observedRight(of label: OCRLine) -> [OCRLine] {
+      let mid = label.y + label.height / 2
+      return lines.filter {
+        $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < label.height / 2
+      }
     }
 
     // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.
@@ -510,7 +448,7 @@ enum ProposalBuilder {
   }
 
   /// 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자
-  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. 공백과 숫자는 두 앱에서 같게 직접 정한다.
+  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. 공백과 숫자(0-9, 전각 ０-９)는 두 앱에서 같게 직접 정한다.
   static let digit = "[0-9０-９]"
   static let krwMark =
     "(?<=\(digit))\(whitespace)*원|₩\(whitespace)*\(digit)|(?<![A-Za-z0-9])KRW(?![A-Za-z])"
@@ -535,26 +473,16 @@ enum ProposalBuilder {
     return hangulLines >= 2 ? "KRW" : "JPY"
   }
 
-  /// 라벨 뒤 첫 금액 글자와, 라벨과 금액 사이 글자. 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니고, 라벨과 금액 사이의 점수
-  /// (`合計(2点) ¥1,200`)는 건너뛴다.
-  static func number(after keyword: String, in text: String) -> (token: Substring, lead: Substring)? {
+  /// 라벨 뒤 첫 금액. 뒤에 `点`이 붙은 수(`2点`)는 점수라 금액이 아니고, 라벨과 금액 사이의 점수(`合計(2点) ¥1,200`)는 건너뛴다.
+  static func number(after keyword: String, in text: String) -> Int? {
     let pattern =
       (keyword.isEmpty ? "" : "(?:\(keyword))")
-      + "((?:[^0-9]|[0-9][0-9,，.]*\(whitespace)*点)*?)([0-9][0-9,，.]*)(?![0-9,，.]*\(whitespace)*点)"
+      + "(?:[^0-9]|[0-9][0-9,，.]*\(whitespace)*点)*?([0-9][0-9,，.]*)(?![0-9,，.]*\(whitespace)*点)"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
       let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let lead = Range(m.range(at: 1), in: text), let token = Range(m.range(at: 2), in: text)
+      let r = Range(m.range(at: 1), in: text)
     else { return nil }
-    return (text[token], text[lead])
-  }
-
-  /// 쉼표 뒤 자릿수가 3이 아닌 금액(`¥4,8080`)인지 본다. 끝에 붙은 구분 부호(`3,`)는 따지지 않는다.
-  private static func isWellFormed(_ token: Substring) -> Bool {
-    var trimmed = token
-    while let last = trimmed.last, ",，.".contains(last) { trimmed.removeLast() }
-    let integer = trimmed.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
-    let groups = integer.split(omittingEmptySubsequences: false) { $0 == "," || $0 == "，" }
-    return groups.count == 1 || ((1...3).contains(groups[0].count) && groups.dropFirst().allSatisfy { $0.count == 3 })
+    return Int(String(text[r].filter { $0.isASCII && $0.isNumber }))
   }
 
   static func matches(_ pattern: String, _ text: String) -> Bool {

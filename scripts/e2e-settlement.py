@@ -534,8 +534,8 @@ def a_final(prefix, shot):
 
 
 def a_settlement_transfer(id_, route, amount):
-    reach("settlement_screen", id=id_)
-    assert u.texts_within(id_) == [amount, route], u.texts_within(id_)
+    row = reach("settlement_screen", id=id_)
+    assert row.desc == f"{route}, {amount}", row.desc
 
 
 # ---------------------------------------------------------------- 흐름

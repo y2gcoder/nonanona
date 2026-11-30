@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -1587,6 +1588,9 @@ private fun LazyListScope.transfers(
         }
     }
     itemsIndexed(transfers) { i, t ->
+        val route = stringResource(R.string.settlement_transfer, name(t.from), name(t.to))
+        val amount = wonText(t.krw)
+        val announcement = stringResource(R.string.settlement_transfer_a11y, route, amount)
         Row(
             modifier =
                 Modifier
@@ -1594,22 +1598,21 @@ private fun LazyListScope.transfers(
                     .heightIn(min = DesignTokens.Size.rowMin)
                     .padding(horizontal = Spacing.m, vertical = Spacing.s)
                     .testTag("transfer_${i + 1}")
-                    .semantics(mergeDescendants = true) {},
+                    .clearAndSetSemantics { contentDescription = announcement },
             horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CategoryIcon(ExpenseCategory.Other, icon = R.drawable.ic_design_transfer)
             Column {
-                Text(wonText(t.krw), style = DesignTypography.amount)
+                Text(amount, style = DesignTypography.amount)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(
-                        stringResource(R.string.settlement_transfer, name(t.from), name(t.to)),
+                        route,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = DesignTypography.supporting,
                     )
                     Text(
                         stringResource(R.string.settlement_transfer_order, i + 1, transfers.size),
-                        modifier = Modifier.clearAndSetSemantics {},
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = DesignTypography.routeCode,
                     )

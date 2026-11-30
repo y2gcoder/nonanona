@@ -6,29 +6,23 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -37,7 +31,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -67,16 +61,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import app.nonanona.R
+import app.nonanona.design.BottomBar
+import app.nonanona.design.Button
+import app.nonanona.design.ButtonVariant
 import app.nonanona.design.CurrencyInputField
 import app.nonanona.design.DateInputField
+import app.nonanona.design.DesignTokens
+import app.nonanona.design.DesignTypography
+import app.nonanona.design.InfoRow
 import app.nonanona.design.InputField
 import app.nonanona.design.InputFieldKind
-import app.nonanona.design.NavigateBackButton
+import app.nonanona.design.SectionBand
 import app.nonanona.design.Spacing
 import app.nonanona.design.StatusLabel
 import app.nonanona.design.StatusRole
 import app.nonanona.design.TextRoles
-import app.nonanona.design.readableWidth
+import app.nonanona.design.designColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -155,7 +155,6 @@ class ReceiptReviewActions(
  * "확인하고 다음"으로 확인한다. 읽지 못한 사진은 이 사진만 다시 읽거나 값을 직접 입력한다.
  * 한 열로만 쌓는다(넓은 창에서는 영수증 목록 옆 칸이고, 두 칸은 접힘 양쪽에 놓인다).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiptReviewScreen(
     content: ReceiptReviewContent,
@@ -166,71 +165,57 @@ fun ReceiptReviewScreen(
 ) {
     val item = content.item
     val reviewable = item.state == ItemState.Ready || item.state == ItemState.Failed
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.draft_photo_title, item.position), modifier = Modifier.testTag("review_title")) },
-                navigationIcon = { onBack?.let { NavigateBackButton(it) } },
-            )
-        },
-        bottomBar = { if (reviewable) ConfirmBar(content, actions) },
+    ReceiptEditorLayout(
+        title = stringResource(R.string.draft_photo_title, item.position),
+        listTag = "review_screen",
+        titleModifier = Modifier.testTag("review_title"),
+        onBack = onBack,
+        actions =
+            if (reviewable) {
+                { ConfirmBar(content, actions) }
+            } else {
+                null
+            },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
-    ) { padding ->
-        // 아래 확인 막대(자판이 올라오면 그 위로 올라간다)만큼 목록의 보이는 영역 자체를 줄인다. 안쪽 여백(contentPadding)으로
-        // 두면 영역 크기가 그대로라, 자판이 올라올 때 포커스된 입력 칸이 막대 뒤에 가려진 채 남는다(접은 바깥 화면에서 재현).
-        // 영역이 줄면 스크롤 컨테이너가 포커스된 칸을 보이는 곳으로 옮긴다.
-        LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = Spacing.l),
-            verticalArrangement = Arrangement.spacedBy(Spacing.s),
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(bottom = padding.calculateBottomPadding())
-                    .readableWidth()
-                    .testTag("review_screen"),
-        ) {
-            item { Header(item, content) }
-            item { ImageArea(content, actions) }
-            when (item.state) {
-                ItemState.Ready -> {
-                    item { MaskHeader(content) }
-                    items(
-                        content.proposal
-                            ?.ocr
-                            ?.lines
-                            .orEmpty(),
-                        key = { "line-${it.id}" },
-                    ) { line ->
-                        MaskLineRow(
-                            line = line,
-                            masked = line.id in content.review.maskLineIds,
-                            suggested = line.id in content.proposal?.suggestedMaskLineIds.orEmpty(),
-                            onToggle = { actions.edit(ReviewEdit.ToggleLine(line.id)) },
-                        )
-                    }
-                    itemsIndexed(content.review.regions, key = { _, r -> "region-${r.id}" }) { index, region ->
-                        RegionRow(index + 1, region, actions.edit)
-                    }
-                    item {
-                        OutlinedButton(
-                            onClick = { actions.edit(ReviewEdit.AddRegion) },
-                            modifier = Modifier.padding(horizontal = Spacing.m).heightIn(min = 48.dp).testTag("mask_add_region"),
-                        ) { Text(stringResource(R.string.review_add_region)) }
-                    }
-                    item { Fields(content, actions, editable = true) }
+    ) {
+        item { Header(item, content) }
+        item { ImageArea(content, actions) }
+        when (item.state) {
+            ItemState.Ready -> {
+                item { MaskHeader(content, actions) }
+                itemsIndexed(content.review.regions, key = { _, region -> "region-${region.id}" }) { index, region ->
+                    RegionRow(index + 1, region, actions.edit)
                 }
-
-                ItemState.Failed -> {
-                    item { FailedSection(item, actions) }
-                    item { Fields(content, actions, editable = true) }
+                items(
+                    content.proposal
+                        ?.ocr
+                        ?.lines
+                        .orEmpty(),
+                    key = { "line-${it.id}" },
+                ) { line ->
+                    MaskLineRow(
+                        line = line,
+                        masked = line.id in content.review.maskLineIds,
+                        suggested = line.id in content.proposal?.suggestedMaskLineIds.orEmpty(),
+                        onToggle = { actions.edit(ReviewEdit.ToggleLine(line.id)) },
+                    )
                 }
-
-                ItemState.Confirmed -> {
-                    item { Fields(content, actions, editable = false) }
-                }
-
-                ItemState.Queued, ItemState.Processing -> {}
+                item { SectionBand() }
+                item { Fields(content, actions, editable = true) }
             }
+
+            ItemState.Failed -> {
+                item { SectionBand() }
+                item { FailedSection(item, actions) }
+                item { Fields(content, actions, editable = true) }
+            }
+
+            ItemState.Confirmed -> {
+                item { SectionBand() }
+                item { Fields(content, actions, editable = false) }
+            }
+
+            ItemState.Queued, ItemState.Processing -> {}
         }
     }
 }
@@ -241,7 +226,11 @@ private fun Header(
     content: ReceiptReviewContent,
 ) {
     Column(Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             StatusLabel(stringResource(item.reviewStatusRes()), item.reviewStatusRole(), Modifier.testTag("review_status"))
             Text(
                 stringResource(R.string.review_summary, content.confirmedCount, content.totalCount),
@@ -271,28 +260,46 @@ private fun ImageArea(
     actions: ReceiptReviewActions,
 ) {
     val item = content.item
+    val colors = MaterialTheme.designColors
+    val segmentColors =
+        SegmentedButtonDefaults.colors(
+            activeContainerColor = colors.ink,
+            activeContentColor = colors.onInk,
+            activeBorderColor = colors.ink,
+            inactiveContainerColor = colors.background,
+            inactiveContentColor = colors.content,
+            inactiveBorderColor = colors.line,
+        )
     Column(Modifier.padding(horizontal = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         if (item.state == ItemState.Ready) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("review_view_mode")) {
                 SegmentedButton(
                     selected = !content.showsMaskedPreview,
                     onClick = { actions.setShowsMaskedPreview(false) },
+                    colors = segmentColors,
                     shape = SegmentedButtonDefaults.itemShape(0, 2),
                     modifier = Modifier.testTag("review_view_original"),
-                ) { Text(stringResource(R.string.review_view_original)) }
+                ) { Text(stringResource(R.string.review_view_original), style = DesignTypography.chip) }
                 SegmentedButton(
                     selected = content.showsMaskedPreview,
                     onClick = { actions.setShowsMaskedPreview(true) },
+                    colors = segmentColors,
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                     modifier = Modifier.testTag("review_view_masked"),
-                ) { Text(stringResource(R.string.review_view_masked)) }
+                ) { Text(stringResource(R.string.review_view_masked), style = DesignTypography.chip) }
             }
         }
         when {
             item.state == ItemState.Confirmed -> {
                 val artifact = content.confirmedArtifact
                 if (artifact != null) {
-                    PngImage(artifact, stringResource(R.string.review_confirmed_description), Modifier.testTag("review_confirmed_artifact"))
+                    ReceiptImageFrame {
+                        PngImage(
+                            artifact,
+                            stringResource(R.string.review_confirmed_description),
+                            Modifier.testTag("review_confirmed_artifact"),
+                        )
+                    }
                 } else {
                     Text(
                         stringResource(R.string.review_manual_note),
@@ -306,11 +313,13 @@ private fun ImageArea(
                 LaunchedEffect(content.preview == null) { if (content.preview == null) actions.requestPreview() }
                 val preview = content.preview
                 if (preview != null) {
-                    PngImage(
-                        preview.pngBytes,
-                        stringResource(R.string.review_preview_description, preview.maskCount),
-                        Modifier.testTag("review_preview"),
-                    )
+                    ReceiptImageFrame {
+                        PngImage(
+                            preview.pngBytes,
+                            stringResource(R.string.review_preview_description, preview.maskCount),
+                            Modifier.testTag("review_preview"),
+                        )
+                    }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                         CircularProgressIndicator()
@@ -326,7 +335,9 @@ private fun ImageArea(
                     } else {
                         stringResource(R.string.review_original_description, item.position)
                     }
-                OriginalPhoto(content.photo, content.proposal, if (item.state == ItemState.Ready) content.review else null, description)
+                ReceiptImageFrame {
+                    OriginalPhoto(content.photo, content.proposal, if (item.state == ItemState.Ready) content.review else null, description)
+                }
             }
         }
         if (item.state == ItemState.Ready) {
@@ -336,20 +347,45 @@ private fun ImageArea(
 }
 
 @Composable
-private fun MaskHeader(content: ReceiptReviewContent) {
+private fun ReceiptImageFrame(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.designColors.container,
+        shape = RoundedCornerShape(DesignTokens.Radius.radiusXl),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(Modifier.padding(Spacing.s)) { content() }
+    }
+}
+
+@Composable
+private fun MaskHeader(
+    content: ReceiptReviewContent,
+    actions: ReceiptReviewActions,
+) {
     Column(Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        Text(
-            stringResource(R.string.review_mask_count, content.review.maskCount),
-            style = TextRoles.sectionTitle,
-            modifier = Modifier.semantics { heading() }.testTag("mask_count"),
-        )
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                stringResource(R.string.review_mask_warning),
-                style = TextRoles.supporting,
-                modifier = Modifier.padding(Spacing.m).testTag("mask_warning"),
+                stringResource(R.string.review_mask_count, content.review.maskCount),
+                style = DesignTypography.bodyStrong,
+                modifier = Modifier.semantics { heading() }.testTag("mask_count"),
+            )
+            Button(
+                stringResource(R.string.review_add_region),
+                onClick = { actions.edit(ReviewEdit.AddRegion) },
+                modifier = Modifier.testTag("mask_add_region"),
+                variant = ButtonVariant.Text,
             )
         }
+        Text(
+            stringResource(R.string.review_mask_warning),
+            style = DesignTypography.supporting,
+            color = MaterialTheme.designColors.contentSecondary,
+            modifier = Modifier.testTag("mask_warning"),
+        )
     }
 }
 
@@ -402,7 +438,6 @@ private fun RegionRow(
     val label = stringResource(R.string.review_region_label, number)
     val state = stringResource(R.string.review_region_state, region.topPercent, region.bottomPercent)
     Column(Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        HorizontalDivider()
         Text(
             stringResource(R.string.review_region, number, region.topPercent, region.bottomPercent),
             style = TextRoles.body,
@@ -447,10 +482,12 @@ private fun RegionButton(
 ) {
     val text = stringResource(label)
     val description = stringResource(R.string.review_region_action, number, text)
-    OutlinedButton(
-        onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }.testTag("region_${number}_$tag"),
-    ) { Text(text) }
+    Button(
+        text,
+        onClick,
+        modifier = Modifier.semantics { contentDescription = description }.testTag("region_${number}_$tag"),
+        variant = ButtonVariant.Secondary,
+    )
 }
 
 @Composable
@@ -461,9 +498,12 @@ private fun FailedSection(
     Column(Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(stringResource(R.string.review_failed_title), style = TextRoles.sectionTitle, modifier = Modifier.semantics { heading() })
         Text(stringResource(item.reviewFailureRes()), style = TextRoles.body)
-        OutlinedButton(onClick = actions.retry, modifier = Modifier.heightIn(min = 48.dp).testTag("review_retry")) {
-            Text(stringResource(R.string.review_retry))
-        }
+        Button(
+            stringResource(R.string.review_retry),
+            actions.retry,
+            Modifier.testTag("review_retry"),
+            variant = ButtonVariant.Secondary,
+        )
         Text(stringResource(R.string.review_failed_help), style = TextRoles.supporting, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -483,13 +523,14 @@ private fun Fields(
         )
         if (!editable) {
             val fields = item.confirmed?.fields ?: return@Column
-            Text("${stringResource(R.string.review_merchant)}: ${fields.merchant ?: stringResource(R.string.review_merchant_none)}")
-            Text("${stringResource(R.string.review_date)}: ${fields.date}")
-            Text(
-                "${stringResource(
-                    R.string.review_amount,
-                )}: ${ReviewForm.amountText(fields.amountMinor, fields.currency)} ${fields.currency}",
+            InfoRow(stringResource(R.string.review_merchant), fields.merchant ?: stringResource(R.string.review_merchant_none))
+            InfoRow(stringResource(R.string.review_date), fields.date)
+            InfoRow(
+                stringResource(R.string.review_amount),
+                "${ReviewForm.amountText(fields.amountMinor, fields.currency)} ${fields.currency}",
                 modifier = Modifier.testTag("review_confirmed_amount"),
+                isAmount = true,
+                showDivider = false,
             )
             return@Column
         }
@@ -499,6 +540,7 @@ private fun Fields(
             onValueChange = { actions.edit(ReviewEdit.Merchant(it)) },
             modifier = Modifier.testTag("review_merchant"),
             errorMessage = problem(content, FieldProblem.Merchant),
+            revealWhileEditing = true,
         )
         DateInputField(
             label = stringResource(R.string.review_date),
@@ -509,14 +551,20 @@ private fun Fields(
             yearRange = ReviewForm.dateYears,
             buttonModifier = Modifier.testTag("review_date"),
         )
-        InputField(
-            label = stringResource(R.string.review_amount),
-            value = content.review.amount,
-            onValueChange = { actions.edit(ReviewEdit.Amount(it)) },
-            modifier = Modifier.testTag("review_amount"),
-            kind = InputFieldKind.Amount,
-            errorMessage = problem(content, FieldProblem.Amount),
-        )
+        BoxWithConstraints {
+            val stack = maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.5f
+            if (stack) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    ReviewAmount(content, actions)
+                    ReviewCurrency(content, actions)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    ReviewAmount(content, actions, Modifier.weight(1f))
+                    ReviewCurrency(content, actions, Modifier.weight(1f))
+                }
+            }
+        }
         if (content.proposal?.needsTotalReview == true) {
             Text(
                 stringResource(R.string.review_total_check),
@@ -524,16 +572,42 @@ private fun Fields(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        CurrencyInputField(
-            label = stringResource(R.string.review_currency),
-            code = content.review.currency,
-            codes = ReviewForm.currencies.map { it.first },
-            onCodeChange = { actions.edit(ReviewEdit.Currency(it)) },
-            errorMessage = problem(content, FieldProblem.Currency),
-            buttonModifier = Modifier.testTag("review_currency"),
-        )
         Text(stringResource(R.string.review_currency_note), style = TextRoles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+@Composable
+private fun ReviewAmount(
+    content: ReceiptReviewContent,
+    actions: ReceiptReviewActions,
+    modifier: Modifier = Modifier,
+) {
+    InputField(
+        label = stringResource(R.string.review_amount),
+        value = content.review.amount,
+        onValueChange = { actions.edit(ReviewEdit.Amount(it)) },
+        modifier = modifier.testTag("review_amount"),
+        kind = InputFieldKind.Amount,
+        errorMessage = problem(content, FieldProblem.Amount),
+        revealWhileEditing = true,
+    )
+}
+
+@Composable
+private fun ReviewCurrency(
+    content: ReceiptReviewContent,
+    actions: ReceiptReviewActions,
+    modifier: Modifier = Modifier,
+) {
+    CurrencyInputField(
+        label = stringResource(R.string.review_currency),
+        code = content.review.currency,
+        codes = ReviewForm.currencies.map { it.first },
+        onCodeChange = { actions.edit(ReviewEdit.Currency(it)) },
+        modifier = modifier,
+        errorMessage = problem(content, FieldProblem.Currency),
+        buttonModifier = Modifier.testTag("review_currency"),
+    )
 }
 
 @Composable
@@ -557,54 +631,54 @@ private fun ConfirmBar(
     content: ReceiptReviewContent,
     actions: ReceiptReviewActions,
 ) {
-    Surface(tonalElevation = 3.dp, modifier = Modifier.imePadding()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .readableWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = Spacing.m, vertical = Spacing.s),
-            verticalArrangement = Arrangement.spacedBy(Spacing.s),
-        ) {
-            if (content.confirmFailed) {
+    val colors = MaterialTheme.designColors
+    val hasProblems = content.problems.isNotEmpty()
+    val hint =
+        when {
+            hasProblems -> R.string.review_hint_problems
+            content.item.state == ItemState.Failed -> R.string.review_hint_manual
+            else -> R.string.review_hint_ready
+        }
+    BottomBar(
+        stringResource(R.string.review_confirm_next),
+        actions.confirmAndNext,
+        enabled = !hasProblems && !content.busy,
+        buttonModifier = Modifier.testTag("review_confirm_next"),
+    ) {
+        if (content.confirmFailed) {
+            Text(
+                stringResource(R.string.review_confirm_error),
+                style = DesignTypography.supporting,
+                color = colors.error,
+                modifier = Modifier.testTag("review_confirm_error"),
+            )
+        }
+        if (content.saveFailed) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.End),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    stringResource(R.string.review_confirm_error),
-                    style = TextRoles.caption,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("review_confirm_error"),
+                    stringResource(R.string.review_save_error),
+                    style = DesignTypography.supporting,
+                    color = colors.error,
+                    modifier = Modifier.testTag("review_save_error"),
+                )
+                Button(
+                    stringResource(R.string.review_save_retry),
+                    actions.retrySave,
+                    Modifier.testTag("review_save_retry"),
+                    variant = ButtonVariant.Text,
                 )
             }
-            if (content.saveFailed) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                    Text(
-                        stringResource(R.string.review_save_error),
-                        style = TextRoles.caption,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f).testTag("review_save_error"),
-                    )
-                    OutlinedButton(onClick = actions.retrySave, modifier = Modifier.heightIn(min = 48.dp).testTag("review_save_retry")) {
-                        Text(stringResource(R.string.review_save_retry))
-                    }
-                }
-            }
-            val hint =
-                when {
-                    content.problems.isNotEmpty() -> R.string.review_hint_problems
-                    content.item.state == ItemState.Failed -> R.string.review_hint_manual
-                    else -> R.string.review_hint_ready
-                }
-            Text(
-                stringResource(hint),
-                style = TextRoles.caption,
-                color = if (content.problems.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag("review_confirm_hint"),
-            )
-            Button(
-                onClick = actions.confirmAndNext,
-                enabled = content.problems.isEmpty() && !content.busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("review_confirm_next"),
-            ) { Text(stringResource(R.string.review_confirm_next)) }
         }
+        Text(
+            stringResource(hint),
+            style = DesignTypography.supporting,
+            color = if (hasProblems) colors.error else colors.contentSecondary,
+            modifier = Modifier.testTag("review_confirm_hint"),
+        )
     }
 }
 
@@ -642,7 +716,7 @@ private fun OriginalPhoto(
         Modifier
             .fillMaxWidth()
             .aspectRatio(aspect)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(MaterialTheme.designColors.container)
             // testTag는 clearAndSetSemantics보다 앞에 둔다(뒤에 두면 함께 지워진다).
             .testTag("review_original")
             .clearAndSetSemantics { contentDescription = description },

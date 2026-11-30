@@ -121,13 +121,16 @@ def reach(screen, **query):
         nodes = u.dump()
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
-        bar = u.find(nodes, id="review_confirm_hint")
-        top = box.bounds[1] + 200 if box else 0
-        bottom = bar.bounds[1] - 10 if bar and screen == "review_screen" else (box.bounds[3] if box else 10**6)
+        # 검토 화면의 목록 태그는 앱 막대와 확인 막대를 뺀 실제 뷰포트다.
+        top = box.bounds[1] + (1 if screen == "review_screen" else 200) if box else 0
+        bottom = box.bounds[3] - (1 if screen == "review_screen" else 0) if box else 10**6
         if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
-            return hit
+            time.sleep(0.5)
+            current = u.find(**query)
+            if current and current.bounds == hit.bounds:
+                return current
+            continue
         x1, y1, x2, y2 = box.bounds
-        y2 = min(y2, bottom)  # 하단 확인 막대 위에서만 민다
         x, a, b = (x1 + x2) // 2, top + (y2 - top) // 4, top + 3 * (y2 - top) // 4
         start, end = (b, a) if direction == 1 else (a, b)
         u.sh(f"input swipe {x} {start} {x} {end} 400")
@@ -270,7 +273,7 @@ def main():
     for code in ("USD", "JPY"):
         u.tap(reach("review_screen", id="review_currency"))
         u.tap(u.wait(text=code))
-        assert code in texts("review_currency")
+        assert code in reach("review_screen", id="review_currency").desc or code in texts("review_currency")
     hide_keyboard()
     base.shot("android-review-manual-entry")
     nxt = confirm_next()
@@ -302,7 +305,7 @@ def main():
         row = reach("review_screen", id=f"mask_line_{lid}")
         assert not row.checked
         u.tap(row)
-        until(lambda: u.find(id=f"mask_line_{lid}").checked, 5, f"line {lid} masked")
+        assert reach("review_screen", id=f"mask_line_{lid}").checked, f"line {lid} masked"
     u.tap(reach("review_screen", id="mask_add_region"))
     target = (int(plan["BAND_TOP"]), int(plan["BAND_HEIGHT"]))
 

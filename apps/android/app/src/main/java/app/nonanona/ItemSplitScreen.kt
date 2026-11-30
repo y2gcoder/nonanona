@@ -1,42 +1,46 @@
 package app.nonanona
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.nonanona.design.NavigateBackButton
+import app.nonanona.design.BottomBar
+import app.nonanona.design.Button
+import app.nonanona.design.ButtonVariant
+import app.nonanona.design.DesignTypography
+import app.nonanona.design.InfoRow
+import app.nonanona.design.InputField
+import app.nonanona.design.InputFieldKind
+import app.nonanona.design.PersonChip
+import app.nonanona.design.SectionBand
 import app.nonanona.design.Spacing
+import app.nonanona.design.StatusLabel
+import app.nonanona.design.StatusRole
+import app.nonanona.design.SummaryCard
 import app.nonanona.design.TextRoles
-import app.nonanona.design.readableWidth
+import app.nonanona.design.designColors
 import app.nonanona.feature.receiptimport.ItemAllocation
 import app.nonanona.feature.receiptimport.ItemAllocationProblem
 import app.nonanona.feature.receiptimport.ItemAllocationResult
@@ -45,6 +49,7 @@ import app.nonanona.feature.receiptimport.ItemMemberShare
 import app.nonanona.feature.receiptimport.ItemPlan
 import app.nonanona.feature.receiptimport.ItemPlanLine
 import app.nonanona.feature.receiptimport.ItemTranslationAvailability
+import app.nonanona.feature.receiptimport.ReceiptEditorLayout
 import app.nonanona.feature.receiptimport.SummaryKind
 import app.nonanona.feature.settlement.KrwBasis
 import app.nonanona.feature.settlement.ProposalBasis
@@ -68,7 +73,6 @@ data class ItemSplitPerson(
  * 여행방에는 방장이 검토에서 "포함하기"를 누를 때 사람마다 원 단위 몫만 간다(지금 직접 나누기와 같은 값).
  * 영수증 가져오기(품목 계획)와 정산(구성원·원화)을 함께 쓰므로 앱 계층에 둔다.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ItemSplitScreen(
     plan: ItemPlan?,
@@ -101,136 +105,147 @@ internal fun ItemSplitScreen(
     if (retranslation != null) {
         ItemRetranslationDialog(retranslationReceipt, retranslation, retranslationState)
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.items_title)) },
-                navigationIcon = { onBack?.let { NavigateBackButton(it) } },
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + Spacing.l),
-            // 자판이 올라오면 보이는 영역 자체를 줄여 포커스된 칸을 자판 위로 옮긴다(검토 화면과 같은 이유, apps/README).
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .imePadding()
-                    .readableWidth()
-                    .testTag("item_split_screen"),
-        ) {
-            item {
-                Text(
-                    stringResource(if (proposal == null) R.string.items_privacy else R.string.proposal_privacy),
-                    style = TextRoles.supporting,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(Spacing.m).testTag("items_privacy"),
-                )
-            }
-            if (plan == null && loadFailure != null) {
-                // 저장한 계획을 열지 못했다(통화를 받지 않는 경우와 다르다). 파일은 지우거나 덮지 않았다.
-                item {
-                    Column(Modifier.padding(Spacing.m)) {
-                        Text(
-                            stringResource(
-                                when (loadFailure) {
-                                    ItemPlanLoadFailure.Unreadable -> R.string.items_load_unreadable
-                                    ItemPlanLoadFailure.Invalid -> R.string.items_load_invalid
-                                },
-                            ),
-                            style = TextRoles.body,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.testTag("items_load_failed"),
-                        )
-                        TextButton(onClick = onRetryLoad, modifier = Modifier.testTag("items_load_retry")) {
-                            Text(stringResource(R.string.items_load_retry))
-                        }
-                    }
-                }
-                return@LazyColumn
-            }
+    ReceiptEditorLayout(
+        title = stringResource(R.string.items_title),
+        listTag = "item_split_screen",
+        onBack = onBack,
+        actions =
             if (plan == null) {
-                item {
+                null
+            } else {
+                { ItemSplitActions(plan, allocation, proposal, onApply, onPropose) }
+            },
+    ) {
+        if (plan != null) {
+            item { ItemTotals(plan) }
+            item { SectionBand() }
+        }
+        item {
+            Text(
+                stringResource(if (proposal == null) R.string.items_privacy else R.string.proposal_privacy),
+                style = TextRoles.supporting,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Spacing.m).testTag("items_privacy"),
+            )
+        }
+        if (plan == null && loadFailure != null) {
+            // 저장한 계획을 열지 못했다(통화를 받지 않는 경우와 다르다). 파일은 지우거나 덮지 않았다.
+            item {
+                Column(Modifier.padding(Spacing.m)) {
                     Text(
-                        stringResource(R.string.items_unsupported_currency),
+                        stringResource(
+                            when (loadFailure) {
+                                ItemPlanLoadFailure.Unreadable -> R.string.items_load_unreadable
+                                ItemPlanLoadFailure.Invalid -> R.string.items_load_invalid
+                            },
+                        ),
                         style = TextRoles.body,
-                        modifier = Modifier.padding(Spacing.m).testTag("items_unsupported"),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("items_load_failed"),
+                    )
+                    Button(
+                        stringResource(R.string.items_load_retry),
+                        onRetryLoad,
+                        Modifier.testTag("items_load_retry"),
+                        variant = ButtonVariant.Text,
                     )
                 }
-                return@LazyColumn
             }
+            return@ReceiptEditorLayout
+        }
+        if (plan == null) {
             item {
-                TranslationSection(translation, translatorIsPreview, hasTranslationSettings, onTranslate, onOpenTranslationSettings)
+                Text(
+                    stringResource(R.string.items_unsupported_currency),
+                    style = TextRoles.body,
+                    modifier = Modifier.padding(Spacing.m).testTag("items_unsupported"),
+                )
             }
-            item {
-                Block(stringResource(R.string.items_lines_title), stringResource(R.string.items_lines_hint)) {
-                    if (retranslationState.enabled) {
-                        if (restore == RetranslationRestore.Failed) {
-                            Text(
-                                stringResource(R.string.items_retranslation_load_failed),
-                                style = TextRoles.supporting,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            TextButton(onClick = { retranslationState.reload(retranslationReceipt) }) {
-                                Text(stringResource(R.string.items_load_retry))
-                            }
-                        }
-                        val available = plan.lines.filter { it.isRetranslatable }
-                        if (available.size > 1) {
-                            TextButton(
-                                onClick = { retranslationState.open(retranslationReceipt, available) },
-                                enabled = canRetranslate,
-                                modifier = Modifier.testTag("items_retranslate_batch"),
-                            ) { Text(stringResource(R.string.items_retranslate_batch)) }
-                        }
+            return@ReceiptEditorLayout
+        }
+        item {
+            TranslationSection(translation, translatorIsPreview, hasTranslationSettings, onTranslate, onOpenTranslationSettings)
+        }
+        item { SectionBand() }
+        item {
+            Block(stringResource(R.string.items_lines_title), stringResource(R.string.items_lines_hint)) {
+                if (retranslationState.enabled) {
+                    if (restore == RetranslationRestore.Failed) {
+                        Text(
+                            stringResource(R.string.items_retranslation_load_failed),
+                            style = TextRoles.supporting,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Button(
+                            stringResource(R.string.items_load_retry),
+                            onClick = { retranslationState.reload(retranslationReceipt) },
+                            variant = ButtonVariant.Text,
+                        )
                     }
-                    if (saveFailed) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                stringResource(R.string.items_save_failed),
-                                style = TextRoles.supporting,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = onRetrySave, modifier = Modifier.testTag("items_retry_save")) {
-                                Text(stringResource(R.string.items_retry_save))
-                            }
-                        }
-                    }
-                    if (plan.lines.isEmpty()) {
-                        Text(stringResource(R.string.items_empty), style = TextRoles.supporting, modifier = Modifier.testTag("items_empty"))
+                    val available = plan.lines.filter { it.isRetranslatable }
+                    if (available.size > 1) {
+                        Button(
+                            stringResource(R.string.items_retranslate_batch),
+                            onClick = { retranslationState.open(retranslationReceipt, available) },
+                            variant = ButtonVariant.Text,
+                            enabled = canRetranslate,
+                            modifier = Modifier.testTag("items_retranslate_batch"),
+                        )
                     }
                 }
-            }
-            items(plan.lines, key = { it.id }) { line ->
-                ItemLine(line, plan.currency, people, edit)
-                if (retranslationState.enabled && line.isRetranslatable) {
-                    TextButton(
-                        onClick = { retranslationState.open(retranslationReceipt, listOf(line)) },
-                        enabled = canRetranslate,
-                        modifier = Modifier.padding(horizontal = Spacing.m).testTag("item_${line.id}_retranslate"),
-                    ) { Text(stringResource(R.string.items_retranslate)) }
+                if (saveFailed) {
+                    Text(
+                        stringResource(R.string.items_save_failed),
+                        style = TextRoles.supporting,
+                        color = MaterialTheme.designColors.error,
+                    )
+                    Button(
+                        stringResource(R.string.items_retry_save),
+                        onRetrySave,
+                        Modifier.testTag("items_retry_save"),
+                        variant = ButtonVariant.Text,
+                    )
                 }
-                HorizontalDivider()
-            }
-            item {
-                Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                    OutlinedButton(
-                        onClick = { edit { it.addLine(ItemPlanLine.Kind.Item, "", "").first } },
-                        modifier = Modifier.fillMaxWidth().testTag("items_add_item"),
-                    ) { Text(stringResource(R.string.items_add_item)) }
-                    OutlinedButton(
-                        onClick = { edit { it.addLine(ItemPlanLine.Kind.Adjustment, "", "").first } },
-                        modifier = Modifier.fillMaxWidth().testTag("items_add_adjustment"),
-                    ) { Text(stringResource(R.string.items_add_adjustment)) }
+                if (plan.lines.isEmpty()) {
+                    Text(stringResource(R.string.items_empty), style = TextRoles.supporting, modifier = Modifier.testTag("items_empty"))
                 }
             }
-            item { SummarySection(plan) }
-            if (proposal != null) {
-                item { ProposalSection(plan, people, allocation, proposal, onChooseRemainder, onPropose) }
-            } else {
-                item { ResultSection(plan, people, krw, allocation, onApply) }
+        }
+        items(plan.lines, key = { it.id }) { line ->
+            ItemLine(line, plan.currency, people, edit)
+            if (retranslationState.enabled && line.isRetranslatable) {
+                Button(
+                    stringResource(R.string.items_retranslate),
+                    onClick = { retranslationState.open(retranslationReceipt, listOf(line)) },
+                    variant = ButtonVariant.Text,
+                    enabled = canRetranslate,
+                    modifier = Modifier.padding(horizontal = Spacing.m).testTag("item_${line.id}_retranslate"),
+                )
             }
+        }
+        item {
+            Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                Button(
+                    stringResource(R.string.items_add_item),
+                    variant = ButtonVariant.Secondary,
+                    onClick = { edit { it.addLine(ItemPlanLine.Kind.Item, "", "").first } },
+                    modifier = Modifier.fillMaxWidth().testTag("items_add_item"),
+                )
+                Button(
+                    stringResource(R.string.items_add_adjustment),
+                    variant = ButtonVariant.Secondary,
+                    onClick = { edit { it.addLine(ItemPlanLine.Kind.Adjustment, "", "").first } },
+                    modifier = Modifier.fillMaxWidth().testTag("items_add_adjustment"),
+                )
+            }
+        }
+        item { SectionBand() }
+        item { SummarySection(plan) }
+        item { SectionBand() }
+        if (proposal != null) {
+            item { ProposalSection(plan, people, allocation, proposal, onChooseRemainder) }
+        } else {
+            item { ResultSection(plan, people, krw, allocation) }
         }
     }
 }
@@ -242,7 +257,7 @@ private fun Block(
     content: @Composable () -> Unit,
 ) {
     Column(Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        Text(title, style = TextRoles.sectionTitle)
+        Text(title, style = TextRoles.sectionTitle, modifier = Modifier.semantics { heading() })
         content()
         hint?.let { Text(it, style = TextRoles.supporting, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -290,24 +305,28 @@ private fun TranslationSection(
             translation is ItemTranslationState.Translated || translation == ItemTranslationState.Failed ||
                 (translation as? ItemTranslationState.Available)?.availability == ItemTranslationAvailability.Ready
         if (canTranslate) {
-            OutlinedButton(onClick = onTranslate, modifier = Modifier.testTag("items_translate")) {
-                Text(
-                    stringResource(
-                        if (translation ==
-                            ItemTranslationState.Failed
-                        ) {
-                            R.string.items_translate_again
-                        } else {
-                            R.string.items_translate
-                        },
-                    ),
-                )
-            }
+            Button(
+                stringResource(
+                    if (translation ==
+                        ItemTranslationState.Failed
+                    ) {
+                        R.string.items_translate_again
+                    } else {
+                        R.string.items_translate
+                    },
+                ),
+                onTranslate,
+                Modifier.testTag("items_translate"),
+                variant = ButtonVariant.Secondary,
+            )
         }
         if ((translation as? ItemTranslationState.Available)?.availability == ItemTranslationAvailability.NeedsDownload && hasSettings) {
-            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.testTag("items_translation_settings")) {
-                Text(stringResource(R.string.items_translation_settings))
-            }
+            Button(
+                stringResource(R.string.items_translation_settings),
+                onOpenSettings,
+                Modifier.testTag("items_translation_settings"),
+                variant = ButtonVariant.Secondary,
+            )
         }
     }
 }
@@ -334,72 +353,36 @@ private fun ItemLine(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("${tag}_original"),
         )
-        OutlinedTextField(
-            value = line.name,
-            onValueChange = { text -> edit { it.setName(line.id, text) } },
-            label = {
-                Text(
-                    stringResource(
-                        if (line.kind == ItemPlanLine.Kind.Adjustment) R.string.items_adjustment_name_hint else R.string.items_name_hint,
-                    ),
-                )
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("${tag}_name"),
-        )
-        when (line.nameSource) {
-            ItemPlanLine.NameSource.OnDevice -> R.string.items_source_device
-            ItemPlanLine.NameSource.Preview -> R.string.items_translator_preview
-            else -> null
-        }?.let {
-            Text(
-                stringResource(it),
-                style = TextRoles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("${tag}_source"),
-            )
-        }
-        OutlinedTextField(
-            value = line.amountText,
-            onValueChange = { text -> edit { it.setAmount(line.id, text) } },
-            label = {
-                Text(
-                    stringResource(
-                        if (line.kind == ItemPlanLine.Kind.Adjustment) R.string.items_adjustment_amount else R.string.items_amount,
-                        currency,
-                    ),
-                )
-            },
-            singleLine = true,
-            textStyle = TextRoles.body.copy(textAlign = TextAlign.End),
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = if (line.kind == ItemPlanLine.Kind.Adjustment) KeyboardType.Text else KeyboardType.Number,
-                    autoCorrectEnabled = false,
-                ),
-            modifier = Modifier.fillMaxWidth().testTag("${tag}_amount"),
-        )
+        ItemLineFields(line, currency, edit, tag)
         if (line.needsCheck) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("${tag}_flags")) {
-                Text(
-                    line.flags.map { flagText(it) }.joinToString(" "),
-                    style = TextRoles.supporting,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
+            Text(
+                line.flags.map { flagText(it) }.joinToString(" "),
+                style = TextRoles.supporting,
+                color = MaterialTheme.designColors.error,
+                modifier = Modifier.testTag("${tag}_flags"),
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusLabel(stringResource(R.string.processing_ready), StatusRole.Attention)
+                Button(
+                    stringResource(R.string.items_check),
+                    onClick = { edit { it.markChecked(line.id) } },
+                    modifier = Modifier.testTag("${tag}_check"),
+                    variant = ButtonVariant.Text,
                 )
-                OutlinedButton(onClick = { edit { it.markChecked(line.id) } }, modifier = Modifier.testTag("${tag}_check")) {
-                    Text(stringResource(R.string.items_check))
-                }
             }
         }
         if (!line.excluded) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 people.forEachIndexed { i, person ->
                     val on = person.id in line.assignees
-                    FilterChip(
+                    PersonChip(
+                        name = person.name,
                         selected = on,
                         onClick = { edit { it.setAssignee(line.id, person.id, !on) } },
-                        label = { Text(person.name) },
                         modifier = Modifier.testTag("${tag}_person_${i + 1}"),
                     )
                 }
@@ -407,7 +390,7 @@ private fun ItemLine(
         }
         if (line.isManual) {
             TextButton(onClick = { edit { it.removeManual(line.id) } }, modifier = Modifier.testTag("${tag}_remove")) {
-                Text(stringResource(R.string.items_remove), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.items_remove), color = MaterialTheme.designColors.error, style = DesignTypography.bodyStrong)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,6 +402,62 @@ private fun ItemLine(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ItemLineFields(
+    line: ItemPlanLine,
+    currency: String,
+    edit: ((ItemPlan) -> ItemPlan) -> Unit,
+    tag: String,
+) {
+    val adjustment = line.kind == ItemPlanLine.Kind.Adjustment
+    val nameField: @Composable (Modifier) -> Unit = { modifier ->
+        InputField(
+            label = stringResource(if (adjustment) R.string.items_adjustment_name_hint else R.string.items_name_hint),
+            value = line.name,
+            onValueChange = { text -> edit { it.setName(line.id, text) } },
+            modifier = modifier.testTag("${tag}_name"),
+            autoCorrectEnabled = true,
+            revealWhileEditing = true,
+        )
+    }
+    val amountField: @Composable (Modifier) -> Unit = { modifier ->
+        InputField(
+            label = stringResource(if (adjustment) R.string.items_adjustment_amount else R.string.items_amount, currency),
+            value = line.amountText,
+            onValueChange = { text -> edit { it.setAmount(line.id, text) } },
+            modifier = modifier.testTag("${tag}_amount"),
+            kind = InputFieldKind.Amount,
+            keyboardType = if (adjustment) KeyboardType.Text else KeyboardType.Number,
+            revealWhileEditing = true,
+        )
+    }
+    BoxWithConstraints {
+        if (adjustment || maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.5f) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                nameField(Modifier)
+                amountField(Modifier)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                nameField(Modifier.weight(3f))
+                amountField(Modifier.weight(2f))
+            }
+        }
+    }
+    when (line.nameSource) {
+        ItemPlanLine.NameSource.OnDevice -> R.string.items_source_device
+        ItemPlanLine.NameSource.Preview -> R.string.items_translator_preview
+        else -> null
+    }?.let {
+        Text(
+            stringResource(it),
+            style = TextRoles.caption,
+            color = MaterialTheme.designColors.contentSecondary,
+            modifier = Modifier.testTag("${tag}_source"),
+        )
     }
 }
 
@@ -436,14 +475,25 @@ private fun flagText(flag: ItemFlag): String =
     )
 
 @Composable
-private fun Labeled(
-    label: String,
-    value: String,
-    tag: String? = null,
-) {
-    Row(Modifier.fillMaxWidth().let { m -> tag?.let { m.testTag(it) } ?: m }) {
-        Text(label, style = TextRoles.body, modifier = Modifier.weight(1f))
-        Text(value, style = TextRoles.body)
+private fun ItemTotals(plan: ItemPlan) {
+    val linesTotal = "${stringResource(R.string.items_lines_total)} ${originalAmount(plan.linesTotal, plan.currency)}"
+    val difference = plan.difference.takeIf { it != 0L }?.let { originalAmount(it, plan.currency) }
+    val detail = if (difference == null) linesTotal else stringResource(R.string.items_total_detail, linesTotal, difference)
+    Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        SummaryCard(
+            label = stringResource(R.string.items_receipt_total),
+            amount = originalAmount(plan.receiptTotalMinor, plan.currency),
+            detail = detail,
+            modifier = Modifier.testTag("items_lines_total"),
+        )
+        if (difference != null) {
+            Text(
+                stringResource(R.string.items_difference, difference),
+                style = TextRoles.supporting,
+                color = MaterialTheme.designColors.attention,
+                modifier = Modifier.testTag("items_difference"),
+            )
+        }
     }
 }
 
@@ -451,7 +501,7 @@ private fun Labeled(
 private fun SummarySection(plan: ItemPlan) {
     Block(stringResource(R.string.items_summary_title), null) {
         plan.summary.forEach { line ->
-            Labeled(
+            InfoRow(
                 stringResource(
                     when (line.kind) {
                         SummaryKind.Subtotal -> R.string.items_kind_subtotal
@@ -462,17 +512,8 @@ private fun SummarySection(plan: ItemPlan) {
                     },
                 ),
                 line.amountMinor?.let { originalAmount(it, plan.currency) } ?: stringResource(R.string.items_unread),
-                "items_summary_${line.id}",
-            )
-        }
-        Labeled(stringResource(R.string.items_lines_total), originalAmount(plan.linesTotal, plan.currency), "items_lines_total")
-        Labeled(stringResource(R.string.items_receipt_total), originalAmount(plan.receiptTotalMinor, plan.currency))
-        if (plan.difference != 0L) {
-            Text(
-                stringResource(R.string.items_difference, originalAmount(plan.difference, plan.currency)),
-                style = TextRoles.supporting,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("items_difference"),
+                Modifier.testTag("items_summary_${line.id}"),
+                isAmount = true,
             )
         }
         plan.ocrTotalMinor?.takeIf { it != plan.receiptTotalMinor }?.let {
@@ -487,7 +528,6 @@ private fun ResultSection(
     people: List<ItemSplitPerson>,
     krw: Long?,
     allocation: ItemAllocationResult?,
-    onApply: () -> Unit,
 ) {
     Block(stringResource(R.string.items_result_title), stringResource(R.string.items_apply_hint)) {
         if (plan.currency != "KRW") {
@@ -517,10 +557,6 @@ private fun ResultSection(
                     modifier = Modifier.testTag("items_remainder"),
                 )
             }
-            Button(
-                onClick = onApply,
-                modifier = Modifier.fillMaxWidth().testTag("items_apply"),
-            ) { Text(stringResource(R.string.items_apply)) }
         } else if (problem != null) {
             Text(
                 problemText(problem, plan, people),
@@ -594,7 +630,6 @@ private fun ProposalSection(
     allocation: ItemAllocationResult?,
     proposal: ItemProposalPanel,
     onChooseRemainder: (String) -> Unit,
-    onPropose: () -> Unit,
 ) {
     fun name(id: String) = people.firstOrNull { it.id == id }?.name
     Block(stringResource(R.string.proposal_title), stringResource(R.string.proposal_footer)) {
@@ -621,18 +656,15 @@ private fun ProposalSection(
                             modifier = Modifier.testTag("items_remainder"),
                         )
                         ok.floors.forEachIndexed { index, share ->
-                            FilterChip(
+                            PersonChip(
+                                name =
+                                    stringResource(
+                                        R.string.proposal_remainder_choice,
+                                        name(share.member) ?: stringResource(R.string.items_unknown_member),
+                                        wonText(ok.remaining),
+                                    ),
                                 selected = proposal.remainderChoice == share.member,
                                 onClick = { onChooseRemainder(share.member) },
-                                label = {
-                                    Text(
-                                        stringResource(
-                                            R.string.proposal_remainder_choice,
-                                            name(share.member) ?: stringResource(R.string.items_unknown_member),
-                                            wonText(ok.remaining),
-                                        ),
-                                    )
-                                },
                                 modifier = Modifier.testTag("items_remainder_${index + 1}"),
                             )
                         }
@@ -647,12 +679,6 @@ private fun ProposalSection(
                         modifier = Modifier.testTag("items_proposal_preview"),
                     )
                 }
-                val sending = proposal.sendState == ProposalSendState.Sending
-                Button(
-                    onClick = onPropose,
-                    enabled = proposal.request != null && !sending,
-                    modifier = Modifier.fillMaxWidth().testTag("items_propose"),
-                ) { Text(stringResource(if (sending) R.string.proposal_sending else R.string.proposal_send)) }
             } else if (problem != null) {
                 Text(
                     problemText(problem, plan, people),
@@ -661,34 +687,6 @@ private fun ProposalSection(
                     modifier = Modifier.testTag("items_problem"),
                 )
             }
-        }
-        if (proposal.consentChanged) {
-            Text(
-                stringResource(R.string.proposal_consent_changed),
-                style = TextRoles.supporting,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("items_proposal_consent_changed"),
-            )
-        }
-        when (val st = proposal.sendState) {
-            is ProposalSendState.Sent -> {
-                Text(
-                    stringResource(R.string.proposal_sent),
-                    style = TextRoles.supporting,
-                    modifier = Modifier.testTag("items_proposal_sent"),
-                )
-            }
-
-            is ProposalSendState.Failed -> {
-                Text(
-                    stringResource(st.failure.messageRes()),
-                    style = TextRoles.supporting,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("items_proposal_failed"),
-                )
-            }
-
-            else -> {}
         }
         proposal.sent?.let {
             Text(
@@ -701,15 +699,87 @@ private fun ProposalSection(
 }
 
 @Composable
+private fun ItemSplitActions(
+    plan: ItemPlan,
+    allocation: ItemAllocationResult?,
+    proposal: ItemProposalPanel?,
+    onApply: () -> Unit,
+    onPropose: () -> Unit,
+) {
+    val sending = proposal?.sendState == ProposalSendState.Sending
+    val buttonText =
+        when {
+            proposal == null -> R.string.items_apply
+            sending -> R.string.proposal_sending
+            else -> R.string.proposal_send
+        }
+    val canApply = allocation?.allocation != null
+    val enabled =
+        if (proposal ==
+            null
+        ) {
+            canApply
+        } else {
+            canApply && proposal.basis is ProposalBasis.Ready && proposal.request != null && !sending
+        }
+    val mismatch = allocation?.problem as? ItemAllocationProblem.TotalMismatch
+    val hasFeedback =
+        proposal?.consentChanged == true || proposal?.sendState is ProposalSendState.Sent ||
+            proposal?.sendState is ProposalSendState.Failed
+    BottomBar(
+        stringResource(buttonText),
+        onClick = if (proposal == null) onApply else onPropose,
+        buttonModifier = Modifier.testTag(if (proposal == null) "items_apply" else "items_propose"),
+        enabled = enabled,
+        guidance =
+            mismatch
+                ?.takeUnless {
+                    hasFeedback
+                }?.let { stringResource(R.string.items_problem_mismatch, originalAmount(it.difference, plan.currency)) },
+    ) {
+        if (proposal?.consentChanged == true) {
+            Text(
+                stringResource(R.string.proposal_consent_changed),
+                style = TextRoles.supporting,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("items_proposal_consent_changed").semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        when (val st = proposal?.sendState) {
+            is ProposalSendState.Sent -> {
+                Text(
+                    stringResource(R.string.proposal_sent),
+                    style = TextRoles.supporting,
+                    modifier = Modifier.testTag("items_proposal_sent").semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
+            is ProposalSendState.Failed -> {
+                Text(
+                    stringResource(st.failure.messageRes()),
+                    style = TextRoles.supporting,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("items_proposal_failed").semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
+            else -> {}
+        }
+    }
+}
+
+@Composable
 private fun ShareRows(
     shares: List<ItemMemberShare>,
     people: List<ItemSplitPerson>,
 ) {
     shares.forEachIndexed { i, share ->
-        Labeled(
+        InfoRow(
             people.firstOrNull { it.id == share.member }?.name ?: stringResource(R.string.items_unknown_member),
             wonText(share.krw),
-            "items_share_${i + 1}",
+            modifier = Modifier.testTag("items_share_${i + 1}"),
+            isAmount = true,
+            showDivider = i != shares.lastIndex,
         )
     }
 }

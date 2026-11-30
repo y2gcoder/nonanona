@@ -55,6 +55,7 @@
     <string name="items_unread">읽지 못함</string>
     <string name="items_lines_total">줄 합계</string>
     <string name="items_receipt_total">영수증 합계(확인한 값)</string>
+    <string name="items_total_detail">%1$s · 차이 %2$s</string>
     <string name="items_difference">차이 %1$s — 세금·할인·빠진 품목 때문일 수 있어요. 금액을 고치거나 조정 줄을 더해 주세요.</string>
     <string name="items_ocr_total_differs">영수증에서 읽은 합계(%1$s)가 확인한 합계와 달라요.</string>
     <string name="items_result_title">사람마다 부담</string>

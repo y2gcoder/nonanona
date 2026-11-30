@@ -361,9 +361,17 @@ def reach(screen, **query):
         nodes = u.dump()
         hit = u.find(nodes, **query)
         box = u.find(nodes, id=screen)
-        top = box.bounds[1] + 300 if box else 0
-        bottom = box.bounds[3] - 20 if box else 10**6
-        if hit and top <= hit.bounds[1] and hit.bounds[3] <= bottom:
+        # 품목 목록 태그는 앱 막대와 하단 막대를 뺀 실제 뷰포트다.
+        top = box.bounds[1] + (1 if screen == "item_split_screen" else 300) if box else 0
+        bottom = box.bounds[3] - (1 if screen == "item_split_screen" else 20) if box else 10**6
+        in_bar = (
+            screen == "item_split_screen"
+            and query.get("id") in ("items_apply", "items_propose")
+            and hit
+            and box
+            and hit.bounds[1] >= box.bounds[3]
+        )
+        if hit and (in_bar or top <= hit.bounds[1] and hit.bounds[3] <= bottom):
             time.sleep(0.8)
             again = u.find(id=query["id"]) if "id" in query else u.find(**query)
             if again and again.bounds == hit.bounds:

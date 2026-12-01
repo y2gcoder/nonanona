@@ -933,9 +933,7 @@ struct SettlementView: View {
       detail: mine?.detail(finalized: final != nil) ?? "", statusIdentifier: "settlement-status",
       amountIdentifier: "settlement-mine"
     ) {
-      Image(systemName: "airplane")
-        .font(.system(size: 32, weight: .semibold))
-        .foregroundStyle(Palette.onSettlementSummarySoft)
+      PlaneFriend(art: final == nil ? .base : .lift, size: 72)
     }
     .plainListRow(vertical: Spacing.s)
   }

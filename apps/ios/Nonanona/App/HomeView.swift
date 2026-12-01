@@ -15,7 +15,9 @@ struct HomeView: View {
         SummaryCard(
           label: "영수증 초안", amount: "사진 \(model.drafts.reduce(0) { $0 + $1.photoFileNames.count })장",
           detail: "기기에만 저장됨 · 초안 \(model.drafts.count)개"
-        )
+        ) {
+          PlaneFriend(art: .onSky, size: 64)
+        }
         .plainListRow(vertical: Spacing.s)
       }
 

@@ -10,7 +10,7 @@ struct SummaryCard<Artwork: View>: View {
   var emphasizesDetail = false
   /// 카드 안 상태 칩: "미리보기 · 아직 확정 전".
   var status: String?
-  /// 오른쪽 위 그림 자리(폭 약 96, 비행기 친구). 꾸밈이라 화면 읽기에서 숨기고, 아주 큰 글자에서는 빼서 금액 자리를 넓힌다.
+  /// 오른쪽 위 그림 자리(폭 약 96, 비행기 친구). 꾸밈이라 화면 읽기에서 숨기고, 아주 큰 글자이거나 금액이 그림 옆 한 줄에 들어가지 않으면 뺀다.
   @ViewBuilder var artwork: Artwork
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -18,11 +18,17 @@ struct SummaryCard<Artwork: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.xs) {
       Text(label).textRole(.supporting).foregroundStyle(Palette.onBrandSoft)
-      HStack(alignment: .top, spacing: Spacing.s) {
-        Text(amount).textRole(.amountHero).foregroundStyle(Palette.onBrand)
-        Spacer(minLength: 0)
-        if !dynamicTypeSize.isAccessibilitySize {
-          artwork.frame(maxWidth: 96).accessibilityHidden(true)
+      if dynamicTypeSize.isAccessibilitySize {
+        amountText
+      } else {
+        // 금액이 그림 옆에 한 줄로 들어갈 때만 그림을 둔다. 그림 때문에 금액이 중간에서 줄을 바꾸지 않는다.
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .top, spacing: Spacing.s) {
+            amountText.layoutPriority(1)
+            Spacer(minLength: 0)
+            artwork.frame(maxWidth: 96).accessibilityHidden(true)
+          }
+          amountText
         }
       }
       if let detail {
@@ -45,6 +51,10 @@ struct SummaryCard<Artwork: View>: View {
     .background(Palette.brand, in: .rect(cornerRadius: Radius.radiusXl))
     .accessibilityElement(children: .combine)
   }
+
+  private var amountText: some View {
+    Text(amount).textRole(.amountHero).foregroundStyle(Palette.onBrand)
+  }
 }
 
 extension SummaryCard where Artwork == EmptyView {
@@ -62,7 +72,7 @@ extension SummaryCard where Artwork == EmptyView {
         SummaryCard(
           label: "포함한 지출 · 예상 포함", amount: "412,000원", detail: "4명 · 지출 12건", status: "미리보기 · 아직 확정 전"
         ) {
-          Image(systemName: "airplane").resizable().scaledToFit().foregroundStyle(Palette.planeWing).frame(height: 40)
+          PlaneFriend(art: .onSky, size: 64)
         }
         SummaryCard(label: "내가 보낼 돈", amount: "136,030원", detail: "다라에게 보내면 끝나요.", emphasizesDetail: true)
       }

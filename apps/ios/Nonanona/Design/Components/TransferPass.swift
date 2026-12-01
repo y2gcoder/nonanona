@@ -14,7 +14,7 @@ struct TransferPass<Artwork: View>: View {
   let detail: String
   var statusIdentifier: String?
   var amountIdentifier: String?
-  /// 오른쪽 위 그림 자리(비행기 친구). 꾸밈이라 화면 읽기에서 숨기고, 아주 큰 글자에서는 빼서 금액 자리를 넓힌다.
+  /// 오른쪽 위 그림 자리(비행기 친구). 꾸밈이라 화면 읽기에서 숨기고, 아주 큰 글자이거나 금액이 그림 옆 한 줄에 들어가지 않으면 뺀다.
   @ViewBuilder var artwork: Artwork
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -30,18 +30,17 @@ struct TransferPass<Artwork: View>: View {
         .padding(.vertical, Spacing.xs)
         .background(Palette.settlementSummaryChip, in: .rect(cornerRadius: Radius.radiusS))
         .accessibilityIdentifier(statusIdentifier ?? "")
-      HStack(alignment: .top, spacing: Spacing.s) {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-          Text(label).textRole(.supporting).foregroundStyle(Palette.onSettlementSummarySoft)
-          Text(amount).textRole(.amountHero).foregroundStyle(Palette.onSettlementSummary)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, Spacing.s)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(amountIdentifier ?? "")
-        Spacer(minLength: 0)
-        if !dynamicTypeSize.isAccessibilitySize {
-          artwork.frame(maxWidth: 96).accessibilityHidden(true)
+      if dynamicTypeSize.isAccessibilitySize {
+        amountBlock
+      } else {
+        // 금액이 그림 옆에 한 줄로 들어갈 때만 그림을 둔다. 그림 때문에 금액이 숫자 중간에서 줄을 바꾸지 않는다.
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .top, spacing: Spacing.s) {
+            amountBlock.layoutPriority(1)
+            Spacer(minLength: 0)
+            artwork.frame(maxWidth: 96).accessibilityHidden(true)
+          }
+          amountBlock
         }
       }
       tear
@@ -52,6 +51,17 @@ struct TransferPass<Artwork: View>: View {
     .background(Palette.settlementSummary)
     .clipShape(.rect(cornerRadius: Radius.radiusXl))
     .accessibilityElement(children: .contain)
+  }
+
+  private var amountBlock: some View {
+    VStack(alignment: .leading, spacing: Spacing.xs) {
+      Text(label).textRole(.supporting).foregroundStyle(Palette.onSettlementSummarySoft)
+      Text(amount).textRole(.amountHero).foregroundStyle(Palette.onSettlementSummary)
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.top, Spacing.s)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier(amountIdentifier ?? "")
   }
 
   /// 카드 좌우 끝까지 긋는 점선과, 양 끝에서 화면 바탕색으로 뚫은 반원 홈. 카드 모서리 밖 절반은 잘린다.
@@ -90,11 +100,10 @@ struct TransferPass<Artwork: View>: View {
         TransferPass(
           status: "미리보기 · 아직 확정 전", label: "내가 보낼 돈", amount: "136,030원", detail: "받는 사람 다라"
         ) {
-          Image(systemName: "airplane").font(.system(size: 32, weight: .semibold))
-            .foregroundStyle(Palette.onSettlementSummarySoft)
+          PlaneFriend(art: .base, size: 72)
         }
         TransferPass(status: "정산 확정됨", label: "내가 보낼 돈", amount: "0원", detail: "보낼 돈이 없어요") {
-          EmptyView()
+          PlaneFriend(art: .lift, size: 72)
         }
       }
       .padding(Spacing.m)

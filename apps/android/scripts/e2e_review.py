@@ -209,7 +209,7 @@ def main():
     u.sh("svc power stayon true")
     u.sh("input keyevent KEYCODE_WAKEUP")
     adaptive.settle(1)
-    log(f"active display {adaptive.active_display()} (fold emulator, folded = outer phone screen)")
+    log(f"active display {u.active_display()} (fold emulator, folded = outer phone screen)")
     log("fresh install (local backend mode), 10 synthetic receipts into Pictures/NonanonaReview")
     u.adb("uninstall", PKG, check=False)
     u.adb("install", "-r", apk)
@@ -351,12 +351,12 @@ def main():
     hide_keyboard()
     until(lambda: u.find(id="review_save_error"), 10, "save error shown")
     assert reach("review_screen", id="review_amount").text == "888", "저장하지 못해도 화면의 입력은 남는다"
-    adaptive.shot("android-review-save-failed")
+    base.shot("android-review-save-failed")
     write_faults("reviews/", "processing.json")
     u.tap(u.find(id="review_confirm_next"))
     until(lambda: u.find(id="review_confirm_error"), 10, "confirm error shown")
     assert title() == typed_title, "확인을 저장하지 못하면 다음 사진으로 가지 않는다"
-    adaptive.shot("android-review-confirm-failed")
+    base.shot("android-review-confirm-failed")
     reach("review_screen", toward_top=True, id="review_status")
     assert texts("review_progress") == "확인 3/10" and texts("review_status") == "확인 필요"
     write_faults()
@@ -387,7 +387,7 @@ def main():
     assert reach("review_screen", id="review_merchant").text == "fold"
     adaptive.one_side_of_hinge(u.find(id="review_confirm_next"), "review confirm button")
     adaptive.one_side_of_hinge(u.find(id="review_screen"), "review pane")
-    adaptive.shot("android-review-unfolded-two-pane")
+    base.shot("android-review-unfolded-two-pane")
     adaptive.emu("fold")
     adaptive.settle()
     assert title() == f"사진 {typed}" and reach("review_screen", id="review_amount").text == "999"
@@ -404,11 +404,11 @@ def main():
     assert merchant and date_field and date_button, "큰 글자에서 가게와 날짜 칸이 함께 보인다"
     # 날짜 입력 틀은 위 라벨부터 시작한다.
     assert merchant.bounds[3] <= date_field.bounds[1] < date_button.bounds[1], "날짜 라벨이 가게 상자와 겹치지 않는다"
-    adaptive.shot("android-review-large-text-date")
+    base.shot("android-review-large-text-date")
     assert reach("review_screen", id="review_amount").text == "999"
     assert reach("review_screen", toward_top=True, id="mask_add_region").text == "가림 영역 더하기" or u.texts_within("mask_add_region") == ["가림 영역 더하기"]
     assert u.find(id="review_confirm_next").enabled
-    adaptive.shot("android-review-large-text")
+    base.shot("android-review-large-text")
     u.sh("settings put system font_scale 1.0")
     adaptive.settle()
     u.back()  # 목록으로(확인하지 않고 나가도 확인되지 않는다)
@@ -482,10 +482,8 @@ def exif_rotated_photo():
     until(lambda: title() == "사진 1" and texts("review_status") == "확인 필요", 15, "exif photo review")
     hide_keyboard()
     box = u.wait(id="review_original", timeout=10)
-    display, _, _ = adaptive.active_display()
-    u.sh(f"screencap -d {display} -p /sdcard/exif-ui.png")
-    u.adb("pull", "/sdcard/exif-ui.png", str(WORK / "exif-ui.png"))
-    adaptive.shot("android-review-exif-original")
+    u.screenshot(WORK / "exif-ui.png")
+    base.shot("android-review-exif-original")
     exif_draft = draft_with(1)
     inspect("align", "--screenshot", str(WORK / "exif-ui.png"), "--bounds", ",".join(map(str, box.bounds)),
             out=OUT / "android-review-exif-ui-alignment.json", draft=exif_draft)

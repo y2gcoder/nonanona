@@ -122,9 +122,41 @@ def back():
     time.sleep(0.8)
 
 
+def _physical_displays():
+    return re.findall(
+        r'DisplayDeviceInfo\{"[^"]*": uniqueId="local:(\d+)", (\d+) x (\d+).*?state (\w+),',
+        sh("dumpsys display"),
+    )
+
+
+def _on_display(displays):
+    active = [display for display in displays if display[3] == "ON"]
+    if len(active) != 1:
+        states = ", ".join(f"{display_id}={state}" for display_id, _, _, state in displays)
+        raise RuntimeError(f"Expected exactly one ON physical display; found: {states or 'no physical displays'}")
+    display_id, width, height, _ = active[0]
+    return display_id, int(width), int(height)
+
+
+def active_display():
+    """켜진 물리 화면의 ID와 크기. 접으면 바깥 화면, 펴면 안쪽 화면이 켜진다."""
+    return _on_display(_physical_displays())
+
+
 def screenshot(path):
+    displays = _physical_displays()
+    # 단일 화면은 screencap 기본값을 쓴다. Fold는 자세마다 물리 화면이 바뀐다.
+    args = [ADB, "shell", "-T", "screencap", "-p"]
+    if len(displays) > 1:
+        display_id, _, _ = _on_display(displays)
+        args.extend(["-d", display_id])
+    # shell -T는 PNG 바이트, 기기 stderr, 기기 종료 상태를 따로 돌려준다.
+    capture = subprocess.run(args, capture_output=True)
+    if capture.returncode or capture.stderr or not capture.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+        diagnostic = capture.stderr.decode("utf-8", "replace").strip() or "expected PNG output"
+        raise RuntimeError(f"{' '.join(args[3:])} failed (exit {capture.returncode}): {diagnostic}")
     with open(path, "wb") as f:
-        f.write(adb("exec-out", "screencap", "-p", binary=True))
+        f.write(capture.stdout)
 
 
 def scroll_to(timeout=30, **query):

@@ -20,9 +20,13 @@ else
   ok "mise.toml의 도구가 모두 설치됨"
 fi
 for t in gitleaks lefthook; do
-  want=$(mise which "$t" 2>/dev/null); got=$(command -v "$t" 2>/dev/null)
+  if ! want=$(mise which "$t" 2>/dev/null) || [[ -z $want ]]; then
+    bad "$t: mise가 고정한 실행 파일을 찾을 수 없습니다 ('mise run setup')"
+    continue
+  fi
+  got=$(command -v "$t" 2>/dev/null)
   if [[ -z $got ]]; then bad "$t: 실행할 수 없습니다 ('mise run setup' 후 셸에서 mise activate 필요)"
-  elif [[ -n $want && $got != "$want" && $got != *"/mise/shims/$t" ]]; then bad "$t: mise가 고정한 버전이 아닌 $got 이 실행됩니다"
+  elif [[ $got != "$want" && $got != *"/mise/shims/$t" ]]; then bad "$t: mise가 고정한 버전이 아닌 $got 이 실행됩니다"
   else ok "$t $("$t" version 2>/dev/null | head -1)"; fi
 done
 

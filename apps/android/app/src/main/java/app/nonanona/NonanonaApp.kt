@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,10 +30,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.ui.NavDisplay
+import app.nonanona.design.PlaneFriend
 import app.nonanona.design.Spacing
 import app.nonanona.design.TextRoles
 import app.nonanona.design.rememberPaneDirective
@@ -203,6 +206,10 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         onLogin = viewModel::showLogin,
                         onJoin = viewModel::join,
                         onBack = viewModel::back.takeUnless { twoPane },
+                        illustration = {
+                            val artwork = if (isSystemInDarkTheme()) R.drawable.friend_on_sky else R.drawable.friend_base
+                            PlaneFriend(artwork, 112.dp)
+                        },
                     )
                 }
                 entry<Route.Room>(metadata = ListDetailSceneStrategy.detailPane()) {

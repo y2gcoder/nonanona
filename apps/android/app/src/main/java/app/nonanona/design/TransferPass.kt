@@ -1,8 +1,10 @@
 package app.nonanona.design
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,7 @@ fun TransferPass(
     label: String,
     amount: String,
     detail: String?,
+    @DrawableRes artwork: Int,
     modifier: Modifier = Modifier,
     statusModifier: Modifier = Modifier,
     amountModifier: Modifier = Modifier,
@@ -46,16 +49,16 @@ fun TransferPass(
                         .padding(horizontal = Spacing.s, vertical = Spacing.xs),
                 style = DesignTypography.status,
             )
-            Column(
-                modifier =
-                    amountModifier
-                        .padding(horizontal = Spacing.m)
-                        .padding(top = Spacing.s)
-                        .semantics(mergeDescendants = true) {},
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-            ) {
-                Text(label, style = DesignTypography.supporting, color = colors.onSettlementSummarySoft)
-                Text(amount, style = DesignTypography.amountHero)
+            Box(Modifier.padding(horizontal = Spacing.m).padding(top = Spacing.s)) {
+                AmountWithFriend(amount, artwork, 72.dp) {
+                    Column(
+                        modifier = amountModifier.semantics(mergeDescendants = true) {},
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Text(label, style = DesignTypography.supporting, color = colors.onSettlementSummarySoft)
+                        Text(amount, style = DesignTypography.amountHero)
+                    }
+                }
             }
             if (detail != null) {
                 Canvas(Modifier.fillMaxWidth().height(Spacing.m)) {

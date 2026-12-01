@@ -2,6 +2,7 @@ package app.nonanona.feature.trip
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -135,57 +137,59 @@ fun InviteScreen(
         },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
     ) { padding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
-                    .readableWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = Spacing.m, vertical = Spacing.l)
-                    .testTag("invite_screen"),
-            verticalArrangement = Arrangement.spacedBy(Spacing.m),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (illustration != null) {
-                Box(Modifier.clearAndSetSemantics {}) { illustration() }
-            }
-            Text(
-                stringResource(R.string.invite_heading),
-                style = DesignTypography.heading,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                stringResource(if (signedIn) R.string.invite_body_signed_in else R.string.invite_body_signed_out),
-                style = TextRoles.body,
-                textAlign = TextAlign.Center,
-            )
-            StatusLabel(
-                stringResource(terminalStatus ?: R.string.status_invite_pending),
-                if (terminalStatus == null) StatusRole.Attention else StatusRole.Error,
-                Modifier.testTag("invite_status"),
-            )
-            when (join) {
-                JoinState.Joining -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text(stringResource(R.string.invite_joining), style = TextRoles.supporting)
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            // 스크롤 안쪽 높이는 무한이므로 상단·하단 막대를 뺀 실제 본문 높이로 판단한다.
+            val hasRoomForArtwork = maxWidth >= 320.dp && maxHeight >= 400.dp && LocalDensity.current.fontScale < 1.5f
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .readableWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Spacing.m, vertical = Spacing.l)
+                        .testTag("invite_screen"),
+                verticalArrangement = Arrangement.spacedBy(Spacing.m),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (illustration != null && hasRoomForArtwork) {
+                    Box(Modifier.clearAndSetSemantics {}) { illustration() }
+                }
+                Text(
+                    stringResource(R.string.invite_heading),
+                    style = DesignTypography.heading,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    stringResource(if (signedIn) R.string.invite_body_signed_in else R.string.invite_body_signed_out),
+                    style = TextRoles.body,
+                    textAlign = TextAlign.Center,
+                )
+                StatusLabel(
+                    stringResource(terminalStatus ?: R.string.status_invite_pending),
+                    if (terminalStatus == null) StatusRole.Attention else StatusRole.Error,
+                    Modifier.testTag("invite_status"),
+                )
+                when (join) {
+                    JoinState.Joining -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(stringResource(R.string.invite_joining), style = TextRoles.supporting)
+                        }
                     }
-                }
 
-                is JoinState.Failed -> {
-                    Text(
-                        stringResource(join.failure.messageRes()),
-                        style = TextRoles.supporting,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.testTag("invite_failed"),
-                    )
-                }
+                    is JoinState.Failed -> {
+                        Text(
+                            stringResource(join.failure.messageRes()),
+                            style = TextRoles.supporting,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("invite_failed"),
+                        )
+                    }
 
-                JoinState.Idle -> {}
+                    JoinState.Idle -> {}
+                }
             }
         }
     }

@@ -36,6 +36,52 @@ struct MaskCrossReviewTests {
     #expect(SensitiveLines(Self.ocr(lines)).ids == [0, 1, 2])
   }
 
+  @Test func splitNumberTailFarFromLabelPromptsReview() throws {
+    func line(_ id: Int, _ text: String, _ left: Double, _ right: Double, y: Double = 0.60) -> OCRLine {
+      let x = left / 1000
+      let r = right / 1000
+      return OCRLine(
+        id: id, text: text, x: x, y: y, width: r - x, height: 0.02,
+        corners: [CGPoint(x: x, y: y), CGPoint(x: r, y: y), CGPoint(x: r, y: y + 0.02), CGPoint(x: x, y: y + 0.02)])
+    }
+    func proposal(_ lines: [OCRLine]) throws -> OCRProposal {
+      let header = [
+        line(90, "架空商店", 40, 140, y: 0.02), line(91, "2026/11/08", 40, 145, y: 0.08),
+        line(92, "合計 ¥3,280", 40, 168, y: 0.12),
+      ]
+      return try ProposalBuilder.make(OCRResult(pixelWidth: 1000, pixelHeight: 1000, lines: header + lines))
+    }
+    let cases = [
+      [line(0, "会員番号", 40, 120), line(1, "2612", 180, 224), line(2, "30", 248, 270), line(3, "29", 285, 307)],
+      [
+        line(0, "예약", 40, 80), line(1, "9", 182, 193), line(2, "4", 195, 206), line(4, "61", 209, 231),
+        line(3, "150", 242, 275),
+      ],
+    ]
+    for lines in cases {
+      let tail = try #require(lines.last)
+      let prefix = Array(lines.dropLast())
+      let baseline = try proposal(prefix)
+      let result = try proposal(lines)
+      #expect(baseline.needsMaskReview == false)
+      #expect(result.fields == baseline.fields)
+      #expect(result.suggestedMaskLineIDs == baseline.suggestedMaskLineIDs)
+      let plan = result.maskPlan(lineIDs: Set(result.suggestedMaskLineIDs), regions: [])
+      #expect(plan == baseline.maskPlan(lineIDs: Set(baseline.suggestedMaskLineIDs), regions: []))
+      #expect(!plan.covers(CGPoint(x: tail.x + tail.width / 2, y: tail.y + tail.height / 2)))
+      #expect(result.needsMaskReview == true, "\(tail.text)")
+      let tailLeft = tail.x * 1000
+      let quantity = line(5, "Qty", tailLeft - 10, tailLeft - 1)
+      let price = line(5, "¥30", tailLeft - 10, tailLeft - 1)
+      let distant = line(3, tail.text, 400, 440)
+      #expect(try proposal(lines + [quantity]).needsMaskReview == false)
+      #expect(try proposal(lines + [price]).needsMaskReview == false)
+      #expect(try proposal(prefix + [distant]).needsMaskReview == false)
+    }
+    let unpairedBooking = try proposal([line(0, "予約番号", 40, 120), line(1, "AB8978", 400, 466)])
+    #expect(unpairedBooking.needsMaskReview == true)
+  }
+
   @Test func visionPhotoWithMergedFieldsAndUnlabelledCardHasAutomaticMasks() throws {
     let input = Self.fixtures.appending(path: "mask-mixed-fields.png")
     let ocr = try VisionReceiptRecognizer().recognize(input)

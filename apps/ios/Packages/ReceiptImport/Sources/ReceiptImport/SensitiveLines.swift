@@ -22,7 +22,7 @@ struct SensitiveLines {
           || (row.text.hasBookingCode && !commercialRows.contains { row.sameRow(as: $0) })
       }.map(\.line.id))
     var hasUnpairedLabel = false
-    // 다른 라벨의 칸이라 건너뛴 짧은 번호 조각. 끝까지 아무 라벨도 가리지 않으면 확인을 안내한다.
+    // 다른 라벨의 칸 또는 거리 때문에 건너뛴 번호 조각. 끝까지 아무 라벨도 가리지 않으면 확인을 안내한다.
     var skipped: Set<Int> = []
     // 독립 약한 라벨(승인 | 4938, 승인 / 다음 행 4938)은 강한 라벨과 같이 값을 찾고, 못 찾으면 안내한다(ADR-0013).
     for label in rows where label.text.hasLabel || label.text.isWeakStandaloneLabel {
@@ -95,6 +95,18 @@ struct SensitiveLines {
         return value.count == 1 && value.first?.isNumber == true
       }
       let maxGap = label.height * 0.85
+      // 라벨과는 멀어도 이미 묶인 번호 조각 바로 뒤의 두세 자리는 같은 값일 수 있다.
+      // OCR 상자만으로 다른 열의 숫자와 구분하기 어려워 확인을 안내한다.
+      for (previous, tail) in zip(beforeProtected, beforeProtected.dropFirst()) {
+        let gap = tail.left.x - previous.right.x
+        guard gap >= 0, gap <= maxGap, !label.isNear(tail), owned(tail),
+          fragments.contains(where: { $0.line.id == previous.line.id })
+        else { continue }
+        let value = SensitiveText.canonical(tail.text.text)
+        if (2...3).contains(value.count) && value.allSatisfy(\.isNumber) {
+          skipped.insert(tail.line.id)
+        }
+      }
       var foundDigit = false
       var looseDigit = false
       for (index, digit) in digits.enumerated() {

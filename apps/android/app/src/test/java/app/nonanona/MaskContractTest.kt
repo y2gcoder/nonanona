@@ -198,6 +198,50 @@ class MaskContractTest {
         assertTrue(4 in far.suggestedMaskLineIds || far.maskCheck.needsReview)
     }
 
+    @Test
+    fun singleDigitOverlappingPricePromptsReview() =
+        checkOverlappingDigit(
+            fragmentRow(2, "0", 238, 249),
+            fragmentRow(3, "₩24,100", 242, 319),
+            fragmentRow(0, "会員番号", 40, 120),
+            fragmentRow(1, "73", 190, 212),
+        )
+
+    @Test
+    fun singleDigitOverlappingDatePromptsReview() =
+        checkOverlappingDigit(
+            fragmentRow(2, "5", 226, 237),
+            fragmentRow(3, "2026.11.04", 231, 341),
+            fragmentRow(0, "Card No 93993", 40, 198),
+        )
+
+    private fun fragmentRow(
+        id: Int,
+        text: String,
+        left: Int,
+        right: Int,
+    ) = box(id, text, left / 1000.0, 0.5, (right - left) / 1000.0, 20.0 / height)
+
+    private fun checkOverlappingDigit(
+        digit: OcrLine,
+        protected: OcrLine,
+        vararg number: OcrLine,
+    ) {
+        val baseline = propose(*number, protected)
+        val proposal = propose(*number, digit, protected)
+        val shapes = shapesOf(proposal)
+        val withQuantity = propose(*number, fragmentRow(4, "Qty", 214, 224), digit, protected)
+
+        assertFalse(baseline.maskCheck.needsReview)
+        assertFalse(withQuantity.maskCheck.needsReview)
+        assertEquals(baseline.fields, proposal.fields)
+        assertEquals(baseline.suggestedMaskLineIds, proposal.suggestedMaskLineIds)
+        assertEquals(shapesOf(baseline), shapes)
+        assertFalse(center(digit).let { covered(shapes, it.first, it.second) })
+        assertFalse(center(protected).let { covered(shapes, it.first, it.second) })
+        assertEquals(setOf(MaskDoubt.UnpairedLabel), proposal.maskCheck.doubts)
+    }
+
     // ---------------------------------------------------------------- 계약 7: 다시 읽기는 1차와 독립
 
     @Test

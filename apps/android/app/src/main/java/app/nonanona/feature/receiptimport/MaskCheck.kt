@@ -807,7 +807,7 @@ internal object MaskSelector {
             }
             if (!paired) unpaired = true
             // 라벨 오른쪽 가까이(글자 높이 12배 안)의 한 자리 숫자 조각은 가림 띠가 덮는다. 그 사이에 띠가 멈추는 상자(가격·날짜·가게
-            // 정보·필드명)가 있으면 띠가 닿지 않으므로 확인을 안내한다(iOS와 같은 결과).
+            // 정보·필드명)가 있거나 가격·날짜 상자의 왼쪽 경계와 겹치면 번호가 남을 수 있어 확인을 안내한다.
             val stops =
                 geometry
                     .filter { o ->
@@ -816,13 +816,19 @@ internal object MaskSelector {
                                 SensitiveText.isProtectedBox(it) || SensitiveText.isStoreBox(it) ||
                                     SensitiveText.isFieldName(it)
                             }
-                    }.map { it.uRange(theta).first }
+                    }.map { it.uRange(theta).first to it }
             for (o in geometry) {
                 if (o === g || !sameRow(g, o, theta)) continue
-                val (ol, _) = o.uRange(theta)
+                val (ol, end) = o.uRange(theta)
                 val digit = SensitiveText.compact(o.line.text).let { it.length == 1 && it[0].isDigit() }
-                val beyondStop = stops.any { it >= right && it < ol }
-                if (digit && owner(ol) == 0 && ol >= right && ol - right <= 12 * h && beyondStop) loose += o.line.id
+                if (!digit || owner(ol) != 0 || ol < right || ol - right > 12 * h) continue
+                val beyondStop = stops.any { (start, _) -> start >= right && start < ol }
+                val overlapsProtectedStart =
+                    stops.any { (start, stop) ->
+                        start >= ol && start < end && sameRow(o, stop, theta) &&
+                            SensitiveText.isProtectedBox(stop.line.text) && owner((ol + end) / 2) == 0
+                    }
+                if (beyondStop || overlapsProtectedStart) loose += o.line.id
             }
         }
         if (skipped.any { it !in chosen }) unpaired = true

@@ -177,6 +177,23 @@ struct ListAccessibilityTests {
     #expect(labels.contains("내가 보낼 돈, 0원") && labels.contains("보낼 돈이 없어요"), "\(labels)")
   }
 
+  /// 비행기 친구는 꾸밈이다. 송금표 미리보기·확정본과 초대 화면에서 화면 읽기가 그림 요소를 받지 않는다.
+  @Test(arguments: [false, true])
+  func settlementFriendIsHiddenFromVoiceOver(finalized: Bool) async throws {
+    let transfer = Transfer(from: Self.member.id, to: Self.host.id, krw: 25_688)
+    let nodes = try await Self.settlementNodes(
+      Self.settlement(me: Self.member, transfers: [transfer], finalized: finalized))
+    #expect(nodes.contains { $0.label == "내가 보낼 돈, 25,688원" }, "\(nodes.map(\.label))")
+    #expect(!nodes.contains { $0.traits.contains(.image) || $0.label.contains("Friend") }, "\(nodes.map(\.label))")
+  }
+
+  @Test func inviteFriendIsHiddenFromVoiceOver() async throws {
+    let nodes = try await accessibilityNodes(until: { $0.contains { $0.label == "여행방에 초대받았어요" } }) {
+      NavigationStack { InviteView(signedIn: true, join: .idle, onLogin: {}, onJoin: {}) }
+    }
+    #expect(!nodes.contains { $0.traits.contains(.image) || $0.label.contains("Friend") }, "\(nodes.map(\.label))")
+  }
+
   /// 송금이 하나도 없으면 제목 아래 빈 목록 문구가 그대로 보인다.
   @Test func emptyTransfersKeepHeaderAndEmptyText() async throws {
     let nodes = try await Self.settlementNodes(Self.settlement(me: Self.member, transfers: []))

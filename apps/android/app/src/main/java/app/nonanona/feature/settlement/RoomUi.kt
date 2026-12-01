@@ -1566,6 +1566,7 @@ private fun LazyListScope.settlementPass(
             label = stringResource(if (mine == null) R.string.settlement_total else R.string.settlement_my_send),
             amount = wonText(mine?.totalKrw ?: total),
             detail = detail,
+            artwork = if (finalized) R.drawable.friend_lift else R.drawable.friend_base,
             modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
             statusModifier = Modifier.testTag("settlement_status"),
             amountModifier = Modifier.testTag("settlement_mine"),

@@ -117,6 +117,7 @@ fun HomeScreen(
                         label = title,
                         amount = pluralStringResource(R.plurals.draft_photo_count, latest.photos.size, latest.photos.size),
                         detail = "$saved · ${latest.createdAtText()}",
+                        artwork = R.drawable.friend_on_sky,
                         modifier =
                             Modifier.padding(Spacing.m).clearAndSetSemantics {
                                 // 사진 수, 상태, 시각은 바로 아래의 초안 행에서 읽는다.

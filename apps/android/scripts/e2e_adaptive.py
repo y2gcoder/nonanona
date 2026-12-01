@@ -9,8 +9,6 @@
 """
 
 import json
-import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -37,25 +35,6 @@ def emu(*args):
     assert "OK" in out, out
 
 
-def active_display():
-    """켜진 물리 화면의 id와 크기. 접으면 바깥 화면, 펴면 안쪽 화면이 켜진다."""
-    for m in re.finditer(r'DisplayDeviceInfo\{"[^"]*": uniqueId="local:(\d+)", (\d+) x (\d+).*?state (\w+),', u.sh("dumpsys display")):
-        if m.group(4) == "ON":
-            return m.group(1), int(m.group(2)), int(m.group(3))
-    raise RuntimeError("no display is on")
-
-
-def shot(name):
-    display, _, _ = active_display()
-    path = OUT / "screens" / f"{name}.png"
-    u.sh(f"screencap -d {display} -p /sdcard/adaptive.png")
-    u.adb("pull", "/sdcard/adaptive.png", str(path))
-    subprocess.run(["sips", "-Z", "1000", str(path)], capture_output=True, check=True)
-
-
-base.shot = shot  # 공유 흐름(e2e.share_from_files)의 화면 기록도 켜진 화면을 고른다
-
-
 def settle(seconds=2.5):
     time.sleep(seconds)
     u.sh("wm dismiss-keyguard", check=False)  # 접으면 바깥 화면이 잠금 화면부터 보인다(시스템 기본: 위로 밀어 계속하기)
@@ -64,7 +43,7 @@ def settle(seconds=2.5):
 
 def hinge_x():
     """에뮬레이터 프로필의 세로 접힘 위치(px). 안쪽 화면 가운데다."""
-    _, width, _ = active_display()
+    _, width, _ = u.active_display()
     return width // 2
 
 
@@ -131,7 +110,7 @@ def main():
     emu("unfold")
     emu("posture", "3")
     settle()
-    _, width, height = active_display()
+    _, width, height = u.active_display()
     log(f"inner display {width}x{height}px (unfolded)")
 
     log("fresh install, synthetic receipts r01-r03, processing delay 30000ms per photo")
@@ -160,16 +139,16 @@ def main():
     reading = summary()
     assert "읽음 2/2" not in reading, f"must still be reading: {reading}"
     log(f"unfolded: two panes, {reading}")
-    shot("android-adaptive-unfolded-two-panes")
+    base.shot("android-adaptive-unfolded-two-panes")
 
     # 2) 접기: 바깥 화면(compact 폭)에서 같은 초안이 한 칸으로.
     emu("fold")
     settle()
-    _, w, h = active_display()
+    _, w, h = u.active_display()
     home, draft = panes()
     assert draft and not home, "folded: single pane with the same draft"
     log(f"folded outer {w}x{h}px: single pane, {summary()}")
-    shot("android-adaptive-folded-single-pane")
+    base.shot("android-adaptive-folded-single-pane")
 
     # 3) 다시 펴기: 두 칸, 같은 초안.
     emu("unfold")
@@ -186,7 +165,7 @@ def main():
     x = hinge_x()
     assert home.bounds[2] <= x <= draft.bounds[0], f"panes must sit on both sides of the hinge x={x}: {home} {draft}"
     log(f"half-opened: list {home.bounds} | hinge x={x} | draft {draft.bounds}")
-    shot("android-adaptive-half-opened")
+    base.shot("android-adaptive-half-opened")
 
     for _ in range(180):
         if "읽음 2/2" in summary():
@@ -205,7 +184,7 @@ def main():
     u.tap(u.wait(id="invite_primary"))
     sheet = u.wait(id="login_sheet", timeout=10)
     one_side_of_hinge(sheet, "login sheet")
-    shot("android-adaptive-half-opened-login-sheet")
+    base.shot("android-adaptive-half-opened-login-sheet")
     u.tap(u.wait(id="login_google"))
     u.wait(text="참여함", timeout=20)
 
@@ -216,11 +195,11 @@ def main():
     text = title.text
     one_side_of_hinge(title, "upload confirmation title")
     one_side_of_hinge(u.find(id="upload_final"), "upload confirmation button")
-    shot("android-adaptive-half-opened-confirmation")
+    base.shot("android-adaptive-half-opened-confirmation")
     emu("fold")
     settle()
     assert u.wait(text=text, timeout=10), "folded: same confirmation"
-    shot("android-adaptive-folded-confirmation")
+    base.shot("android-adaptive-folded-confirmation")
     emu("unfold")
     emu("posture", "3")
     settle()
@@ -240,7 +219,7 @@ def main():
     settle(3)
     assert u.wait(id="draft_screen", timeout=10) and "/2" in summary(), "same draft after rotation + font scale"
     scroll_in("draft_screen", id="item_2_status")
-    shot("android-adaptive-landscape-large-text")
+    base.shot("android-adaptive-landscape-large-text")
     base.open_invite("SYNTHSESSION01")
     u.tap(u.wait(id="invite_primary"))
     u.wait(text="다시 로그인하기", timeout=15)
@@ -259,7 +238,7 @@ def main():
     home, draft = panes()
     assert draft and not home, "short narrow window: single pane"
     scroll_in("draft_screen", id="item_2_status")
-    shot("android-adaptive-short-narrow")
+    base.shot("android-adaptive-short-narrow")
     log("wm size 1300x1000 (533x410dp): single pane, scrolls to last row")
 
     attempts("final")

@@ -35,6 +35,8 @@ struct InviteView: View {
   let onLogin: () -> Void
   let onJoin: () -> Void
 
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+
   var body: some View {
     ScrollView {
       VStack(spacing: Spacing.l) {
@@ -42,7 +44,10 @@ struct InviteView: View {
           title: "여행방에 초대받았어요",
           message: signedIn ? "참여하면 일행과 지출을 함께 정리할 수 있어요." : "참여하려면 로그인해 주세요. 공유한 영수증 초안은 그대로 남아요."
         ) {
-          PlaneFriend(art: .page, size: 112)
+          // 낮은 가로 창에서는 장식을 접어 제목·안내·상태를 고정 막대 위 첫 화면에 남긴다.
+          if verticalSizeClass != .compact {
+            PlaneFriend(art: .page, size: 112)
+          }
         }
         status
         switch join {

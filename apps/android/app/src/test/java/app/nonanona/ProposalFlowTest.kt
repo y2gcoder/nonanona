@@ -22,6 +22,7 @@ import app.nonanona.feature.settlement.ShareLine
 import app.nonanona.feature.settlement.ShareProposalRequest
 import app.nonanona.feature.settlement.SubmittedProposal
 import app.nonanona.feature.trip.TripId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +109,7 @@ class ProposalFlowTest {
 
     private class Settlement : SettlementGateway {
         val operations = mutableListOf<ProposalOperation>()
+        val held = mutableMapOf<ExpenseTarget, CompletableDeferred<SubmittedProposal>>()
         var failNext: SettlementFailure? = null
         var replayNotLatest = false
 
@@ -116,6 +118,7 @@ class ProposalFlowTest {
             trip: TripId,
         ): SubmittedProposal {
             operations += operation
+            held.remove(ExpenseTarget(trip, operation.request.expenseId))?.let { return it.await() }
             failNext?.let {
                 failNext = null
                 throw SettlementException(it)
@@ -266,5 +269,99 @@ class ProposalFlowTest {
         rooms.confirmProposalConsent(rooms.state.value.proposalConsent!!, shown)
         assertEquals(listOf(shown), settlement.operations.map { it.request })
         assertFalse(target in rooms.state.value.proposalConsentChanged)
+    }
+
+    @Test
+    fun reopeningWhileSendingBlocksTheSameAndChangedRequest() {
+        val settlement = Settlement()
+        val rooms = controller(Trips(ledger(1)), settlement)
+        val a = request(rooms.ledgerNow(), 3000)!!
+        val b = request(rooms.ledgerNow(), 4000)!!
+        val response = CompletableDeferred<SubmittedProposal>()
+        settlement.held[target] = response
+
+        rooms.openProposalConsent(a, target)
+        val consent = rooms.state.value.proposalConsent!!
+        rooms.confirmProposalConsent(consent, a)
+        rooms.confirmProposalConsent(consent, a)
+        assertEquals(listOf(a), settlement.operations.map { it.request })
+
+        rooms.clearProposalState(target)
+        assertEquals("reopening keeps the send in progress", ProposalSendState.Sending, rooms.state.value.proposalState[target])
+        for (request in listOf(a, b)) {
+            rooms.openProposalConsent(request, target)
+            assertNull(rooms.state.value.proposalConsent)
+            rooms.propose(request, target)
+        }
+        assertEquals(listOf(a), settlement.operations.map { it.request })
+        response.complete(SubmittedProposal("p", replayed = false))
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+    }
+
+    @Test
+    fun delayedFailureAndSuccessStayWithTheirOwnExpenseAndTrip() {
+        val settlement = Settlement()
+        val rooms = controller(Trips(ledger(1)), settlement)
+        val a = request(rooms.ledgerNow(), 3000)!!
+        val otherTrip = target.copy(tripId = TripId("other"))
+        val otherExpense = target.copy(expenseId = "other")
+        val b = a.copy(expenseId = otherExpense.expenseId)
+        val responseA = CompletableDeferred<SubmittedProposal>()
+        val responseB = CompletableDeferred<SubmittedProposal>()
+        settlement.held[target] = responseA
+        settlement.held[otherTrip] = responseB
+        rooms.propose(a, target)
+        rooms.propose(a, otherTrip)
+        rooms.propose(b, otherExpense)
+        assertEquals(listOf(a, a, b), settlement.operations.map { it.request })
+        assertEquals(ProposalSendState.Sending, rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[otherExpense])
+
+        responseB.complete(SubmittedProposal("p", replayed = false))
+        responseA.completeExceptionally(SettlementException(SettlementFailure.Network))
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[otherTrip])
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Network), rooms.state.value.proposalState[target])
+        rooms.clearProposalState(target)
+        assertNull(rooms.state.value.proposalState[target])
+        rooms.propose(a, target)
+        rooms.propose(a, otherTrip)
+        val ops = settlement.operations
+        assertEquals(ops[0].requestId, ops[3].requestId)
+        assertNotEquals(ops[1].requestId, ops[4].requestId)
+    }
+
+    @Test
+    fun completingOrDismissingConsentConsumesItOnce() {
+        val settlement = Settlement()
+        val rooms = controller(Trips(ledger(1)), settlement)
+        val a = request(rooms.ledgerNow(), 3000)!!
+        rooms.openProposalConsent(a, target)
+        val dismissed = rooms.state.value.proposalConsent!!
+        rooms.cancelProposalConsent()
+        rooms.openProposalConsent(a, target)
+        val renewed = rooms.state.value.proposalConsent!!
+
+        rooms.confirmProposalConsent(dismissed, a)
+        assertEquals(renewed, rooms.state.value.proposalConsent)
+        assertTrue(settlement.operations.isEmpty())
+        rooms.confirmProposalConsent(renewed, a)
+        rooms.confirmProposalConsent(renewed, a)
+        assertEquals(listOf(a), settlement.operations.map { it.request })
+    }
+
+    @Test
+    fun canceledSendReleasesTheExpenseAndCanBeRetriedWithTheSameKey() {
+        val settlement = Settlement()
+        val rooms = controller(Trips(ledger(1)), settlement)
+        val a = request(rooms.ledgerNow(), 3000)!!
+        val response = CompletableDeferred<SubmittedProposal>()
+        settlement.held[target] = response
+        rooms.propose(a, target)
+        response.completeExceptionally(CancellationException())
+
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Unknown), rooms.state.value.proposalState[target])
+        rooms.propose(a, target)
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+        assertEquals(settlement.operations[0].requestId, settlement.operations[1].requestId)
     }
 }

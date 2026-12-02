@@ -22,6 +22,7 @@ import app.nonanona.feature.receiptimport.ItemPlan
 import app.nonanona.feature.receiptimport.ItemPlanLine
 import app.nonanona.feature.receiptimport.ItemState
 import app.nonanona.feature.receiptimport.ItemTranslationAvailability
+import app.nonanona.feature.receiptimport.ItemTranslationModelsMissing
 import app.nonanona.feature.receiptimport.MaskPreview
 import app.nonanona.feature.receiptimport.MaskRegion
 import app.nonanona.feature.receiptimport.OcrProposal
@@ -136,6 +137,12 @@ sealed interface ItemTranslationState {
         val availability: ItemTranslationAvailability,
     ) : ItemTranslationState
 
+    data object CheckFailed : ItemTranslationState
+
+    data object Downloading : ItemTranslationState
+
+    data object DownloadFailed : ItemTranslationState
+
     data object Translating : ItemTranslationState
 
     data class Translated(
@@ -144,6 +151,10 @@ sealed interface ItemTranslationState {
 
     /** 번역하지 못했다(언어 없음·서비스 오류). 다시 시도하거나 이름을 직접 적는다. */
     data object Failed : ItemTranslationState
+
+    val isBusy: Boolean get() = this == Checking || this == Downloading || this == Translating
+
+    val canTranslate: Boolean get() = this == Available(ItemTranslationAvailability.Ready) || this is Translated || this == Failed
 }
 
 sealed interface UploadState {
@@ -933,6 +944,7 @@ class AppViewModel(
         val processor = processors[receipt.draftId] ?: return
         viewModelScope.launch {
             loadItemPlan(receipt, processor)
+            checkTranslation(receipt)
             itemRetranslation.restore(receipt)
         }
     }
@@ -1020,31 +1032,73 @@ class AppViewModel(
     ) = mutableState.update { it.copy(itemTranslation = it.itemTranslation + (receipt to value)) }
 
     fun checkTranslation(receipt: Route.Receipt) {
+        if (state.value.itemPlans[receipt]?.supportsItemTranslation != true) return
+        if (state.value.itemTranslation[receipt]?.isBusy == true) return
         setTranslation(receipt, ItemTranslationState.Checking)
-        viewModelScope.launch { setTranslation(receipt, ItemTranslationState.Available(graph.itemTranslator.availability())) }
+        viewModelScope.launch {
+            val result =
+                try {
+                    ItemTranslationState.Available(graph.itemTranslator.availability())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    ItemTranslationState.CheckFailed
+                }
+            setTranslation(receipt, result)
+        }
     }
 
-    /** 사용자가 적지 않은 이름만 기기 안에서 번역해 채운다. 실패하면 아무것도 바꾸지 않는다(다시 시도 또는 직접 입력). */
+    fun downloadItemLanguages(receipt: Route.Receipt) {
+        if (state.value.itemPlans[receipt]?.supportsItemTranslation != true) return
+        val current = state.value.itemTranslation[receipt]
+        if (current != ItemTranslationState.DownloadFailed &&
+            current != ItemTranslationState.Available(ItemTranslationAvailability.NeedsDownload)
+        ) {
+            return
+        }
+        setTranslation(receipt, ItemTranslationState.Downloading)
+        viewModelScope.launch {
+            val result =
+                try {
+                    graph.itemTranslator.downloadModels()
+                    ItemTranslationState.Available(graph.itemTranslator.availability())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    ItemTranslationState.DownloadFailed
+                }
+            setTranslation(receipt, result)
+        }
+    }
+
+    /** 사용자가 적지 않은 이름만 기기 안에서 번역해 채운다. */
     fun translateItemNames(receipt: Route.Receipt) {
-        val plan = state.value.itemPlans[receipt] ?: return
-        if (state.value.itemTranslation[receipt] == ItemTranslationState.Translating) return
-        val lines = plan.lines.filter { it.originalName.isNotEmpty() && it.nameSource != ItemPlanLine.NameSource.User }
+        val plan = state.value.itemPlans[receipt]?.takeIf { it.supportsItemTranslation } ?: return
+        val current = state.value.itemTranslation[receipt]
+        if (current?.canTranslate != true) return
+        val lines = plan.lines.filter { !it.excluded && it.originalName.isNotBlank() && it.nameSource != ItemPlanLine.NameSource.User }
         if (lines.isEmpty()) return setTranslation(receipt, ItemTranslationState.Translated(0))
         setTranslation(receipt, ItemTranslationState.Translating)
         val translator = graph.itemTranslator
         viewModelScope.launch {
-            val names = runCatching { translator.translate(lines.map { it.originalName }) }.getOrNull()
-            if (names == null || names.size != lines.size) return@launch setTranslation(receipt, ItemTranslationState.Failed)
+            val names =
+                try {
+                    translator.translate(lines.map { it.originalName })
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: ItemTranslationModelsMissing) {
+                    return@launch setTranslation(receipt, ItemTranslationState.Available(ItemTranslationAvailability.NeedsDownload))
+                } catch (_: Exception) {
+                    return@launch setTranslation(receipt, ItemTranslationState.Failed)
+                }
+            if (names.size != lines.size) return@launch setTranslation(receipt, ItemTranslationState.Failed)
             val byId = lines.map { it.id }.zip(names).toMap()
             val originals = lines.associate { it.id to it.originalName }
-            // 번역하는 동안 사용자가 적은 이름은 덮지 않고, 번역한 원문과 다른 줄에는 넣지 않는다(지금 계획 기준으로 다시 본다).
+            // 지금 계획을 기준으로 늦게 온 번역과 그사이 사용자가 고친 이름을 구별한다.
             editItemPlan(receipt) { it.applyTranslations(byId, translator.source, originals) }
             setTranslation(receipt, ItemTranslationState.Translated(names.count { it.isNotEmpty() }))
         }
     }
-
-    /** 언어를 받거나 관리하는 시스템 화면(기기 번역 서비스가 주면). */
-    fun translationSettings() = graph.itemTranslator.settingsIntent()
 
     private suspend fun acceptRetranslation(
         receipt: Route.Receipt,

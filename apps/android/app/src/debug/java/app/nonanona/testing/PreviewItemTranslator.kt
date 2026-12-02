@@ -20,6 +20,8 @@ class PreviewItemTranslator(
 
     override suspend fun availability() = ItemTranslationAvailability.Ready
 
+    override suspend fun downloadModels() = Unit
+
     override suspend fun translate(texts: List<String>): List<String> {
         if (failuresLeft.getAndUpdate { maxOf(0, it - 1) } > 0) throw ItemTranslationException()
         // 사전에 없는 이름은 빈 글자(번역하지 않음)로 둔다.

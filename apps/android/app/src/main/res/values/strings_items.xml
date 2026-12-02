@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 품목별 나누기 문구(iOS ItemSplitView.swift와 같은 문장). -->
+<!-- 품목별 나누기 문구. -->
 <resources>
     <string name="items_title">품목별로 나누기</string>
     <string name="items_privacy">품목 이름과 영수증 글자는 이 기기에만 있어요. 여행방에는 사람마다 부담 금액(원)만 \"직접 나누기\"로 올라가요.</string>
@@ -12,16 +12,27 @@
     <string name="items_translator_preview">미리보기 대역 · 실제 번역 아님</string>
     <string name="items_translation_checking">%1$s 확인 중…</string>
     <string name="items_translation_ready">%1$s을 쓸 수 있어요.</string>
-    <string name="items_translation_download">%1$s을 쓰려면 일본어·한국어 언어를 이 기기에 받아야 해요.</string>
-    <string name="items_translation_unsupported">이 기기에서는 일본어→한국어 기기 번역을 쓸 수 없어요. 이름을 직접 적어 주세요.</string>
+    <string name="items_translation_download">Wi-Fi로 일본어·한국어 모델을 받으면 오프라인에서도 번역할 수 있어요.</string>
+    <string name="items_translation_downloading">언어 모델을 받는 중이에요. Wi-Fi 연결이 필요해요.</string>
+    <string name="items_translation_download_failed">언어를 받지 못했어요. Wi-Fi 연결을 확인하고 다시 시도해 주세요.</string>
+    <string name="items_translation_info">번역 안내</string>
+    <string name="items_translation_warranty">이 서비스에는 Google에서 제공하는 번역이 포함될 수 있습니다. Google은 번역의 정확성, 신뢰성에 관한 보증과 상품성, 특정 목적에 대한 적합성, 비침해에 관한 묵시적 보증을 포함하여 번역과 관련된 모든 명시적·묵시적 보증을 부인합니다.</string>
+    <string name="items_translation_sdk_privacy">품목명과 번역 결과는 이 기기에서만 처리돼요. ML Kit SDK는 사용량과 성능 지표를 Google에 보내며, 모델 업데이트나 오류 수정 등을 받기 위해 Google 서버에 연결할 수 있어요.</string>
+    <string name="items_translation_info_close">닫기</string>
+    <string name="items_translation_check_failed">언어 모델을 확인하지 못했어요.</string>
     <string name="items_translation_running">번역하는 중…</string>
     <string name="items_translation_done">%1$d개 이름을 채웠어요(%2$s). 직접 적은 이름은 바꾸지 않았어요.</string>
     <string name="items_translation_failed">번역하지 못했어요. 다시 시도하거나 이름을 직접 적어 주세요.</string>
     <string name="items_translate">이름 번역하기</string>
     <string name="items_translate_again">다시 번역하기</string>
-    <string name="items_translation_settings">기기 번역 언어 받기(설정)</string>
+    <string name="items_translate_google">Google 번역으로 이름 번역하기</string>
+    <string name="items_translate_google_again">Google 번역으로 다시 번역하기</string>
+    <string name="items_languages_download">언어 받기</string>
+    <string name="items_languages_retry">언어 다시 받기</string>
+    <string name="items_languages_check_retry">언어 다시 확인하기</string>
+    <string name="items_source_google_translate">Google 번역 제안</string>
     <string name="items_translation_hint_preview">미리보기 대역은 정해 둔 사전이에요. 실제 기계 번역이 아니에요.</string>
-    <string name="items_translation_hint_device">번역은 이 기기 안에서만 해요. 번역한 이름은 제안이라 고칠 수 있어요.</string>
+    <string name="items_translation_hint_device">번역은 이 기기에서 해요. 제안 이름은 직접 고칠 수 있어요.</string>
     <string name="items_lines_title">품목</string>
     <string name="items_lines_hint">여러 사람을 고르면 그 줄을 똑같이 나눠요. 세금·할인은 저절로 나누지 않아요. 필요하면 조정 줄을 더해 누가 낼지 정해 주세요.</string>
     <string name="items_save_failed">품목을 기기에 저장하지 못했어요.</string>

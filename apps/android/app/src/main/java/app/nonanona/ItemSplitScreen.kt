@@ -1,5 +1,6 @@
 package app.nonanona
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,16 +9,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -81,14 +89,14 @@ internal fun ItemSplitScreen(
     allocation: ItemAllocationResult?,
     translation: ItemTranslationState?,
     translatorIsPreview: Boolean,
-    hasTranslationSettings: Boolean,
     saveFailed: Boolean,
     loadFailure: ItemPlanLoadFailure?,
     edit: ((ItemPlan) -> ItemPlan) -> Unit,
     onRetrySave: () -> Unit,
     onRetryLoad: () -> Unit,
     onTranslate: () -> Unit,
-    onOpenTranslationSettings: () -> Unit,
+    onDownloadLanguages: () -> Unit,
+    onCheckTranslation: () -> Unit,
     onApply: () -> Unit,
     onBack: (() -> Unit)?,
     /** 올린 사람(회원)의 제안 화면이면 값이 있다(ADR-0011). null이면 방장 검토(직접 나누기에 채우기). */
@@ -163,10 +171,12 @@ internal fun ItemSplitScreen(
             }
             return@ReceiptEditorLayout
         }
-        item {
-            TranslationSection(translation, translatorIsPreview, hasTranslationSettings, onTranslate, onOpenTranslationSettings)
+        if (plan.supportsItemTranslation) {
+            item {
+                TranslationSection(translation, translatorIsPreview, onTranslate, onDownloadLanguages, onCheckTranslation)
+            }
+            item { SectionBand() }
         }
-        item { SectionBand() }
         item {
             Block(stringResource(R.string.items_lines_title), stringResource(R.string.items_lines_hint)) {
                 if (retranslationState.enabled) {
@@ -267,10 +277,11 @@ private fun Block(
 private fun TranslationSection(
     translation: ItemTranslationState?,
     preview: Boolean,
-    hasSettings: Boolean,
     onTranslate: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onDownload: () -> Unit,
+    onCheck: () -> Unit,
 ) {
+    var showInfo by rememberSaveable { mutableStateOf(false) }
     val name = stringResource(if (preview) R.string.items_translator_preview else R.string.items_translator_device)
     val hint = stringResource(if (preview) R.string.items_translation_hint_preview else R.string.items_translation_hint_device)
     Block(stringResource(R.string.items_names_title), hint) {
@@ -280,12 +291,23 @@ private fun TranslationSection(
                     stringResource(R.string.items_translation_checking, name)
                 }
 
+                ItemTranslationState.CheckFailed -> {
+                    stringResource(R.string.items_translation_check_failed)
+                }
+
                 is ItemTranslationState.Available -> {
                     when (translation.availability) {
                         ItemTranslationAvailability.Ready -> stringResource(R.string.items_translation_ready, name)
-                        ItemTranslationAvailability.NeedsDownload -> stringResource(R.string.items_translation_download, name)
-                        ItemTranslationAvailability.Unsupported -> stringResource(R.string.items_translation_unsupported)
+                        ItemTranslationAvailability.NeedsDownload -> stringResource(R.string.items_translation_download)
                     }
+                }
+
+                ItemTranslationState.Downloading -> {
+                    stringResource(R.string.items_translation_downloading)
+                }
+
+                ItemTranslationState.DownloadFailed -> {
+                    stringResource(R.string.items_translation_download_failed)
                 }
 
                 ItemTranslationState.Translating -> {
@@ -300,35 +322,74 @@ private fun TranslationSection(
                     stringResource(R.string.items_translation_failed)
                 }
             }
-        Text(status, style = TextRoles.supporting, modifier = Modifier.testTag("items_translation_status"))
-        val canTranslate =
-            translation is ItemTranslationState.Translated || translation == ItemTranslationState.Failed ||
-                (translation as? ItemTranslationState.Available)?.availability == ItemTranslationAvailability.Ready
-        if (canTranslate) {
-            Button(
-                stringResource(
+        Text(
+            status,
+            style = TextRoles.supporting,
+            modifier = Modifier.testTag("items_translation_status").semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        when {
+            translation?.canTranslate == true -> {
+                val action =
+                    when {
+                        preview && translation == ItemTranslationState.Failed -> R.string.items_translate_again
+                        preview -> R.string.items_translate
+                        translation == ItemTranslationState.Failed -> R.string.items_translate_google_again
+                        else -> R.string.items_translate_google
+                    }
+                Button(stringResource(action), onTranslate, Modifier.testTag("items_translate"), variant = ButtonVariant.Secondary)
+            }
+
+            translation == ItemTranslationState.Available(ItemTranslationAvailability.NeedsDownload) ||
+                translation == ItemTranslationState.DownloadFailed -> {
+                val action =
                     if (translation ==
-                        ItemTranslationState.Failed
+                        ItemTranslationState.DownloadFailed
                     ) {
-                        R.string.items_translate_again
+                        R.string.items_languages_retry
                     } else {
-                        R.string.items_translate
-                    },
-                ),
-                onTranslate,
-                Modifier.testTag("items_translate"),
-                variant = ButtonVariant.Secondary,
-            )
+                        R.string.items_languages_download
+                    }
+                Button(stringResource(action), onDownload, Modifier.testTag("items_download_languages"), variant = ButtonVariant.Secondary)
+            }
+
+            translation == ItemTranslationState.CheckFailed -> {
+                Button(
+                    stringResource(R.string.items_languages_check_retry),
+                    onCheck,
+                    Modifier.testTag("items_check_languages"),
+                    variant = ButtonVariant.Secondary,
+                )
+            }
         }
-        if ((translation as? ItemTranslationState.Available)?.availability == ItemTranslationAvailability.NeedsDownload && hasSettings) {
+        if (!preview) {
             Button(
-                stringResource(R.string.items_translation_settings),
-                onOpenSettings,
-                Modifier.testTag("items_translation_settings"),
-                variant = ButtonVariant.Secondary,
+                stringResource(R.string.items_translation_info),
+                onClick = { showInfo = true },
+                Modifier.testTag("items_translation_info"),
+                variant = ButtonVariant.Text,
             )
         }
     }
+    if (showInfo) {
+        TranslationInfoDialog(onDismiss = { showInfo = false })
+    }
+}
+
+@Composable
+private fun TranslationInfoDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.items_translation_info), Modifier.semantics { heading() }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Text(stringResource(R.string.items_translation_warranty))
+                Text(stringResource(R.string.items_translation_sdk_privacy))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.items_translation_info_close)) }
+        },
+    )
 }
 
 @Composable
@@ -446,6 +507,13 @@ private fun ItemLineFields(
                 amountField(Modifier.weight(2f))
             }
         }
+    }
+    if (line.nameSource == ItemPlanLine.NameSource.MlKit) {
+        Image(
+            painter = painterResource(R.drawable.powered_by_google_translate),
+            contentDescription = stringResource(R.string.items_source_google_translate),
+            modifier = Modifier.testTag("${tag}_source"),
+        )
     }
     when (line.nameSource) {
         ItemPlanLine.NameSource.OnDevice -> R.string.items_source_device

@@ -25,7 +25,7 @@ iOS(SwiftUI)와 Android(Kotlin, Compose) 네이티브 앱의 뼈대다. 이번 �
 - 경계 구현체는 앱 시작 지점에서 빌드 종류에 따라 연결한다. debug는 가상 계정(가나)과 가상 여행방(가상 도쿄 여행)을 돌려주는 테스트 구현체(기본) 또는 로컬 Supabase 구현체, release는 아무것도 성공시키지 않는 `Unavailable*` 구현체다.
 - 테스트·로컬 구현체는 iOS `Nonanona/Testing/`·`Nonanona/LocalBackend/`(`#if DEBUG`), Android `src/debug/`에만 있어 release 바이너리에 들어가지 않는다. debug 로그인 시트에는 "테스트 로그인 · 실제 계정에 연결하지 않아요" 또는 "로컬 테스트 계정 · 실제 소셜 로그인이 아니에요" 라벨이 붙는다.
 - release 앱에서 로그인 시트를 열면 "지금은 로그인할 수 없어요."만 보이고 로그인 버튼이 없다. iOS는 `mise run ios:release-check`로, Android는 release APK를 로컬 디버그 키로 서명해 설치하고 같은 화면을 확인했다.
-- release 빌드에는 INTERNET 권한, 평문 HTTP 허용, 로컬 설정 값이 없다. Android debug 빌드만 로컬 모드를 위해 INTERNET과 `10.0.2.2` 평문 HTTP를 허용한다(`src/debug/AndroidManifest.xml`). 확인 방법은 아래 "release 확인"에 있다.
+- Android는 ML Kit 번역 모델과 SDK 통신을 위해 네트워크 권한을 쓴다. 로컬 모드 설정과 `10.0.2.2` 평문 HTTP 예외는 Android debug 빌드에 있다(`src/debug/AndroidManifest.xml`). 확인 방법은 아래 "release 확인"에 있다.
 
 ### 실패 처리
 
@@ -53,7 +53,7 @@ native-batch-import 실험에서 검증한 처리 코어를 영수증 가져오�
 - **확인**: `confirm(item, fields, maskLineIDs)`만 가림을 픽셀에 굽는다(새 비트맵에 검은 띠, PNG 재인코딩 후 `IHDR/PLTE/tRNS/sRGB/IDAT/IEND` 외 청크 제거). 날짜 형식·금액·통화가 맞지 않거나 `ready`가 아니면 거절한다.
 - **기기 경계(fail closed)**: 기기 밖으로 보낼 수 있는 것은 `outboundReceipts()` 하나뿐이다. 확인한 영수증만 돌려주고, 그 전에 가림 사본이 있는지, 해시가 확인 당시와 같은지, 허용 청크만 있는지, 원본과 다른 바이트인지 다시 본다. 하나라도 어긋나면 아무것도 돌려주지 않는다. 돌려주는 값은 검사한 바이트 그대로다(검사 뒤 파일을 다시 읽지 않는다). 올리기는 이것만 쓴다.
 - **저장 정책**: iOS는 App Group 컨테이너의 초안 폴더(백업 제외, `completeFileProtectionUntilFirstUserAuthentication`), Android는 앱 전용 `filesDir`(백업·기기 이전 제외 규칙). 임시 파일은 같은 폴더 안 숨김 파일로 쓰고 이름을 바꿔 공개한다.
-- **release 앱**: 네트워크 권한이 없다. ML Kit이 병합하는 `INTERNET`·`ACCESS_NETWORK_STATE`를 main 매니페스트에서 지웠다(debug는 로컬 Supabase 모드 때문에 `INTERNET`만 다시 받는다).
+- **Android release 앱**: ML Kit 번역 모델을 받는 데 `INTERNET`·`ACCESS_NETWORK_STATE`를 쓴다. Google 문서에 따르면 ML Kit은 이미지·텍스트 입력과 결과를 기기에서 처리하고, SDK 업데이트와 사용량·성능 지표 통신을 할 수 있다. [ML Kit 개인정보 안내](https://developers.google.com/ml-kit/terms)
 - **화면**: 초안 화면이 영수증 목록이다(아래 "영수증 검토(목록 먼저)"). debug 빌드에만 "확인(개발용)"(제안값과 가림 후보를 그대로 확인, 예전 E2E가 쓴다)과 처리 늦추기·첫 시도 실패 주입·가림 제안 비우기(iOS 실행 환경 변수 `NONANONA_PROCESSING_DELAY_MS`·`NONANONA_FAIL_FIRST_ATTEMPT_POSITION`·`NONANONA_DROP_SUGGESTIONS_POSITION`, Android `files/debug-processing.properties`의 `delayMillisPerItem`·`failFirstAttemptAtPosition`·`dropSuggestionsAtPosition`)이 있다.
 
 ### 확인한 것 (2026-11-21, 가상 영수증 10장)
@@ -337,7 +337,8 @@ python3 -I scripts/capture-fx-correction-responses.py     # 두 앱 해석 시�
 - **저장**: 확인한 영수증마다 초안 폴더 `items/<사진>.json`(iOS App Group 초안 폴더, Android `filesDir`)에 고칠 때마다 순번을 붙여 원자적으로 쓴다. 쓰지 못하면 "품목을 기기에 저장하지 못했어요 · 다시 저장". 앱을 죽였다 다시 열어도 계획이 남는다(검토 입력의 결제자·원화는 지금처럼 다시 적는다).
 - **계산**(`ItemAllocator`): 줄 합계가 확인한 영수증 합계와 같아야 한다. 다르면 차이를 보이고 계산하지 않는다(세금·할인을 저절로 나누지 않는다). 엔화는 방장이 검토에서 정한 원화를 줄 몫의 비율로 정확히 나눈다. 원 단위로 나눠떨어지면 그 몫이다. 두 사람 몫이 같고 원화가 홀수이며 결제자가 그중 한 명이면 ADR-0007(결제자 +1원)이다. 그 밖에는 내림한 몫과 남은 원을 보인다. 채우면 검토 화면이 "N원이 남았어요"를 보이고, 방장이 누가 낼지 적어야 포함할 수 있다.
 - **어디서 열리나**: 방장 지출 검토의 "영수증 품목으로 나누기"는 장부의 사본 해시와 확인한 값(날짜·금액·통화)이 이 기기의 확인한 영수증과 모두 같을 때 열린다. 회원이 올린 영수증은 아래 "품목 나누기 제안"을 따른다. 화면은 iOS 지출 검토 위 쌓기, Android 세 번째 칸이다.
-- **번역**: iOS는 Apple Translation(`LanguageAvailability` → 언어가 있으면 `TranslationSession(installedSource:…, .highFidelity)`, iOS 26.4+. 지원하지만 없으면 "언어 받기"를 눌렀을 때만 시스템 창에서 받음). Android는 플랫폼 기기 번역(`TranslationManager`, API 31+, 새 의존성·네트워크 권한 없음. 받아야 하면 기기 번역 설정을 연다). 번역은 이름이 비었거나 기계가 채운 줄에만 들어가고 "기기 번역 제안"으로 표시된다. 실패하면 바꾸지 않고 "다시 번역하기". 쓸 수 없으면 "이름을 직접 적어 주세요". debug 미리보기 대역(정해 둔 사전 8개, iOS `NONANONA_ITEM_TRANSLATION=preview[-fail-once]`, Android `debug-processing.properties`의 `itemTranslation=preview[-fail-once]`)은 언제나 "미리보기 대역 · 실제 번역 아님"으로 보이고 release에 없다.
+- **번역**: iOS는 Apple Translation을 쓴다. 언어가 있으면 `TranslationSession(installedSource:…, .highFidelity)`(iOS 26.4+)로 번역하고, 언어가 없으면 “언어 받기”를 눌렀을 때 시스템 창에서 받는다. Android는 **Google ML Kit Translate**를 쓴다. 엔화 영수증의 품목 화면에서 “언어 받기”를 누르면 없는 일본어·한국어 모델을 Wi-Fi로 요청한다. 두 모델이 있으면 오프라인으로 번역한다. Google 번역 배지가 붙은 제안은 원문·금액과 함께 보이고 직접 고칠 수 있다. 실패하면 이름을 직접 적거나 다시 시도할 수 있다. debug 미리보기 대역(iOS `NONANONA_ITEM_TRANSLATION=preview[-fail-once]`, Android `debug-processing.properties`의 `itemTranslation=preview[-fail-once]`)에는 “미리보기 대역 · 실제 번역 아님”을 표시한다. [Android 번역 결정](../docs/adr/0018-android-mlkit-item-translation.md)
+  - Android 품목 화면의 “번역 안내”에서 Google의 번역 보증 범위, 기기 내 처리, ML Kit SDK 지표와 업데이트 통신을 확인할 수 있다. [Google 번역 출처 표기 지침](https://docs.cloud.google.com/translate/attribution#disclaimer), [ML Kit 개인정보 안내](https://developers.google.com/ml-kit/terms)
 - **품목명 다시 번역(미리보기, [ADR-0012](../docs/adr/0012-retranslation-result-on-device.md))**: 두 앱이 같게 동작한다. 동의와 줄 선택 단계, 남길 결과가 없는 실패 안내와 변경 안내 단계는 바깥 터치·뒤로 가기·아래로 쓸기로 닫힌다. 요청 중, 결과 단계, 기기에 쓰는 중, 기록 삭제 실패가 남아 있을 때는 그렇게 닫히지 않고 ‘닫기’(삭제 실패면 ‘다시 시도’도)로만 끝난다. 요청 중과 기기에 쓰는 중에는 ‘닫기’도 꺼진다. 요청과 결과는 화면보다 오래 사는 소유자(Android `AppViewModel`의 `ItemRetranslationState`, iOS `AppModel`의 `ItemRetranslationModel`)가 가진다. 그래서 대화상자·시트나 Activity가 다시 만들어져도 같은 요청이 이어지고 다시 보내지 않는다. 보내기 전 요청 표시와 받은 결과는 영수증 초안 폴더 `retranslations/<사진>.json`에 품목 계획과 같은 방식(원자적 쓰기, 같은 보호·백업 제외, 기기 밖으로 보내지 않음)으로 두고, 영수증·품목 ID·요청 때 줄 스냅샷에 묶는다. 앱을 다시 열어 그 영수증의 품목 화면에 들어오면 결과를 다시 보이고, 그사이 원문이 바뀐 줄은 버린다. “이 이름 사용”으로 적용한 줄과 ‘닫기’로 마친 결과는 지우고, 적용 검사에서 거절된 줄은 원문이 유효한 동안 남긴다. 응답을 기다리다 앱이 끝났거나 요청이 40초를 넘기면 끊긴 요청을 저절로 다시 보내지 않고 “번역 제안을 받지 못했어요”와 ‘다시 시도’를 보인다. ‘다시 시도’는 동의 단계로 돌아갈 뿐이고, “확인하고 다시 번역”을 눌러야 보낸다. 끊긴 묶음 요청이면 지금 계획에서 다시 번역할 수 있는 줄 전체를 후보로 두고, 처음 고른 줄을 선택한 채로 연다. 기기 저장이 실패하면 실패한 일만 다시 한다. 보내기 전 요청 표시를 쓰지 못하면 보내지 않고 저장 실패 안내를 보이며, “확인하고 다시 번역”으로만 다시 한다(‘다시 저장’은 보이지 않는다). 결과 쓰기와 ‘이 이름 사용’의 품목 계획 쓰기는 “품목을 기기에 저장하지 못했어요 · 다시 저장”으로 그 일을 다시 하고, 기록 삭제 실패는 같은 안내와 ‘다시 시도’로 다시 지운다. 해석할 수 없는(손상된) 기록은 “번역 제안을 받지 못했어요”와 ‘다시 시도’로 보이고, ‘닫기’나 새 요청이 덮을 때까지 파일을 남긴다. 기록을 잠시 읽지 못하면 파일을 그대로 두고 “저장한 번역 결과를 이 기기에서 읽지 못했어요. 결과는 지우거나 바꾸지 않았어요. 다시 불러와 주세요.”와 ‘다시 불러오기’를 보인다. 읽기 실패 안내와 ‘다시 불러오기’는 품목 화면 안에 보인다. 그 영수증의 기록 복원이 끝나기 전과 읽지 못한 동안에는 ‘여러 품목 다시 번역’과 ‘이 항목 다시 번역’이 꺼져 보이고, 새 재번역을 시작하지 않는다.
   - Android: 쉽게 닫히는 단계를 닫을 때(바깥 터치·뒤로 가기·쓸기) 기록을 지우지 못하면 대화상자가 삭제 실패 안내와 ‘다시 시도’로 남는다. 실제 앱의 프로세스 종료 뒤 복원은 `scripts/e2e_item_retranslation.py`가, 실제 Compose 창의 동작은 계측 테스트가 본다.
   - iOS: 쉽게 닫히는 단계를 아래로 쓸어 닫은 뒤 기록을 지우지 못하면 닫힌 시트를 다시 띄우지 않는다. 파일이 남아 다음에 그 영수증의 품목 화면에 들어올 때 다시 보인다. 검증은 앱 단위 테스트(실제 `AppModel`, 실제 창에 띄운 시트의 `isModalInPresentation`·접근성 트리)이고 실제 손가락 제스처와 UI/E2E 테스트는 없다.
@@ -371,6 +372,19 @@ swift apps/fixtures/items/check_apple_translation.swift   # macOS 호스트의 �
 - **테스트 중 찾아 고친 것**: iOS는 품목 화면을 뿌리 화면에 붙였더니 "채우기"로 닫을 때 지출 검토까지 닫혔다(검토 화면에 붙여 고침). Android는 자판이 금액 칸을 가렸다(목록에 `imePadding`). iOS 가져오기 패키지 테스트에 실제 Vision 요청을 더 늘리면 Vision 안 작업 대기열이 협력 스레드를 모두 잡아 멈췄다(실제 OCR 확인을 기존 OCR 테스트 안에서 이어서 부르게 함).
 - **화면**: `docs/design/screens/{ios,android}-items-{translated,remainder,mismatch,exact}.png`.
 - **확인하지 않은 것**: 실기기의 실제 기기 번역(언어 받기 시스템 창 포함), 세 명 이상 방(로컬 시드 여행방은 두 명이라 세 명 몫은 단위 테스트로만), 접히는 기기·가로·큰 글자·다크 모드의 품목 화면, KRW 영수증의 화면 흐름(단위 테스트만). 회원이 올린 영수증의 두 기기 검증은 아래에 있다.
+
+### Android ML Kit 베타 검증 (2026-12-03)
+
+API 36 에뮬레이터의 통합 앱에서 가상 `receipt-i01`의 달걀말이 줄을 약어 `ウーロンH`로 바꿔 실제 OCR과 번역을 돌렸다. 처음에는 언어 모델이 없었다. ‘언어 받기’를 누른 요청은 네트워크가 없는 동안 대기했고 Wi-Fi 연결 뒤 설치됐다. 기존 debug 장부 대역으로 같은 영수증을 열어 비행기 모드에서 Wi-Fi와 모바일 데이터를 끄고 번역했다. 앱을 force-stop한 뒤 다시 열어도 번역과 수동 입력이 유지됐다.
+
+| 품목명 입력 | 제안 | 원문과 비교 |
+| --- | --- | --- |
+| `ウーロン茶` | 우롱 차 | 음료를 구별할 수 있었다. |
+| `枝豆` | 완두콩 | 콩 요리임을 알 수 있지만 풋콩과 완두콩을 혼동할 수 있었다. |
+| `ウーロンH` | olong h | 약어만으로 어떤 음료인지 특정하기 어려웠다. |
+| `鶏の唐場げ` | 치킨 | OCR이 `揚`을 `場`으로 읽었다. 닭고기라는 단서는 남았지만 튀김인지 알기 어려웠다. |
+
+`生ビール2杯` 줄은 OCR이 `¥1,320`을 `41.320`으로 읽었다. 원문과 이미지의 금액을 대조해 이름과 1,320엔을 직접 입력하고 부담자를 골랐다. 번역을 다시 돌려도 세 값이 남았다. Galaxy A24의 앞선 다운로드와 오프라인 결과는 별도 실험 앱에서 얻었다. [ADR-0018](../docs/adr/0018-android-mlkit-item-translation.md)
 
 ### 품목 나누기 제안 ([ADR-0011](../docs/adr/0011-cross-device-item-share-proposals.md))
 
@@ -489,7 +503,7 @@ mise run local:down                                 # 스택 정지, 앱 설정 
 ### release 확인
 
 - iOS: `mise run ios:release-check`(UI 테스트) + Release 빌드의 `nm`으로 `Local*Gateway`·`Test*Gateway` 기호 0, 실행 파일에 로컬 주소·`sb_` 키·로컬 문구 0, Info.plist에 `Nonanona*` 로컬 키 없음.
-- Android: `assembleRelease` APK의 dex에 `app/nonanona/localbackend`·`testing` 0, `LOCAL_*` 필드·`10.0.2.2` 0, `aapt2 dump permissions`에 INTERNET 없음, 매니페스트에 `networkSecurityConfig` 없음.
+- Android: `assembleRelease` APK의 dex에 `app/nonanona/localbackend`·`testing` 0, `LOCAL_*` 필드·`10.0.2.2` 0, `aapt2 dump permissions`에 `INTERNET`·`ACCESS_NETWORK_STATE`가 있고 매니페스트에 `usesCleartextTraffic=false`가 있다. `networkSecurityConfig`는 없다.
 
 ## 명령
 
@@ -555,13 +569,14 @@ iOS 단위 테스트와 release 확인은 `IOS_DESTINATION`(기본 `platform=iOS
 
 ## 남은 일과 알려진 공백
 
+- Android 공개 베타 전 Google Play 스토어 설명에 Google 번역 사용을 밝히고 Cloud Translation 사이트 링크를 넣는다. [Google 번역 출처 표기 지침](https://docs.cloud.google.com/translate/attribution)
 - 실제 로그인(Apple, Google, 이메일 일회용 코드)은 연결하지 않았다. 로컬 모드의 Apple·Google 버튼은 가상 계정 비밀번호 로그인이며, 실제 소셜 로그인을 검증한 것이 아니다. Apple·Google 앱 등록, Supabase 클라우드 프로젝트, 운영 도메인, Sentry는 이후 일이다. 운영 환경과 출시 순서는 [ADR-0015](../docs/adr/0015-operations-and-release-order.md).
 - release 빌드용 실제 구현체는 아직 없다(release는 계속 `Unavailable*`). 로컬 구현체는 debug 전용이며 세션을 앱 전용 파일에 둔다. 실제 구현체는 Keychain·암호화 저장소를 쓴다.
 - 서버 오류 매핑은 로컬 스택(Auth, PostgREST, 이 저장소의 RPC 코드)에서 실제로 받은 값에 맞췄다. 클라우드 프로젝트의 응답, 실제 OAuth 오류, 속도 제한은 로컬에서 재현하지 않았다(429·5xx 매핑은 단위 테스트만).
 - 세션 만료는 서버에서 세션을 지우고 토큰 만료를 기다려 재현했다. 장기간 미사용, 다른 기기 로그아웃, 계정 정지는 확인하지 않았다.
 - 참여한 여행방 목록은 로그인 뒤 서버에서 다시 읽는다(위 "여행방 정산"). 올릴 곳은 지금 연 여행방이다.
 - 영수증 처리: release에서는 검토·확인까지 할 수 있고 올리기는 없다. 처리는 앱이 앞에 있을 때만 돈다(iOS 백그라운드 작업, Android WorkManager 없음). 실기기, 큰 HEIC·JPEG, EXIF 회전 사진, 저장 공간 부족, Google 포토 공유, 앱 안 사진 선택기로 10장 고르기는 확인하지 않았다. 가로 전체 띠 가림은 같은 행의 다른 정보도 덮는다. 공유 확장도 가져오기 패키지를 함께 링크해 OCR 코드가 들어 있다(쓰지는 않는다).
-- debug 빌드는 로컬 모드 때문에 INTERNET 권한이 있어, ML Kit 라이브러리가 debug에서 사용 통계를 보낼 수 있는지는 확인하지 않았다(release는 권한이 없다).
+- 당시 debug 빌드의 ML Kit 사용 통계 통신은 확인하지 않았다. 현재 Android 빌드의 권한과 SDK 통신 범위는 위 "release 확인"과 [ADR-0018](../docs/adr/0018-android-mlkit-item-translation.md)을 따른다.
 - 초대 링크는 사용자 지정 스킴(`nonanona://`)이다. 운영 도메인의 Universal Links·App Links는 서버 준비와 함께 붙인다.
 - 번들 ID·applicationId(`app.nonanona`), App Group(`group.app.nonanona`), 앱 아이콘은 임시다(아이콘 방향은 [ADR-0014](../docs/adr/0014-unified-design-system.md), [ADR-0016](../docs/adr/0016-design-direction-b.md)). 실기기 서명과 스토어 등록 때 정한다.
 - 시뮬레이터·에뮬레이터만 확인했다. 실기기, Google 포토 앱의 공유(에뮬레이터는 계정 없이 쓸 수 없어 파일 앱으로 대신), 앱 안 사진 선택기의 E2E, 공유 확장 메모리 한도, 큰 HEIC는 확인하지 않았다.

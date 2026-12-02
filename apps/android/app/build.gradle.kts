@@ -92,6 +92,12 @@ dependencies {
     implementation(libs.navigation3.ui)
     implementation(libs.mlkit.text.japanese)
     implementation(libs.mlkit.text.korean)
+    implementation(libs.mlkit.translate)
+    constraints {
+        implementation(libs.okhttp) {
+            because("ML Kit Translate pulls OkHttp 3.0.0; use the security fixes for CVE-2026-111943 and CVE-2021-0341")
+        }
+    }
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

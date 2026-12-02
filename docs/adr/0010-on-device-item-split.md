@@ -1,6 +1,6 @@
 # 품목별 나누기: 품목은 기기에 두고, 사람마다 원 단위 몫만 방장 검토로 보낸다
 
-상태: accepted (2026-11-24, 로컬 슬라이스, 이슈 #6 첫 조각). "정하지 않은 것"의 다른 기기 영수증은 [ADR-0011](0011-cross-device-item-share-proposals.md)이 (a)로 정했다(같은 기기 방장 흐름은 그대로). [ADR-0006](0006-room-settlement.md)의 남은 질문 "품목을 여행방에 올릴지, 기기에서만 몫 계산에 쓰고 결과 몫만 올릴지"에 대해 이번 슬라이스는 **결과 몫만** 쪽을 택한다. 단, 영수증을 올린 기기가 곧 방장 기기일 때만 품목 나누기를 연다. 다른 기기에서 올린 영수증의 품목을 방장이 보는 길은 따로 결정할 일로 남긴다(아래 "정하지 않은 것").
+상태: accepted (2026-11-24, 로컬 슬라이스, 이슈 #6 첫 조각). "정하지 않은 것"의 다른 기기 영수증은 [ADR-0011](0011-cross-device-item-share-proposals.md)이 (a)로 정했다(같은 기기 방장 흐름은 그대로). [ADR-0006](0006-room-settlement.md)의 남은 질문 "품목을 여행방에 올릴지, 기기에서만 몫 계산에 쓰고 결과 몫만 올릴지"에 대해 이번 슬라이스는 **결과 몫만** 쪽을 택한다. 단, 영수증을 올린 기기가 곧 방장 기기일 때만 품목 나누기를 연다. 다른 기기에서 올린 영수증의 품목을 방장이 보는 길은 따로 결정할 일로 남긴다(아래 "정하지 않은 것"). Android 번역 제공자와 언어 받기 결정에 한해 [superseded by ADR-0018](0018-android-mlkit-item-translation.md).
 
 사용자가 베타 범위(일본어 영수증 품목 번역과 품목별 나누기)를 승인했다. 품목 글자(OCR 줄)·원래 이름·사진은 지금도 기기 밖으로 나가지 않는다([ADR-0003](0003-mobile-architecture.md), [ADR-0005](0005-receipt-review-and-mask-correction.md)). 이번 결정은 그 경계를 넓히지 않고 품목별 나누기를 만든다. 코드는 iOS `Packages/ReceiptImport`의 `ReceiptItems.swift`, `App/ItemSplitView.swift`, `Features/ReceiptImport/ItemTranslation.swift`, Android `feature/receiptimport/ReceiptItems.kt`·`ItemTranslation.kt`, `ItemSplitScreen.kt`다.
 

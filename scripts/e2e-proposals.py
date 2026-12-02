@@ -558,6 +558,16 @@ def a_check_proposal_reentry(consent, room_button):
     a_shot("android-proposal-failed-after-reentry")
 
 
+def a_choose_remainder(name):
+    for i in (1, 2):
+        tag = f"items_remainder_{i}"
+        chip = reach("item_split_screen", id=tag)
+        if name in a_texts(tag).split("이(가)")[0]:
+            u.tap(chip)
+            return
+    raise AssertionError(f"no remainder choice for {name}")
+
+
 def a_propose(basis, remainder, preview, consent, shot):
     a_open_trip("가나")
     room_button = reach("room_screen", id="propose_items_1")
@@ -565,7 +575,7 @@ def a_propose(basis, remainder, preview, consent, shot):
     u.wait(id="item_split_screen", timeout=15)
     assert "방장에게는 사람마다 부담 금액(원)만" in reach("item_split_screen", id="items_privacy").text
     assert basis in reach("item_split_screen", id="items_proposal_basis").text
-    for line in ("ocr-4", "ocr-6", "ocr-12"):
+    for line in ("ocr-4", "ocr-6"):
         a_person_on(line, "가나")
         a_person_on(line, "다라")
     a_person_on("ocr-8", "다라")
@@ -576,15 +586,13 @@ def a_propose(basis, remainder, preview, consent, shot):
     elif u.find(id="item_ocr-8_check"):
         u.tap(reach("item_split_screen", id="item_ocr-8_check"))
     a_person_on("ocr-10", "가나")
+    a_person_on("ocr-12", "가나")
+    a_person_on("ocr-12", "다라")
     assert "남은 원을 낼 사람을 골라 주세요. 저절로 정하지 않아요." in reach("item_split_screen", id="items_remainder").text
     assert not reach("item_split_screen", id="items_propose").enabled, "cannot send before the remainder is chosen"
     a_shot(f"android-proposal-remainder-unchosen-{shot}")
-    for i in (1, 2):
-        tag = f"items_remainder_{i}"
-        if a_texts(tag).startswith(remainder) or remainder in a_texts(tag).split("이(가)")[0]:
-            u.tap(reach("item_split_screen", id=tag))
-            break
-    got = until(lambda: a_text("items_proposal_preview"), 5, "preview")
+    a_choose_remainder(remainder)
+    got = reach("item_split_screen", id="items_proposal_preview").text
     assert got == preview, got
     a_shot(f"android-proposal-ready-{shot}")
     if shot == "first":

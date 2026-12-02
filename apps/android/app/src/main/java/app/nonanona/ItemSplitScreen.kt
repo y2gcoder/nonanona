@@ -9,12 +9,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -275,6 +281,7 @@ private fun TranslationSection(
     onDownload: () -> Unit,
     onCheck: () -> Unit,
 ) {
+    var showInfo by rememberSaveable { mutableStateOf(false) }
     val name = stringResource(if (preview) R.string.items_translator_preview else R.string.items_translator_device)
     val hint = stringResource(if (preview) R.string.items_translation_hint_preview else R.string.items_translation_hint_device)
     Block(stringResource(R.string.items_names_title), hint) {
@@ -354,7 +361,35 @@ private fun TranslationSection(
                 )
             }
         }
+        if (!preview) {
+            Button(
+                stringResource(R.string.items_translation_info),
+                onClick = { showInfo = true },
+                Modifier.testTag("items_translation_info"),
+                variant = ButtonVariant.Text,
+            )
+        }
     }
+    if (showInfo) {
+        TranslationInfoDialog(onDismiss = { showInfo = false })
+    }
+}
+
+@Composable
+private fun TranslationInfoDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.items_translation_info), Modifier.semantics { heading() }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Text(stringResource(R.string.items_translation_warranty))
+                Text(stringResource(R.string.items_translation_sdk_privacy))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.items_translation_info_close)) }
+        },
+    )
 }
 
 @Composable

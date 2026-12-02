@@ -69,7 +69,7 @@ native-batch-import 실험에서 검증한 처리 코어를 영수증 가져오�
 | 실제 OCR | Vision이 읽을 수 있는 9장 모두 날짜·합계를 읽음 | ML Kit이 읽을 수 있는 9장 모두 날짜·합계를 읽음 |
 | 가림 사본 호스트 검사 | r09: 민감한 줄 글자 픽셀 3,017개 모두 검정, 가림 띠 밖 표본 42,960개 변화 0, 청크 `IHDR/sRGB/IDAT/IEND`, 원본 표지 문자열 없음, 원본과 다른 바이트 | r01: 2,730개 모두 검정, 변화 0, 같은 청크, 표지 없음 |
 | OCR 전문 | 기기 안 `proposals/` 9개 파일에만 있음 | 같음 |
-| release | 개발용 버튼 문구·처리 훅 변수·테스트/로컬 구현체 0 | 개발용 문구 리소스·처리 훅 파일 이름·테스트/로컬 클래스 0, 평문 HTTP 금지 |
+| release | 개발용 버튼 문구·처리 훅 변수·테스트/로컬 구현체 0 | 개발용 문구 리소스·처리 훅 파일 이름·테스트/로컬 클래스 0, 네트워크 권한 없음 |
 | 기존 흐름 회귀 | 테스트 모드 E2E 4단계, 로컬 Supabase 모드 E2E 4단계 통과(서버 보고 참여 3·사용된 초대 3) | 같음 |
 
 ```sh
@@ -338,7 +338,7 @@ python3 -I scripts/capture-fx-correction-responses.py     # 두 앱 해석 시�
 - **계산**(`ItemAllocator`): 줄 합계가 확인한 영수증 합계와 같아야 한다. 다르면 차이를 보이고 계산하지 않는다(세금·할인을 저절로 나누지 않는다). 엔화는 방장이 검토에서 정한 원화를 줄 몫의 비율로 정확히 나눈다. 원 단위로 나눠떨어지면 그 몫이다. 두 사람 몫이 같고 원화가 홀수이며 결제자가 그중 한 명이면 ADR-0007(결제자 +1원)이다. 그 밖에는 내림한 몫과 남은 원을 보인다. 채우면 검토 화면이 "N원이 남았어요"를 보이고, 방장이 누가 낼지 적어야 포함할 수 있다.
 - **어디서 열리나**: 방장 지출 검토의 "영수증 품목으로 나누기"는 장부의 사본 해시와 확인한 값(날짜·금액·통화)이 이 기기의 확인한 영수증과 모두 같을 때 열린다. 회원이 올린 영수증은 아래 "품목 나누기 제안"을 따른다. 화면은 iOS 지출 검토 위 쌓기, Android 세 번째 칸이다.
 - **번역**: iOS는 Apple Translation을 쓴다. 언어가 있으면 `TranslationSession(installedSource:…, .highFidelity)`(iOS 26.4+)로 번역하고, 언어가 없으면 “언어 받기”를 눌렀을 때 시스템 창에서 받는다. Android는 **Google ML Kit Translate**를 쓴다. 엔화 영수증의 품목 화면에서 “언어 받기”를 누르면 없는 일본어·한국어 모델을 Wi-Fi로 요청한다. 두 모델이 있으면 오프라인으로 번역한다. Google 번역 배지가 붙은 제안은 원문·금액과 함께 보이고 직접 고칠 수 있다. 실패하면 이름을 직접 적거나 다시 시도할 수 있다. debug 미리보기 대역(iOS `NONANONA_ITEM_TRANSLATION=preview[-fail-once]`, Android `debug-processing.properties`의 `itemTranslation=preview[-fail-once]`)에는 “미리보기 대역 · 실제 번역 아님”을 표시한다. [Android 번역 결정](../docs/adr/0018-android-mlkit-item-translation.md)
-  - 이 서비스에는 Google 번역이 제공하는 번역이 포함될 수 있습니다. Google은 번역의 정확성과 신뢰성 및 상품성, 특정 목적 적합성, 비침해에 관한 묵시적 보증을 포함하여 번역에 관한 모든 명시적·묵시적 보증을 부인합니다. [Google 번역 출처 표기 지침](https://cloud.google.com/translate/attribution)
+  - Android 품목 화면의 “번역 안내”에서 Google의 번역 보증 범위, 기기 내 처리, ML Kit SDK 지표와 업데이트 통신을 확인할 수 있다. [Google 번역 출처 표기 지침](https://docs.cloud.google.com/translate/attribution#disclaimer), [ML Kit 개인정보 안내](https://developers.google.com/ml-kit/terms)
 - **품목명 다시 번역(미리보기, [ADR-0012](../docs/adr/0012-retranslation-result-on-device.md))**: 두 앱이 같게 동작한다. 동의와 줄 선택 단계, 남길 결과가 없는 실패 안내와 변경 안내 단계는 바깥 터치·뒤로 가기·아래로 쓸기로 닫힌다. 요청 중, 결과 단계, 기기에 쓰는 중, 기록 삭제 실패가 남아 있을 때는 그렇게 닫히지 않고 ‘닫기’(삭제 실패면 ‘다시 시도’도)로만 끝난다. 요청 중과 기기에 쓰는 중에는 ‘닫기’도 꺼진다. 요청과 결과는 화면보다 오래 사는 소유자(Android `AppViewModel`의 `ItemRetranslationState`, iOS `AppModel`의 `ItemRetranslationModel`)가 가진다. 그래서 대화상자·시트나 Activity가 다시 만들어져도 같은 요청이 이어지고 다시 보내지 않는다. 보내기 전 요청 표시와 받은 결과는 영수증 초안 폴더 `retranslations/<사진>.json`에 품목 계획과 같은 방식(원자적 쓰기, 같은 보호·백업 제외, 기기 밖으로 보내지 않음)으로 두고, 영수증·품목 ID·요청 때 줄 스냅샷에 묶는다. 앱을 다시 열어 그 영수증의 품목 화면에 들어오면 결과를 다시 보이고, 그사이 원문이 바뀐 줄은 버린다. “이 이름 사용”으로 적용한 줄과 ‘닫기’로 마친 결과는 지우고, 적용 검사에서 거절된 줄은 원문이 유효한 동안 남긴다. 응답을 기다리다 앱이 끝났거나 요청이 40초를 넘기면 끊긴 요청을 저절로 다시 보내지 않고 “번역 제안을 받지 못했어요”와 ‘다시 시도’를 보인다. ‘다시 시도’는 동의 단계로 돌아갈 뿐이고, “확인하고 다시 번역”을 눌러야 보낸다. 끊긴 묶음 요청이면 지금 계획에서 다시 번역할 수 있는 줄 전체를 후보로 두고, 처음 고른 줄을 선택한 채로 연다. 기기 저장이 실패하면 실패한 일만 다시 한다. 보내기 전 요청 표시를 쓰지 못하면 보내지 않고 저장 실패 안내를 보이며, “확인하고 다시 번역”으로만 다시 한다(‘다시 저장’은 보이지 않는다). 결과 쓰기와 ‘이 이름 사용’의 품목 계획 쓰기는 “품목을 기기에 저장하지 못했어요 · 다시 저장”으로 그 일을 다시 하고, 기록 삭제 실패는 같은 안내와 ‘다시 시도’로 다시 지운다. 해석할 수 없는(손상된) 기록은 “번역 제안을 받지 못했어요”와 ‘다시 시도’로 보이고, ‘닫기’나 새 요청이 덮을 때까지 파일을 남긴다. 기록을 잠시 읽지 못하면 파일을 그대로 두고 “저장한 번역 결과를 이 기기에서 읽지 못했어요. 결과는 지우거나 바꾸지 않았어요. 다시 불러와 주세요.”와 ‘다시 불러오기’를 보인다. 읽기 실패 안내와 ‘다시 불러오기’는 품목 화면 안에 보인다. 그 영수증의 기록 복원이 끝나기 전과 읽지 못한 동안에는 ‘여러 품목 다시 번역’과 ‘이 항목 다시 번역’이 꺼져 보이고, 새 재번역을 시작하지 않는다.
   - Android: 쉽게 닫히는 단계를 닫을 때(바깥 터치·뒤로 가기·쓸기) 기록을 지우지 못하면 대화상자가 삭제 실패 안내와 ‘다시 시도’로 남는다. 실제 앱의 프로세스 종료 뒤 복원은 `scripts/e2e_item_retranslation.py`가, 실제 Compose 창의 동작은 계측 테스트가 본다.
   - iOS: 쉽게 닫히는 단계를 아래로 쓸어 닫은 뒤 기록을 지우지 못하면 닫힌 시트를 다시 띄우지 않는다. 파일이 남아 다음에 그 영수증의 품목 화면에 들어올 때 다시 보인다. 검증은 앱 단위 테스트(실제 `AppModel`, 실제 창에 띄운 시트의 `isModalInPresentation`·접근성 트리)이고 실제 손가락 제스처와 UI/E2E 테스트는 없다.
@@ -368,7 +368,7 @@ swift apps/fixtures/items/check_apple_translation.swift   # macOS 호스트의 �
 
 - **실제 기기 번역(macOS 호스트)**: 시뮬레이터는 번역하지 않으므로 같은 API를 macOS 27.2.1에서 돌렸다(`check_apple_translation.swift`). `LanguageAvailability` ja→ko = installed. `installedSource` + `.highFidelity`는 8개를 모두 번역했다(枝豆→대두, 鶏の唐揚げ→닭고기 튀김, 生ビール 2杯→생맥주 2잔, ウーロン茶→우롱차 등). 같은 세션을 `.lowLatency`로 만들면 상태는 installed인데 `notInstalled`로 실패했다. 그래서 앱은 `.highFidelity`를 쓴다. 번역이 기기 밖으로 나가지 않는지(네트워크 차단 상태 번역)는 따로 확인하지 않았다. Apple 문서의 "기기에 설치된 언어" 설명에 기댄다. 枝豆→대두처럼 뜻이 다른 번역이 있어 이름은 언제나 고칠 수 있는 제안으로 둔다.
 - **단위 테스트**: 공통 예제(`apps/fixtures/items/examples.json`: 추출 2·실제 OCR 2·몫 14)를 두 앱이 같이 통과. iOS 가져오기 패키지 25개(실제 Vision으로 품목 영수증 2장 포함), iOS 앱 92개, Android JVM 115개. 계획 저장·다시 열기·늦게 온 옛 입력·쓰기 실패·확인 전 거절·직접 입력 계획 없음·경계 값 그대로를 두 플랫폼에서 본다.
-- **release**: iOS release 바이너리에 미리보기 대역 클래스·환경 변수 이름이 없다. 당시 Android release APK에는 네트워크 권한과 미리보기 대역이 없었다. 현재 권한은 아래 "release 확인"을 따른다.
+- **release**: iOS release 바이너리에 미리보기 대역 클래스·환경 변수 이름이 없다. Android release APK는 여전히 네트워크 권한이 없고 미리보기 대역이 없다.
 - **테스트 중 찾아 고친 것**: iOS는 품목 화면을 뿌리 화면에 붙였더니 "채우기"로 닫을 때 지출 검토까지 닫혔다(검토 화면에 붙여 고침). Android는 자판이 금액 칸을 가렸다(목록에 `imePadding`). iOS 가져오기 패키지 테스트에 실제 Vision 요청을 더 늘리면 Vision 안 작업 대기열이 협력 스레드를 모두 잡아 멈췄다(실제 OCR 확인을 기존 OCR 테스트 안에서 이어서 부르게 함).
 - **화면**: `docs/design/screens/{ios,android}-items-{translated,remainder,mismatch,exact}.png`.
 - **확인하지 않은 것**: 실기기의 실제 기기 번역(언어 받기 시스템 창 포함), 세 명 이상 방(로컬 시드 여행방은 두 명이라 세 명 몫은 단위 테스트로만), 접히는 기기·가로·큰 글자·다크 모드의 품목 화면, KRW 영수증의 화면 흐름(단위 테스트만). 회원이 올린 영수증의 두 기기 검증은 아래에 있다.
@@ -498,7 +498,7 @@ mise run local:down                                 # 스택 정지, 앱 설정 
 | 다시 로그인 뒤 | 초안 1, 보관한 초대 없음, 로컬 세션 있음 | 같음 |
 | 서버 보고 | 회원 참여 3, 사용된 초대 3 | 같음 |
 | 테스트 모드 E2E(로컬 설정 파일이 있는 상태) | 통과 | 통과 |
-| release 빌드 | 로컬·테스트 구현체 기호 0, 로컬 주소·키·문구 0, Info.plist에 로컬 키 없음, `ios:release-check` 통과 | `localbackend`·`testing` 클래스 0, 로컬 필드·키·`10.0.2.2` 0, 평문 HTTP 금지 |
+| release 빌드 | 로컬·테스트 구현체 기호 0, 로컬 주소·키·문구 0, Info.plist에 로컬 키 없음, `ios:release-check` 통과 | `localbackend`·`testing` 클래스 0, 로컬 필드·키·`10.0.2.2` 0, INTERNET 권한 없음, 네트워크 보안 설정 없음 |
 
 ### release 확인
 
@@ -569,6 +569,7 @@ iOS 단위 테스트와 release 확인은 `IOS_DESTINATION`(기본 `platform=iOS
 
 ## 남은 일과 알려진 공백
 
+- Android 공개 베타 전 Google Play 스토어 설명에 Google 번역 사용을 밝히고 Cloud Translation 사이트 링크를 넣는다. [Google 번역 출처 표기 지침](https://docs.cloud.google.com/translate/attribution)
 - 실제 로그인(Apple, Google, 이메일 일회용 코드)은 연결하지 않았다. 로컬 모드의 Apple·Google 버튼은 가상 계정 비밀번호 로그인이며, 실제 소셜 로그인을 검증한 것이 아니다. Apple·Google 앱 등록, Supabase 클라우드 프로젝트, 운영 도메인, Sentry는 이후 일이다. 운영 환경과 출시 순서는 [ADR-0015](../docs/adr/0015-operations-and-release-order.md).
 - release 빌드용 실제 구현체는 아직 없다(release는 계속 `Unavailable*`). 로컬 구현체는 debug 전용이며 세션을 앱 전용 파일에 둔다. 실제 구현체는 Keychain·암호화 저장소를 쓴다.
 - 서버 오류 매핑은 로컬 스택(Auth, PostgREST, 이 저장소의 RPC 코드)에서 실제로 받은 값에 맞췄다. 클라우드 프로젝트의 응답, 실제 OAuth 오류, 속도 제한은 로컬에서 재현하지 않았다(429·5xx 매핑은 단위 테스트만).

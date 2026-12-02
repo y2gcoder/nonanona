@@ -15,6 +15,10 @@
     <string name="items_translation_download">Wi-Fi로 일본어·한국어 모델을 받으면 오프라인에서도 번역할 수 있어요.</string>
     <string name="items_translation_downloading">언어 모델을 받는 중이에요. Wi-Fi 연결이 필요해요.</string>
     <string name="items_translation_download_failed">언어를 받지 못했어요. Wi-Fi 연결을 확인하고 다시 시도해 주세요.</string>
+    <string name="items_translation_info">번역 안내</string>
+    <string name="items_translation_warranty">이 서비스에는 Google에서 제공하는 번역이 포함될 수 있습니다. Google은 번역의 정확성, 신뢰성에 관한 보증과 상품성, 특정 목적에 대한 적합성, 비침해에 관한 묵시적 보증을 포함하여 번역과 관련된 모든 명시적·묵시적 보증을 부인합니다.</string>
+    <string name="items_translation_sdk_privacy">품목명과 번역 결과는 이 기기에서만 처리돼요. ML Kit SDK는 사용량과 성능 지표를 Google에 보내며, 모델 업데이트나 오류 수정 등을 받기 위해 Google 서버에 연결할 수 있어요.</string>
+    <string name="items_translation_info_close">닫기</string>
     <string name="items_translation_check_failed">언어 모델을 확인하지 못했어요.</string>
     <string name="items_translation_running">번역하는 중…</string>
     <string name="items_translation_done">%1$d개 이름을 채웠어요(%2$s). 직접 적은 이름은 바꾸지 않았어요.</string>

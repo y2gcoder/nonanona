@@ -9,10 +9,12 @@ import app.nonanona.feature.trip.RoomLoadFailure
 import app.nonanona.feature.trip.TripGateway
 import app.nonanona.feature.trip.TripId
 import app.nonanona.feature.trip.TripSummary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -92,6 +94,12 @@ sealed interface ProposalSendState {
     ) : ProposalSendState
 }
 
+data class ProposalAttempt(
+    val operation: ProposalOperation,
+    val state: ProposalSendState,
+    val showFailure: Boolean = true,
+)
+
 data class RoomUiState(
     val tripList: List<TripSummary> = emptyList(),
     val listFailure: RoomLoadFailure? = null,
@@ -111,14 +119,25 @@ data class RoomUiState(
     val finalizeConfirmation: TripId? = null,
     /** 검토 화면에서 연 가림 사본(지출별). 저장하지 않는다. */
     val receiptViews: Map<ExpenseTarget, ReceiptViewState> = emptyMap(),
-    /** 올린 사람의 품목 나누기 제안 보내기 상태(지출마다, ADR-0011). */
-    val proposalState: Map<ExpenseTarget, ProposalSendState> = emptyMap(),
+    val proposalAttempts: Map<ExpenseTarget, ProposalAttempt> = emptyMap(),
     /** 열린 동의 창(연 순간 고정한 보낼 값). 배치가 바뀌어도 남도록 상태에 둔다. */
     val proposalConsent: ProposalConsent? = null,
     /** 동의 창을 연 뒤 보낼 값이 바뀌어 보내지 않은 지출. 다시 동의하면 지운다. */
     val proposalConsentChanged: Set<ExpenseTarget> = emptySet(),
 ) {
     fun expense(target: ExpenseTarget): LedgerExpense? = ledgers[target.tripId]?.expenses?.firstOrNull { it.id == target.expenseId }
+
+    fun proposalStatus(
+        target: ExpenseTarget,
+        current: ShareProposalRequest?,
+    ): ProposalSendState? {
+        val attempt = proposalAttempts[target] ?: return null
+        return when (val status = attempt.state) {
+            ProposalSendState.Sending -> status
+            is ProposalSendState.Sent -> status.takeIf { attempt.operation.request == current }
+            is ProposalSendState.Failed -> status.takeIf { attempt.showFailure }
+        }
+    }
 }
 
 /**
@@ -361,18 +380,22 @@ class RoomController(
         }
     }
 
-    /** 응답이 불확실하게 끝난 보내기(지출마다). 같은 요청을 다시 보낼 때만 그 요청 키를 다시 쓴다. */
-    private val pendingProposals = mutableMapOf<ExpenseTarget, ProposalOperation>()
-
     /** 동의 창을 연 순간의 보낼 값을 고정한다. 창은 이 값을 그리고, "보내기"를 누를 때 지금 값과 다르면 보내지 않는다. */
     fun openProposalConsent(
         request: ShareProposalRequest,
         target: ExpenseTarget,
     ) = mutable.update {
-        it.copy(proposalConsent = ProposalConsent(target, request), proposalConsentChanged = it.proposalConsentChanged - target)
+        if (it.proposalAttempts[target]?.state == ProposalSendState.Sending) {
+            it
+        } else {
+            it.copy(proposalConsent = ProposalConsent(target, request), proposalConsentChanged = it.proposalConsentChanged - target)
+        }
     }
 
-    fun cancelProposalConsent() = mutable.update { it.copy(proposalConsent = null) }
+    fun cancelProposalConsent(shown: ProposalConsent) =
+        mutable.update {
+            if (it.proposalConsent === shown) it.copy(proposalConsent = null) else it
+        }
 
     /**
      * 동의 창의 "보내기". [shown]은 창이 그린(연 순간 고정한) 값, [current]는 지금 화면 상태로 다시 만든 값이다. 그사이 장부를
@@ -382,6 +405,7 @@ class RoomController(
         shown: ProposalConsent,
         current: ShareProposalRequest?,
     ) {
+        if (state.value.proposalConsent !== shown) return
         if (current != shown.request) {
             mutable.update {
                 it.copy(proposalConsent = null, proposalConsentChanged = it.proposalConsentChanged + shown.target)
@@ -402,43 +426,38 @@ class RoomController(
         request: ShareProposalRequest,
         target: ExpenseTarget,
     ) {
-        if (state.value.proposalState[target] == ProposalSendState.Sending) return
-        val operation = pendingProposals[target]?.takeIf { it.request == request } ?: ProposalOperation(request, UUID.randomUUID())
-        pendingProposals[target] = operation
-        setProposal(target, ProposalSendState.Sending)
+        val previous = state.value.proposalAttempts[target]
+        if (previous?.state == ProposalSendState.Sending) return
+        val failure = (previous?.state as? ProposalSendState.Failed)?.failure
+        val operation =
+            previous?.operation?.takeIf {
+                it.request == request &&
+                    failure in setOf(SettlementFailure.Network, SettlementFailure.Unavailable, SettlementFailure.Unknown)
+            } ?: ProposalOperation(request, UUID.randomUUID())
+        val attempt = ProposalAttempt(operation, ProposalSendState.Sending)
+        mutable.update { it.copy(proposalAttempts = it.proposalAttempts + (target to attempt)) }
         scope.launch {
             val result =
                 try {
-                    Result.success(settlement.propose(operation, target.tripId))
-                } catch (e: SettlementException) {
-                    Result.failure(e)
-                }
-            val sent = result.getOrNull()
-            if (sent != null) {
-                pendingProposals.remove(target)
-                setProposal(
-                    target,
+                    val sent = settlement.propose(operation, target.tripId)
                     if (sent.replayed && !sent.latest) {
                         ProposalSendState.Failed(SettlementFailure.Stale)
                     } else {
                         ProposalSendState.Sent(sent.replayed)
-                    },
-                )
-                loadLedger(target.tripId)
-                return@launch
-            }
-            val failure = (result.exceptionOrNull() as SettlementException).failure
-            setProposal(target, ProposalSendState.Failed(failure))
-            // 서버가 받았는지 모르는 실패만 같은 요청 키를 남긴다.
-            if (failure !in setOf(SettlementFailure.Network, SettlementFailure.Unavailable, SettlementFailure.Unknown)) {
-                pendingProposals.remove(target)
-            }
-            when (failure) {
+                    }
+                } catch (e: SettlementException) {
+                    ProposalSendState.Failed(e.failure)
+                } catch (e: CancellationException) {
+                    completeProposal(target, attempt, ProposalSendState.Failed(SettlementFailure.Unknown))
+                    throw e
+                }
+            if (!completeProposal(target, attempt, result)) return@launch
+            when ((result as? ProposalSendState.Failed)?.failure) {
                 SettlementFailure.SessionExpired -> {
                     onSessionExpired()
                 }
 
-                SettlementFailure.Stale, SettlementFailure.QuoteChanged, SettlementFailure.Finalized, SettlementFailure.Rejected -> {
+                null, SettlementFailure.Stale, SettlementFailure.QuoteChanged, SettlementFailure.Finalized, SettlementFailure.Rejected -> {
                     loadLedger(target.tripId)
                 }
 
@@ -447,13 +466,30 @@ class RoomController(
         }
     }
 
-    fun clearProposalState(target: ExpenseTarget) = setProposal(target, null)
+    fun proposalScreenOpened(target: ExpenseTarget) =
+        mutable.update {
+            val attempt = it.proposalAttempts[target]
+            if (attempt?.state is ProposalSendState.Failed) {
+                it.copy(proposalAttempts = it.proposalAttempts + (target to attempt.copy(showFailure = false)))
+            } else {
+                it
+            }
+        }
 
-    private fun setProposal(
+    private fun completeProposal(
         target: ExpenseTarget,
-        value: ProposalSendState?,
-    ) = mutable.update {
-        it.copy(proposalState = if (value == null) it.proposalState - target else it.proposalState + (target to value))
+        attempt: ProposalAttempt,
+        result: ProposalSendState,
+    ): Boolean {
+        val previous =
+            mutable.getAndUpdate {
+                if (it.proposalAttempts[target] === attempt) {
+                    it.copy(proposalAttempts = it.proposalAttempts + (target to attempt.copy(state = result)))
+                } else {
+                    it
+                }
+            }
+        return previous.proposalAttempts[target] === attempt
     }
 
     /** 방장: 올린 사람의 지금 제안을 검토의 "직접 나누기"에 채운다. 서버에는 보내지 않는다(결제자를 고르고 "포함하기"를 눌러야 간다). */

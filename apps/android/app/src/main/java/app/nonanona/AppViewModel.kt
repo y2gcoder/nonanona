@@ -1187,7 +1187,7 @@ class AppViewModel(
         val processor = processors[receipt.draftId] ?: return
         viewModelScope.launch {
             loadItemPlan(receipt, processor)
-            rooms.clearProposalState(target)
+            rooms.proposalScreenOpened(target)
             showOnly(Route.Home, Route.Room, Route.ItemProposal(target, receipt))
             checkTranslation(receipt)
             itemRetranslation.restore(receipt)

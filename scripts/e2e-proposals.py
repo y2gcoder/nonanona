@@ -5,7 +5,7 @@
 1. 올린 회원: 가상 품목 영수증 i01(3,500엔, 2026-11-05) 공유 → 확인 → 로그인 → 여행방에 사본 올리기.
 2. 올린 회원: 장부에서 "품목으로 나눠 방장에게 제안" → 품목마다 낼 사람 → 가상 시험 환율 902.15의 예상 금액 31,575원은
    1원이 남아, 고르기 전에는 보낼 수 없음 → 가나에게 → 확인 창(보낼 값과 "품목 … 보내지 않아요") → 보내기, 같은 내용을 다시 동의해 한 번 더.
-   iOS가 올린 회원이면 기록 프록시가 첫 보내기를 4초 늦게 넘기고 응답 없이 끊는다: 단추는 "보내는 중…"으로 막혀 다시 눌러도
+   기록 프록시가 첫 보내기의 응답을 끊는다. 같은 지출을 다시 열어도 단추는 "보내는 중…"으로 막혀 다시 눌러도
    보내지 않고, 끊긴 뒤 막대에 실패 문장 → 다시 동의해 같은 요청 키로 보냄 → 막대에 "보냈어요". 값을 바꾸면 "보냈어요"가 사라진다.
    서버: 같은 값 제안 2건(다라 20,005·가나 11,570), 지출은 그대로 확인 필요·몫 없음, 방 revision 그대로.
 3. 스크립트가 그 지출일 가상 시험 환율을 903.15로 정정 → 방장 검토: "원화 기준이 바뀌어 쓸 수 없어요", 채우기 없음.
@@ -114,6 +114,8 @@ TRAFFIC_LOCK = threading.Lock()
 # iOS 올린 회원의 다음 제안 보내기 하나를 늦게(초) 서버에 넘기고 응답 없이 연결을 끊는다. 서버는 받았지만 앱은 결과를 모른다
 # (느린 연결 뒤 끊김). 앱은 "보내는 중…"으로 단추를 막고, 실패를 보인 뒤 같은 요청 키로 다시 보낸다.
 DROP_NEXT_IOS_PROPOSE = {"armed": False, "delay": 8.0}
+ANDROID_PROPOSAL_HELD = threading.Event()
+RELEASE_ANDROID_PROPOSAL = threading.Event()
 PROPOSE_PATH = "/rest/v1/rpc/propose_expense_shares"
 
 
@@ -133,11 +135,24 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                 drop, DROP_NEXT_IOS_PROPOSE["armed"] = DROP_NEXT_IOS_PROPOSE["armed"], False
         if drop:
             time.sleep(DROP_NEXT_IOS_PROPOSE["delay"])
-        conn = http.client.HTTPConnection("127.0.0.1", 54321, timeout=60)
+        conn = http.client.HTTPConnection("127.0.0.1", lb.API_PORT, timeout=60)
         headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "accept-encoding")}
         conn.request(self.command, self.path, body=body, headers=headers)
         r = conn.getresponse()
         data = r.read()
+        if (UPLOADER == "android" and self.path == PROPOSE_PATH and "dalvik" in ua
+                and not ANDROID_PROPOSAL_HELD.is_set()):
+            conn.close()
+            assert r.status == 200, r.status
+            self._record(body, r, data, dropped=True)
+            ANDROID_PROPOSAL_HELD.set()
+            RELEASE_ANDROID_PROPOSAL.wait(timeout=15)
+            # 헤더만 보내 본문을 읽던 연결을 끊는다. 응답을 기다리는 HTTP 구현이 POST를 자동으로 반복하지 않게 한다.
+            self.send_response(r.status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.close_connection = True
+            return
         if drop:
             conn.close()
             self._record(body, r, data, dropped=True)
@@ -177,7 +192,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
 def start_proxy():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", PROXY_PORT), Proxy)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    log(f"recording proxy on 127.0.0.1:{PROXY_PORT} -> 54321")
+    log(f"recording proxy on 127.0.0.1:{PROXY_PORT} -> {lb.API_PORT}")
     return server
 
 
@@ -187,8 +202,9 @@ def with_proxy_configs(build):
     saved = {f: f.read_text(encoding="utf-8") for f in files}
     try:
         for f, text in saved.items():
-            assert ":54321" in text, f"{f.name} should point at the local stack"
-            f.write_text(text.replace(":54321", f":{PROXY_PORT}"), encoding="utf-8")
+            port = f":{lb.API_PORT}"
+            assert port in text, f"{f.name} should point at the local stack"
+            f.write_text(text.replace(port, f":{PROXY_PORT}"), encoding="utf-8")
         build()
     finally:
         for f, text in saved.items():
@@ -271,14 +287,11 @@ def no_item_text_anywhere():
     log(f"traffic {len(traffic)} entries, item text hits {text_hits}; db dump {len(dump)} bytes, hits {db_hits}; "
         f"propose requests {len(proposes)} keys-only {keys_ok}")
     assert not db_hits and not text_hits and keys_ok, result
-    # 보내기 단계마다 같은 내용을 두 번 동의해 보낸다. 동의한 보내기마다 새 요청 키다. iOS가 올린 회원이면 첫 보내기는 응답 전에
-    # 끊겨(DROP_NEXT_IOS_PROPOSE) 같은 요청 키로 한 번 더 간다(불확실한 재시도만 같은 키).
+    # 불확실하게 끝난 첫 보내기의 재시도만 같은 키를 쓴다.
     ids = [p["p_request_id"] for p in proposes]
     dropped = [i for i, t in enumerate(t for t in traffic if t["path"] == PROPOSE_PATH) if t.get("dropped_before_response")]
-    if UPLOADER in ("ios", "ios-only"):
-        assert dropped == [0] and ids[0] == ids[1], (dropped, ids)
-        ids = ids[1:]
-    assert not dropped or UPLOADER in ("ios", "ios-only"), dropped
+    assert dropped == [0] and ids[0] == ids[1], (dropped, ids)
+    ids = ids[1:]
     clients = {t["client"] for t in traffic}
     if UPLOADER == "ios-only":
         # 앱이 보낸 것은 첫 제안 두 번뿐이다(두 번째 제안은 API).
@@ -507,23 +520,62 @@ def a_person_on(line, name):
     raise AssertionError(f"no person chip {line} {name}")
 
 
-def a_send(consent):
+def a_confirm_send(consent):
     u.tap(reach("item_split_screen", id="items_propose"))
     u.wait(text="방장에게 제안을 보낼까요?", timeout=10)
     body = " ".join(n.text for n in u.dump() if n.text)
     assert "품목 이름·품목 금액·영수증 글자는 보내지 않아요" in body and consent in body, body
     # Compose 대화 상자는 따로 창이라 testTag가 resource-id로 드러나지 않는다(올리기 확인 창과 같이 글자로 찾는다).
     u.tap(u.wait(text="보내기", timeout=5))
+
+
+def a_send(consent):
+    a_confirm_send(consent)
     until(lambda: u.find(id="items_proposal_sent") or reach("item_split_screen", id="items_proposal_sent"), 20, "sent")
+
+
+def a_check_proposal_reentry(consent, room_button):
+    a_confirm_send(consent)
+    assert ANDROID_PROPOSAL_HELD.wait(timeout=5), "the server accepted the first Android proposal and the proxy held its response"
+    try:
+        u.back()
+        u.tap(room_button)
+        nodes = u.dump()
+        button = u.find(nodes, id="items_propose")
+        assert button, "reopened the same expense's proposal screen"
+        sending = u.find(nodes, text="보내는 중…") is not None
+        log(f"Android proposal reentry with response held: sending={sending}, enabled={button.enabled}")
+        a_shot("android-proposal-reentered-during-send")
+        u.tap(button)
+        nodes = u.dump()
+        consent_opened = u.find(nodes, text="방장에게 제안을 보낼까요?") is not None
+        assert sending and not button.enabled and not consent_opened, (
+            f"reentered proposal must stay disabled until its response: sending={sending}, "
+            f"enabled={button.enabled}, consent_opened={consent_opened}")
+    finally:
+        RELEASE_ANDROID_PROPOSAL.set()
+    u.wait(id="items_proposal_failed", timeout=10)
+    a_shot("android-proposal-failed-after-reentry")
+
+
+def a_choose_remainder(name):
+    for i in (1, 2):
+        tag = f"items_remainder_{i}"
+        chip = reach("item_split_screen", id=tag)
+        if name in a_texts(tag).split("이(가)")[0]:
+            u.tap(chip)
+            return
+    raise AssertionError(f"no remainder choice for {name}")
 
 
 def a_propose(basis, remainder, preview, consent, shot):
     a_open_trip("가나")
-    u.tap(reach("room_screen", id="propose_items_1"))
+    room_button = reach("room_screen", id="propose_items_1")
+    u.tap(room_button)
     u.wait(id="item_split_screen", timeout=15)
     assert "방장에게는 사람마다 부담 금액(원)만" in reach("item_split_screen", id="items_privacy").text
     assert basis in reach("item_split_screen", id="items_proposal_basis").text
-    for line in ("ocr-4", "ocr-6", "ocr-12"):
+    for line in ("ocr-4", "ocr-6"):
         a_person_on(line, "가나")
         a_person_on(line, "다라")
     a_person_on("ocr-8", "다라")
@@ -534,17 +586,17 @@ def a_propose(basis, remainder, preview, consent, shot):
     elif u.find(id="item_ocr-8_check"):
         u.tap(reach("item_split_screen", id="item_ocr-8_check"))
     a_person_on("ocr-10", "가나")
+    a_person_on("ocr-12", "가나")
+    a_person_on("ocr-12", "다라")
     assert "남은 원을 낼 사람을 골라 주세요. 저절로 정하지 않아요." in reach("item_split_screen", id="items_remainder").text
     assert not reach("item_split_screen", id="items_propose").enabled, "cannot send before the remainder is chosen"
     a_shot(f"android-proposal-remainder-unchosen-{shot}")
-    for i in (1, 2):
-        tag = f"items_remainder_{i}"
-        if a_texts(tag).startswith(remainder) or remainder in a_texts(tag).split("이(가)")[0]:
-            u.tap(reach("item_split_screen", id=tag))
-            break
-    got = until(lambda: a_text("items_proposal_preview"), 5, "preview")
+    a_choose_remainder(remainder)
+    got = reach("item_split_screen", id="items_proposal_preview").text
     assert got == preview, got
     a_shot(f"android-proposal-ready-{shot}")
+    if shot == "first":
+        a_check_proposal_reentry(consent, room_button)
     a_send(consent)
     a_send(consent)
     state = reach("item_split_screen", id="items_proposal_state").text

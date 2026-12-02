@@ -293,6 +293,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                     val ledger = rooms.ledgers[route.target.tripId]
                     val expense = rooms.expense(route.target)
                     val basis = viewModel.proposalBasis(route, rooms)
+                    val request = viewModel.proposalRequest(route, state, rooms)
                     ItemSplitScreen(
                         plan = state.itemPlans[route.receipt],
                         people = ledger?.members.orEmpty().map { ItemSplitPerson(it.id.value, it.displayName) },
@@ -317,9 +318,9 @@ fun NonanonaApp(viewModel: AppViewModel) {
                             ItemProposalPanel(
                                 basis = basis,
                                 remainderChoice = viewModel.proposalRemainder(route, state, rooms)?.value,
-                                request = viewModel.proposalRequest(route, state, rooms),
+                                request = request,
                                 sent = expense?.shareProposal,
-                                sendState = rooms.proposalState[route.target],
+                                sendState = rooms.proposalStatus(route.target, request),
                                 consentChanged = route.target in rooms.proposalConsentChanged,
                             ),
                         onChooseRemainder = { viewModel.chooseProposalRemainder(route, MemberId(it)) },
@@ -355,7 +356,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
             request = consent.request,
             ledger = rooms.ledgers[consent.target.tripId],
             onConfirm = { viewModel.confirmProposalSend(consent) },
-            onCancel = viewModel.rooms::cancelProposalConsent,
+            onCancel = { viewModel.rooms.cancelProposalConsent(consent) },
         )
     }
 

@@ -384,15 +384,23 @@ class ReceiptItemsTest {
             assertTrue(requested.size >= 2)
             val names = requested.associate { it.id to "번역-${it.id}" }
             val originals = requested.associate { it.id to it.originalName } + (requested[1].id to "다른 원문")
-            plan = plan.setName(requested[0].id, "직접 적음")
-            plan = plan.applyTranslations(names, ItemPlanLine.NameSource.OnDevice, originals)
+            plan =
+                plan
+                    .setName(requested[0].id, "직접 적음")
+                    .setAmount(requested.last().id, "400")
+                    .setAssignee(requested.last().id, "member-1", true)
+            val translated = plan.applyTranslations(names, ItemPlanLine.NameSource.MlKit, originals)
+            plan = ItemPlan.fromJson(translated.toJson())
+            assertEquals(translated, plan)
+            assertEquals("400", plan.line(requested.last().id)?.amountText)
+            assertEquals(listOf("member-1"), plan.line(requested.last().id)?.assignees)
             assertEquals("직접 적음", plan.line(requested[0].id)?.name)
             assertEquals(ItemPlanLine.NameSource.User, plan.line(requested[0].id)?.nameSource)
             assertEquals("", plan.line(requested[1].id)?.name)
             assertEquals(ItemPlanLine.NameSource.None, plan.line(requested[1].id)?.nameSource)
             requested.drop(2).forEach {
                 assertEquals("번역-${it.id}", plan.line(it.id)?.name)
-                assertEquals(ItemPlanLine.NameSource.OnDevice, plan.line(it.id)?.nameSource)
+                assertEquals(ItemPlanLine.NameSource.MlKit, plan.line(it.id)?.nameSource)
             }
         }
 

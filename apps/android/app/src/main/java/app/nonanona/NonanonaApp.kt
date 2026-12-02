@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -267,8 +266,6 @@ fun NonanonaApp(viewModel: AppViewModel) {
                     val ledger = rooms.ledgers[route.target.tripId]
                     val expense = rooms.expense(route.target)
                     val form = rooms.forms[route.target]
-                    val context = LocalContext.current
-                    val settings = viewModel.translationSettings()
                     ItemSplitScreen(
                         plan = state.itemPlans[route.receipt],
                         people = ledger?.members.orEmpty().map { ItemSplitPerson(it.id.value, it.displayName) },
@@ -276,7 +273,6 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         allocation = viewModel.itemAllocation(route, state, rooms),
                         translation = state.itemTranslation[route.receipt],
                         translatorIsPreview = viewModel.itemTranslatorIsPreview,
-                        hasTranslationSettings = settings != null,
                         saveFailed = route.receipt in state.itemPlanSaveFailed,
                         loadFailure = state.itemPlanLoadFailed[route.receipt],
                         edit = { change -> viewModel.editItemPlan(route.receipt, change) },
@@ -286,10 +282,8 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         retranslationReceipt = route.receipt,
                         retranslation = retranslations[route.receipt],
                         retranslationState = viewModel.itemRetranslation,
-                        onOpenTranslationSettings = {
-                            runCatching { settings?.send(context, 0, null) }
-                            viewModel.checkTranslation(route.receipt)
-                        },
+                        onDownloadLanguages = { viewModel.downloadItemLanguages(route.receipt) },
+                        onCheckTranslation = { viewModel.checkTranslation(route.receipt) },
                         onApply = { viewModel.applyItemSplit(route) },
                         onBack = viewModel::back.takeUnless { twoPane },
                     )
@@ -298,8 +292,6 @@ fun NonanonaApp(viewModel: AppViewModel) {
                 entry<Route.ItemProposal>(metadata = ListDetailSceneStrategy.extraPane()) { route ->
                     val ledger = rooms.ledgers[route.target.tripId]
                     val expense = rooms.expense(route.target)
-                    val context = LocalContext.current
-                    val settings = viewModel.translationSettings()
                     val basis = viewModel.proposalBasis(route, rooms)
                     ItemSplitScreen(
                         plan = state.itemPlans[route.receipt],
@@ -308,7 +300,6 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         allocation = viewModel.proposalAllocation(route, state, rooms),
                         translation = state.itemTranslation[route.receipt],
                         translatorIsPreview = viewModel.itemTranslatorIsPreview,
-                        hasTranslationSettings = settings != null,
                         saveFailed = route.receipt in state.itemPlanSaveFailed,
                         loadFailure = state.itemPlanLoadFailed[route.receipt],
                         edit = { change -> viewModel.editItemPlan(route.receipt, change) },
@@ -318,10 +309,8 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         retranslationReceipt = route.receipt,
                         retranslation = retranslations[route.receipt],
                         retranslationState = viewModel.itemRetranslation,
-                        onOpenTranslationSettings = {
-                            runCatching { settings?.send(context, 0, null) }
-                            viewModel.checkTranslation(route.receipt)
-                        },
+                        onDownloadLanguages = { viewModel.downloadItemLanguages(route.receipt) },
+                        onCheckTranslation = { viewModel.checkTranslation(route.receipt) },
                         onApply = {},
                         onBack = viewModel::back.takeUnless { twoPane },
                         proposal =

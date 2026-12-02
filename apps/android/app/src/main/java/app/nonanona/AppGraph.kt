@@ -6,13 +6,13 @@ import androidx.compose.runtime.Composable
 import app.nonanona.feature.account.AuthGateway
 import app.nonanona.feature.receiptimport.CanvasReceiptFlattener
 import app.nonanona.feature.receiptimport.ItemNameTranslator
+import app.nonanona.feature.receiptimport.MlKitItemTranslator
 import app.nonanona.feature.receiptimport.MlKitReceiptRecognizer
 import app.nonanona.feature.receiptimport.ProcessingHooks
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptFlattener
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ReceiptRecognizer
-import app.nonanona.feature.receiptimport.platformItemTranslator
 import app.nonanona.feature.settlement.SettlementGateway
 import app.nonanona.feature.settlement.UnavailableSettlementGateway
 import app.nonanona.feature.trip.TripGateway
@@ -35,7 +35,7 @@ class Adapters(
     val writeFault: ((File) -> Boolean)? = null,
     /** 검증용 읽기 실패 주입. release는 null. */
     val readFault: ((File) -> Boolean)? = null,
-    /** 품목 이름 번역. null이면 기기 번역 서비스(release와 debug 기본값). debug는 미리보기 대역을 고를 수 있다. */
+    /** 품목 이름 번역. null이면 ML Kit 기기 번역(release와 debug 기본값). debug는 미리보기 대역을 고를 수 있다. */
     val itemTranslator: ItemNameTranslator? = null,
     val previewRetranslation: (suspend (List<String>) -> List<String?>)? = null,
 )
@@ -100,7 +100,7 @@ class AppGraph(
     val flattener: ReceiptFlattener = CanvasReceiptFlattener
 
     /** 품목 이름 번역(기기 안). */
-    val itemTranslator: ItemNameTranslator = adapters.itemTranslator ?: platformItemTranslator(appContext)
+    val itemTranslator: ItemNameTranslator = adapters.itemTranslator ?: MlKitItemTranslator()
     val joinFlow =
         JoinFlow(
             auth = adapters.auth,

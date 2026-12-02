@@ -359,12 +359,12 @@ def a_launch():
 
 
 def a_settings(translation=""):
-    """방장 계정과 번역 제공자(비우면 기기 번역 서비스, preview는 미리보기 대역)를 정하고 앱을 다시 띄운다."""
+    """방장 계정과 번역 제공자(비우면 ML Kit 기기 번역, preview는 미리보기 대역)를 정하고 앱을 다시 띄운다."""
     lines = "localAccount=host\\n" + (f"itemTranslation={translation}\\n" if translation else "")
     abase.run_as(f'printf "{lines}" > files/debug-processing.properties')
     u.sh(f"am force-stop {PKG}")
     a_launch()
-    log(f"Android launch (item translation: {translation or 'platform TranslationManager'})")
+    log(f"Android launch (item translation: {translation or 'ML Kit on-device'})")
 
 
 def a_install():
@@ -470,12 +470,14 @@ def status():
 
 def a_real_translator_status():
     a_open_item_split("3,500 JPY", "31500")
-    until(lambda: "확인 중" not in status(), 20, "availability checked")
-    first = status()
+    first = until(lambda: text if (text := status()) and "확인 중" not in text else None, 20, "availability checked")
     log(f"  Android real translator status: {first}")
     assert "미리보기" not in first
     after = None
-    if u.find(id="items_translate"):
+    if "Wi-Fi로 일본어·한국어 모델을 받으면" in first:
+        assert reach("item_split_screen", id="items_download_languages").enabled
+        assert not u.find(id="items_translate")
+    elif u.find(id="items_translate"):
         u.tap(u.find(id="items_translate"))
         until(lambda: "번역하는 중" not in status(), 30, "translate finished")
         after = status()

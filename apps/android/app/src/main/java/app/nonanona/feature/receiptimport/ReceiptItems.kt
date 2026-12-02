@@ -408,8 +408,9 @@ data class ItemPlanLine(
     ) {
         None("none"),
 
-        /** 기기 안 번역 제공자(Android 기기 번역 서비스, iOS Translation). */
+        /** 이전 Android 플랫폼 기기 번역. 저장된 계획을 읽을 때 쓴다. */
         OnDevice("onDevice"),
+        MlKit("mlKit"),
 
         /** debug 미리보기 대역(정해 둔 사전). 실제 번역이 아니다. */
         Preview("preview"),
@@ -473,6 +474,8 @@ data class ItemPlan(
     /** 영수증 합계 − 줄 합계. 0이어야 나눌 수 있다. 세금·할인 차이는 조정 줄을 더해 맞춘다(저절로 나누지 않는다). */
     val difference: Long get() = receiptTotalMinor - linesTotal
 
+    val supportsItemTranslation: Boolean get() = currency == "JPY" && lines.any { it.originalName.isNotBlank() }
+
     fun line(id: String) = lines.firstOrNull { it.id == id }
 
     fun setName(
@@ -526,7 +529,8 @@ data class ItemPlan(
         lines =
             lines.map { line ->
                 val name = names[line.id]
-                if (line.nameSource == ItemPlanLine.NameSource.User ||
+                if (line.excluded ||
+                    line.nameSource == ItemPlanLine.NameSource.User ||
                     name.isNullOrEmpty() ||
                     (originals != null && originals[line.id] != line.originalName)
                 ) {

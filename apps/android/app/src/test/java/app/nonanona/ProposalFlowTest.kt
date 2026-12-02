@@ -104,7 +104,7 @@ class ProposalFlowTest {
             trip: TripId,
         ) = throw UnsupportedOperationException()
 
-        override suspend fun ledger(trip: TripId): RoomLedger = held?.await() ?: current
+        override suspend fun ledger(trip: TripId): RoomLedger = (held?.await() ?: current).copy(tripId = trip)
     }
 
     private class Settlement : SettlementGateway {
@@ -170,7 +170,7 @@ class ProposalFlowTest {
                 .toSet()
                 .size,
         )
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(target, a))
         rooms.propose(a, target)
         assertEquals(
             4,
@@ -189,11 +189,11 @@ class ProposalFlowTest {
         val b = request(rooms.ledgerNow(), 4000)!!
         settlement.failNext = SettlementFailure.Network
         rooms.propose(a, target)
-        assertEquals(ProposalSendState.Failed(SettlementFailure.Network), rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Network), rooms.state.value.proposalStatus(target, a))
         rooms.propose(a, target)
         var ops = settlement.operations
         assertEquals("retry of an uncertain send keeps its key", ops[0].requestId, ops[1].requestId)
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(target, a))
 
         settlement.failNext = SettlementFailure.Unavailable
         rooms.propose(a, target)
@@ -213,8 +213,9 @@ class ProposalFlowTest {
     fun replayThatIsNoLongerLatestIsNotShownAsSent() {
         val settlement = Settlement().apply { replayNotLatest = true }
         val rooms = controller(Trips(ledger(1)), settlement)
-        rooms.propose(request(rooms.ledgerNow(), 3000)!!, target)
-        assertEquals(ProposalSendState.Failed(SettlementFailure.Stale), rooms.state.value.proposalState[target])
+        val a = request(rooms.ledgerNow(), 3000)!!
+        rooms.propose(a, target)
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Stale), rooms.state.value.proposalStatus(target, a))
     }
 
     @Test
@@ -286,8 +287,14 @@ class ProposalFlowTest {
         rooms.confirmProposalConsent(consent, a)
         assertEquals(listOf(a), settlement.operations.map { it.request })
 
-        rooms.clearProposalState(target)
-        assertEquals("reopening keeps the send in progress", ProposalSendState.Sending, rooms.state.value.proposalState[target])
+        rooms.proposalScreenOpened(target)
+        assertEquals(
+            "reopening keeps the send in progress",
+            ProposalSendState.Sending,
+            rooms.state.value.proposalStatus(target, a),
+        )
+        assertEquals(ProposalSendState.Sending, rooms.state.value.proposalStatus(target, b))
+        assertEquals(ProposalSendState.Sending, rooms.state.value.proposalStatus(target, null))
         for (request in listOf(a, b)) {
             rooms.openProposalConsent(request, target)
             assertNull(rooms.state.value.proposalConsent)
@@ -295,7 +302,10 @@ class ProposalFlowTest {
         }
         assertEquals(listOf(a), settlement.operations.map { it.request })
         response.complete(SubmittedProposal("p", replayed = false))
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+        rooms.proposalScreenOpened(target)
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(target, a))
+        assertNull(rooms.state.value.proposalStatus(target, b))
+        assertNull(rooms.state.value.proposalStatus(target, null))
     }
 
     @Test
@@ -314,15 +324,15 @@ class ProposalFlowTest {
         rooms.propose(a, otherTrip)
         rooms.propose(b, otherExpense)
         assertEquals(listOf(a, a, b), settlement.operations.map { it.request })
-        assertEquals(ProposalSendState.Sending, rooms.state.value.proposalState[target])
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[otherExpense])
+        assertEquals(ProposalSendState.Sending, rooms.state.value.proposalStatus(target, a))
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(otherExpense, b))
 
         responseB.complete(SubmittedProposal("p", replayed = false))
         responseA.completeExceptionally(SettlementException(SettlementFailure.Network))
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[otherTrip])
-        assertEquals(ProposalSendState.Failed(SettlementFailure.Network), rooms.state.value.proposalState[target])
-        rooms.clearProposalState(target)
-        assertNull(rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(otherTrip, a))
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Network), rooms.state.value.proposalStatus(target, a))
+        rooms.proposalScreenOpened(target)
+        assertNull(rooms.state.value.proposalStatus(target, a))
         rooms.propose(a, target)
         rooms.propose(a, otherTrip)
         val ops = settlement.operations
@@ -337,10 +347,11 @@ class ProposalFlowTest {
         val a = request(rooms.ledgerNow(), 3000)!!
         rooms.openProposalConsent(a, target)
         val dismissed = rooms.state.value.proposalConsent!!
-        rooms.cancelProposalConsent()
+        rooms.cancelProposalConsent(dismissed)
         rooms.openProposalConsent(a, target)
         val renewed = rooms.state.value.proposalConsent!!
 
+        rooms.cancelProposalConsent(dismissed)
         rooms.confirmProposalConsent(dismissed, a)
         assertEquals(renewed, rooms.state.value.proposalConsent)
         assertTrue(settlement.operations.isEmpty())
@@ -359,9 +370,9 @@ class ProposalFlowTest {
         rooms.propose(a, target)
         response.completeExceptionally(CancellationException())
 
-        assertEquals(ProposalSendState.Failed(SettlementFailure.Unknown), rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Failed(SettlementFailure.Unknown), rooms.state.value.proposalStatus(target, a))
         rooms.propose(a, target)
-        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalState[target])
+        assertEquals(ProposalSendState.Sent(false), rooms.state.value.proposalStatus(target, a))
         assertEquals(settlement.operations[0].requestId, settlement.operations[1].requestId)
     }
 }

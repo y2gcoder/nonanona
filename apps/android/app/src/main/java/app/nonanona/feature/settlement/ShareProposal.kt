@@ -64,7 +64,7 @@ data class ProposalOperation(
 )
 
 /** 동의 창을 열 때 고정한 보낼 값. 창은 이 값을 그리고, "보내기"를 누를 때 지금 값과 같아야 보낸다. */
-data class ProposalConsent(
+class ProposalConsent(
     val target: ExpenseTarget,
     val request: ShareProposalRequest,
 )

@@ -106,7 +106,7 @@ def server(label, expect=None):
 
 def no_item_text_on_server():
     """서버 DB 전체(데이터만)와 저장소 객체 이름·메타데이터에 품목 글자가 없는지 본다. 가린 사본 PNG 픽셀은 기존 승인 범위다."""
-    container = lb.rows("select 1 as ok", "items-e2e-ping") and "supabase_db_nonanona-local"
+    container = f"supabase_db_{lb.PROJECT_ID}"
     dump = subprocess.run(["docker", "exec", container, "pg_dump", "-U", "postgres", "--data-only", "--no-owner",
                            # 마이그레이션 원문(SQL 주석)은 앱 자료가 아니다.
                            "--exclude-schema=supabase_migrations", "postgres"],

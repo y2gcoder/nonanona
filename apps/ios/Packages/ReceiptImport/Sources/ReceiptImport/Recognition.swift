@@ -321,17 +321,20 @@ enum ProposalBuilder {
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
   /// 쉼표 수도 번호다.
   fileprivate enum Beside { case none, number, mask, doubt }
-  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2), 이름을 끊는 구분자(그룹 3), 합계 낱말. 받은 돈·환산액
-  /// 문구 뒤의 금액은 합계가 아닌 별도 필드다(`Field`).
-  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり)|(환산|換算)|([/／|｜])|(?:\(totalKeyword))"
+  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2, 원화가 대상이라고 적혔으면 그룹 3), 이름을 끊는
+  /// 구분자(그룹 4), 합계 낱말. 받은 돈·환산액 문구 뒤의 금액은 합계가 아닌 별도 필드다(`Field`).
+  static let fieldBoundary =
+    "(お預り|お預かり|預り|お釣|釣銭|おつり)|((원화\(whitespace)*)?환산|換算)|([/／|｜])|(?:\(totalKeyword))"
   /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`다. `open` 동안 문구가 꾸미는 합계 낱말(`FieldName`)은
   /// 필드 이름의 일부이고, 그 밖의 합계 낱말은 필드를 끝낸다. 상자 경계는 필드를 끝내지 않는다.
   fileprivate enum Field { case none, open, read }
   /// 열린 필드의 이름을 이어 갈 수 있는 문구. 환산 문구는 모든 합계 낱말을(`원화 환산 결제금액`, `원화 환산 合計`, `換算支払額`), 받은 돈
-  /// 문구는 일반 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 환산 이름을 합계 낱말로
-  /// 이었는데(`titled`) 그 뒤 금액이 보류한 값과 같은 통화면 환산액이 아니므로 그 낱말은 새 라벨이었다(`LabelScan.find`).
+  /// 문구는 일반 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 원화 환산 이름을 합계
+  /// 낱말로 이었는데(`titled`) 그 뒤 금액에 엔화 표시가 붙었으면 환산액이 아니므로 그 낱말은 새 라벨이었다(`LabelScan.find`,
+  /// `원화 환산 결제금액 ¥1,500`). 대상 통화가 적히지 않은 환산(`換算 合計 ¥1,500`, `円換算合計 ¥1,500`)은 통화로 가르지 않는다.
   fileprivate struct FieldName {
     let conversion: Bool
+    let toWon: Bool
     var titled = false
     func continued(by word: String) -> Bool {
       conversion || word.range(of: "^(?:\(aggregateKeyword))$", options: [.regularExpression, .caseInsensitive]) != nil
@@ -503,7 +506,7 @@ enum ProposalBuilder {
         if skips(gap) { guarded = true }
         enterField(gap)
         let inField = field != .none
-        let titled = field == .open && name?.titled == true
+        let titled = field == .open && name?.titled == true && name?.toWon == true
         if inField { field = .read }
         if let number = numbers.first(where: { NSLocationInRange(token.location, $0) }) {
           guarded = true
@@ -538,7 +541,7 @@ enum ProposalBuilder {
           let found = Total(
             amount: amount, text: ([raw] + taxes).joined(separator: " "),
             currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
-          let owned = inField && !(titled && found.currency != nil && found.currency == fallback?.currency)
+          let owned = inField && !(titled && found.currency == "JPY")
           if doubt == nil, fallback == nil || !owned { return found }
           guard let doubt else {
             from = NSMaxRange(token)
@@ -567,8 +570,9 @@ enum ProposalBuilder {
       for match in matches {
         if match.range(at: 1).location != NSNotFound || match.range(at: 2).location != NSNotFound {
           field = .open
-          name = FieldName(conversion: match.range(at: 2).location != NSNotFound)
-        } else if match.range(at: 3).location != NSNotFound {
+          name = FieldName(
+            conversion: match.range(at: 2).location != NSNotFound, toWon: match.range(at: 3).location != NSNotFound)
+        } else if match.range(at: 4).location != NSNotFound {
           name = nil
         } else if field == .open, name?.continued(by: units.substring(with: match.range)) == true {
           namedField = true

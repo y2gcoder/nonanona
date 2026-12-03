@@ -246,11 +246,11 @@ object ProposalBuilder {
     private enum class Beside { NONE, NUMBER, MASK, DOUBT }
 
     /**
-     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2), 이름을 끊는 구분자(그룹 3), 합계 낱말. 받은 돈·환산액
-     * 문구 뒤의 금액은 합계가 아닌 별도 필드다([Field]).
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2, 원화가 대상이라고 적혔으면 그룹 3), 이름을 끊는 구분자(그룹 4),
+     * 합계 낱말. 받은 돈·환산액 문구 뒤의 금액은 합계가 아닌 별도 필드다([Field]).
      */
     private val fieldBoundary =
-        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり)|(환산|換算)|([/／|｜])|(?:$TOTAL)", RegexOption.IGNORE_CASE)
+        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり)|((원화$WS*)?환산|換算)|([/／|｜])|(?:$TOTAL)", RegexOption.IGNORE_CASE)
     private val aggregate = Regex("(?:$AGGREGATE)", RegexOption.IGNORE_CASE)
 
     /**
@@ -261,11 +261,13 @@ object ProposalBuilder {
 
     /**
      * 열린 필드의 이름을 이어 갈 수 있는 문구. 환산 문구는 모든 합계 낱말을(`원화 환산 결제금액`, `원화 환산 合計`, `換算支払額`), 받은 돈 문구는 일반
-     * 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 환산 이름을 합계 낱말로 이었는데([titled]) 그 뒤 금액이
-     * 보류한 값과 같은 통화면 환산액이 아니므로 그 낱말은 새 라벨이었다([LabelScan.find]).
+     * 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 원화 환산 이름을 합계 낱말로 이었는데([titled]) 그 뒤
+     * 금액에 엔화 표시가 붙었으면 환산액이 아니므로 그 낱말은 새 라벨이었다([LabelScan.find], `원화 환산 결제금액 ¥1,500`). 대상 통화가 적히지 않은
+     * 환산(`換算 合計 ¥1,500`, `円換算合計 ¥1,500`)은 통화로 가르지 않는다.
      */
     private class FieldName(
         val conversion: Boolean,
+        val toWon: Boolean,
     ) {
         var titled = false
 
@@ -373,7 +375,7 @@ object ProposalBuilder {
                 if (skips(gap)) guarded = true
                 enterField(gap)
                 val inField = field != Field.NONE
-                val titled = field == Field.OPEN && name?.titled == true
+                val titled = field == Field.OPEN && name?.titled == true && name?.toWon == true
                 if (inField) field = Field.READ
                 val number = numbers.firstOrNull { token.range.first in it }
                 if (number != null) {
@@ -416,7 +418,7 @@ object ProposalBuilder {
                                 "KRW"
                             },
                         )
-                    val owned = inField && !(titled && found.currency != null && found.currency == fallback?.currency)
+                    val owned = inField && !(titled && found.currency == "JPY")
                     if (doubt == null && (fallback == null || !owned)) return found
                     if (doubt == null) {
                         from = token.range.last + 1
@@ -442,10 +444,10 @@ object ProposalBuilder {
                 when {
                     m.groups[1] != null || m.groups[2] != null -> {
                         field = Field.OPEN
-                        name = FieldName(m.groups[2] != null)
+                        name = FieldName(m.groups[2] != null, m.groups[3] != null)
                     }
 
-                    m.groups[3] != null -> {
+                    m.groups[4] != null -> {
                         name = null
                     }
 

@@ -318,8 +318,9 @@ enum ProposalBuilder {
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
   /// 쉼표 수도 번호다.
   fileprivate enum Beside { case none, number, mask, doubt }
-  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구. 그 뒤의 금액은 합계가 아닌 별도 필드다.
-  static let separateField = "お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算"
+  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1). 그 뒤의 금액은 합계가 아닌 별도 필드이고, 그 범위는 다음
+  /// 합계·결제 라벨(`totalKeyword`) 앞에서 끝난다.
+  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:\(totalKeyword))"
   /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
   /// 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
   /// 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
@@ -360,7 +361,7 @@ enum ProposalBuilder {
     let labels = rows.lines.filter { matches(paymentDateLabel, $0.text) }
     for line in labels {
       if let date = isoDate(line.text) { return date }
-      let row = rows.observedRight(of: line)
+      let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
       if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
     return rows.correctedValue(labels) { isoDate($1.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
@@ -419,7 +420,7 @@ enum ProposalBuilder {
   /// 표시가 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과
   /// 같다).
   /// 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 `fallback`에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
-  /// 밀어내지만, 받은 돈·환산액 문구 뒤의 금액(`separateField`)은 별도 필드라 밀어내지 않는다.
+  /// 밀어내지만, 받은 돈·환산액 문구 뒤의 금액(`fieldBoundary`)은 다음 합계·결제 라벨 전까지 별도 필드라 밀어내지 않는다.
   private struct LabelScan {
     var guarded = false
     private var separate = false
@@ -477,7 +478,7 @@ enum ProposalBuilder {
         let token = match.range(at: 1)
         let gap = units.substring(with: NSRange(location: from, length: token.location - from))
         if skips(gap) { guarded = true }
-        if contains(separateField, gap) { separate = true }
+        separate = inSeparateField(gap)
         if let number = numbers.first(where: { NSLocationInRange(token.location, $0) }) {
           guarded = true
           numberEnd = NSMaxRange(number)
@@ -526,8 +527,17 @@ enum ProposalBuilder {
         numberEnd = nil
       }
       if skips(units.substring(from: from)) { guarded = true }
-      if contains(separateField, units.substring(from: from)) { separate = true }
+      separate = inSeparateField(units.substring(from: from))
       return nil
+    }
+
+    /// `text`를 지난 뒤 받은 돈·환산액 범위 안인지. `text`의 마지막 경계 문구가 정한다.
+    private func inSeparateField(_ text: String) -> Bool {
+      guard
+        let last = (try? NSRegularExpression(pattern: fieldBoundary, options: .caseInsensitive))?
+          .matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).last
+      else { return separate }
+      return last.range(at: 1).location != NSNotFound
     }
   }
 
@@ -630,12 +640,11 @@ enum ProposalBuilder {
         ? .mask : .number
     }
 
-    /// 같은 행에서 `label` 오른쪽의 상자를 왼쪽부터 준다. OCR 배열 순서는 보지 않는다.
     func observedRight(of label: OCRLine) -> [OCRLine] {
       let mid = label.y + label.height / 2
       return lines.filter {
         $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < label.height / 2
-      }.sorted { $0.x < $1.x }
+      }
     }
 
     // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

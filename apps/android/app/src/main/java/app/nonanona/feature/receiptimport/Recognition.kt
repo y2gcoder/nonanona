@@ -183,6 +183,7 @@ object ProposalBuilder {
             isoDate(line.text)?.let { return it }
             rows
                 .observedRightOf(line)
+                .sortedBy { it.x }
                 .firstNotNullOfOrNull { isoDate(it.text) }
                 ?.let { return it }
         }
@@ -239,8 +240,11 @@ object ProposalBuilder {
     /** 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). [MASK]는 가림 기호 상자 옆이라 [NUMBER]와 같고 쉼표 수도 번호다. */
     private enum class Beside { NONE, NUMBER, MASK, DOUBT }
 
-    /** 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구. 그 뒤의 금액은 합계가 아닌 별도 필드다. */
-    private val separateField = Regex("お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算")
+    /**
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1). 그 뒤의 금액은 합계가 아닌 별도 필드이고, 그 범위는 다음 합계·결제
+     * 라벨([TOTAL]) 앞에서 끝난다.
+     */
+    private val fieldBoundary = Regex("(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:$TOTAL)", RegexOption.IGNORE_CASE)
 
     /**
      * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
@@ -287,7 +291,7 @@ object ProposalBuilder {
      * 한 합계 라벨의 후보를 왼쪽부터(라벨 줄, 같은 행 오른쪽 상자 순) 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가
      * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
      * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
-     * 밀어내지만, 받은 돈·환산액 문구 뒤의 금액([separateField])은 별도 필드라 밀어내지 않는다.
+     * 밀어내지만, 받은 돈·환산액 문구 뒤의 금액([fieldBoundary])은 다음 합계·결제 라벨 전까지 별도 필드라 밀어내지 않는다.
      */
     private class LabelScan(
         var guarded: Boolean = false,
@@ -331,7 +335,7 @@ object ProposalBuilder {
                 val token = m.groups[1]!!
                 val gap = text.substring(from, token.range.first)
                 if (skips(gap)) guarded = true
-                if (separateField.containsMatchIn(gap)) separate = true
+                separate = inSeparateField(gap)
                 val number = numbers.firstOrNull { token.range.first in it }
                 if (number != null) {
                     guarded = true
@@ -388,9 +392,13 @@ object ProposalBuilder {
                 numberEnd = null
             }
             if (skips(text.substring(from))) guarded = true
-            if (separateField.containsMatchIn(text.substring(from))) separate = true
+            separate = inSeparateField(text.substring(from))
             return null
         }
+
+        /** [text]를 지난 뒤 받은 돈·환산액 범위 안인지. [text]의 마지막 경계 문구가 정한다. */
+        private fun inSeparateField(text: String): Boolean =
+            fieldBoundary.findAll(text).lastOrNull()?.let { it.groups[1] != null } ?: separate
     }
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
@@ -431,12 +439,9 @@ object ProposalBuilder {
         private val pixelHeight = ocr.pixelHeight.toDouble()
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
-        /** 같은 행에서 [label] 오른쪽의 상자를 왼쪽부터 준다. OCR 배열 순서는 보지 않는다. */
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2
-            return lines
-                .filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
-                .sortedBy { it.x }
+            return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
         }
 
         /**

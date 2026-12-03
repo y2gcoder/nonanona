@@ -39,6 +39,7 @@ struct KoreanOCRRulesTests {
     let date: String?
     let failure: String?
     let needsTotalReview: Bool?
+    let merchant: String?
   }
 
   private struct FieldCase: Decodable {
@@ -90,13 +91,16 @@ struct KoreanOCRRulesTests {
         let proposal = try ProposalBuilder.make(ocr)
         let stored = try JSONDecoder().decode(OCRProposal.self, from: JSONEncoder().encode(proposal))
         let fields = stored.fields
-        actual = "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)"
+        actual =
+          "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)"
+          + (entry.expect.merchant == nil ? "" : " \(fields.merchant ?? "nil")")
       } catch let error as ProcessingFailure {
         actual = error.rawValue
       }
       let expected =
         entry.expect.failure
         ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "") \(entry.expect.needsTotalReview == true)"
+        + (entry.expect.merchant.map { " \($0)" } ?? "")
       if actual != expected { wrong.append("\(entry.id): expected \(expected), got \(actual)") }
     }
     #expect(wrong.isEmpty, "\(wrong)")

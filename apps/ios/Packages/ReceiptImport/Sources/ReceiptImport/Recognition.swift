@@ -327,21 +327,14 @@ enum ProposalBuilder {
   /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`다. `open` 동안 문구가 꾸미는 합계 낱말(`FieldName`)은
   /// 필드 이름의 일부이고, 그 밖의 합계 낱말은 필드를 끝낸다. 상자 경계는 필드를 끝내지 않는다.
   fileprivate enum Field { case none, open, read }
-  fileprivate enum Script { case hangul, latin, japanese }
-  fileprivate static func script(_ word: String) -> Script {
-    if word.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { return .hangul }
-    if word.unicodeScalars.contains(where: { ("A"..."Z").contains($0) || ("a"..."z").contains($0) }) { return .latin }
-    return .japanese
-  }
-  /// 열린 필드의 이름을 이어 갈 수 있는 문구. 같은 언어의 합계 낱말 중 환산 문구는 모두(`원화 환산 결제금액`, `換算支払額`), 받은 돈 문구는
-  /// 일반 집계 낱말만(`お預り合計`) 꾸민다. 다른 언어(`원화 환산 支払額`)나 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다.
+  /// 열린 필드의 이름을 이어 갈 수 있는 문구. 환산 문구는 모든 합계 낱말을(`원화 환산 결제금액`, `원화 환산 合計`, `換算支払額`), 받은 돈
+  /// 문구는 일반 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 환산 이름을 합계 낱말로
+  /// 이었는데(`titled`) 그 뒤 금액이 보류한 값과 같은 통화면 환산액이 아니므로 그 낱말은 새 라벨이었다(`LabelScan.find`).
   fileprivate struct FieldName {
     let conversion: Bool
-    let script: Script
+    var titled = false
     func continued(by word: String) -> Bool {
-      ProposalBuilder.script(word) == script
-        && (conversion
-          || word.range(of: "^(?:\(aggregateKeyword))$", options: [.regularExpression, .caseInsensitive]) != nil)
+      conversion || word.range(of: "^(?:\(aggregateKeyword))$", options: [.regularExpression, .caseInsensitive]) != nil
     }
   }
   /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
@@ -510,6 +503,7 @@ enum ProposalBuilder {
         if skips(gap) { guarded = true }
         enterField(gap)
         let inField = field != .none
+        let titled = field == .open && name?.titled == true
         if inField { field = .read }
         if let number = numbers.first(where: { NSLocationInRange(token.location, $0) }) {
           guarded = true
@@ -544,7 +538,8 @@ enum ProposalBuilder {
           let found = Total(
             amount: amount, text: ([raw] + taxes).joined(separator: " "),
             currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
-          if doubt == nil, fallback == nil || !inField { return found }
+          let owned = inField && !(titled && found.currency != nil && found.currency == fallback?.currency)
+          if doubt == nil, fallback == nil || !owned { return found }
           guard let doubt else {
             from = NSMaxRange(token)
             continue
@@ -570,15 +565,14 @@ enum ProposalBuilder {
         .matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) ?? []
       let units = text as NSString
       for match in matches {
-        let opener = [1, 2].map { match.range(at: $0) }.first { $0.location != NSNotFound }
-        if let opener {
+        if match.range(at: 1).location != NSNotFound || match.range(at: 2).location != NSNotFound {
           field = .open
-          name = FieldName(
-            conversion: match.range(at: 2).location != NSNotFound, script: script(units.substring(with: opener)))
+          name = FieldName(conversion: match.range(at: 2).location != NSNotFound)
         } else if match.range(at: 3).location != NSNotFound {
           name = nil
         } else if field == .open, name?.continued(by: units.substring(with: match.range)) == true {
           namedField = true
+          if name?.conversion == true { name?.titled = true }
         } else {
           field = .none
         }

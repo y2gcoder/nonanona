@@ -259,24 +259,17 @@ object ProposalBuilder {
      */
     private enum class Field { NONE, OPEN, READ }
 
-    private enum class Script { HANGUL, LATIN, JAPANESE }
-
-    private fun script(word: String) =
-        when {
-            word.any { it in '가'..'힣' } -> Script.HANGUL
-            word.any { it in 'A'..'Z' || it in 'a'..'z' } -> Script.LATIN
-            else -> Script.JAPANESE
-        }
-
     /**
-     * 열린 필드의 이름을 이어 갈 수 있는 문구. 같은 언어의 합계 낱말 중 환산 문구는 모두(`원화 환산 결제금액`, `換算支払額`), 받은 돈 문구는 일반
-     * 집계 낱말만(`お預り合計`) 꾸민다. 다른 언어(`원화 환산 支払額`)나 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다.
+     * 열린 필드의 이름을 이어 갈 수 있는 문구. 환산 문구는 모든 합계 낱말을(`원화 환산 결제금액`, `원화 환산 合計`, `換算支払額`), 받은 돈 문구는 일반
+     * 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 환산 이름을 합계 낱말로 이었는데([titled]) 그 뒤 금액이
+     * 보류한 값과 같은 통화면 환산액이 아니므로 그 낱말은 새 라벨이었다([LabelScan.find]).
      */
     private class FieldName(
-        private val conversion: Boolean,
-        private val script: Script,
+        val conversion: Boolean,
     ) {
-        fun continuedBy(word: String) = script(word) == script && (conversion || aggregate.matches(word))
+        var titled = false
+
+        fun continuedBy(word: String) = conversion || aggregate.matches(word)
     }
 
     /**
@@ -380,6 +373,7 @@ object ProposalBuilder {
                 if (skips(gap)) guarded = true
                 enterField(gap)
                 val inField = field != Field.NONE
+                val titled = field == Field.OPEN && name?.titled == true
                 if (inField) field = Field.READ
                 val number = numbers.firstOrNull { token.range.first in it }
                 if (number != null) {
@@ -422,7 +416,8 @@ object ProposalBuilder {
                                 "KRW"
                             },
                         )
-                    if (doubt == null && (fallback == null || !inField)) return found
+                    val owned = inField && !(titled && found.currency != null && found.currency == fallback?.currency)
+                    if (doubt == null && (fallback == null || !owned)) return found
                     if (doubt == null) {
                         from = token.range.last + 1
                         continue
@@ -444,11 +439,10 @@ object ProposalBuilder {
         /** [text]의 받은 돈·환산액 문구, 구분자, 합계 낱말을 차례로 지나며 [field]를 바꾼다. */
         private fun enterField(text: String) {
             for (m in fieldBoundary.findAll(text)) {
-                val opener = m.groups[1] ?: m.groups[2]
                 when {
-                    opener != null -> {
+                    m.groups[1] != null || m.groups[2] != null -> {
                         field = Field.OPEN
-                        name = FieldName(m.groups[2] != null, script(opener.value))
+                        name = FieldName(m.groups[2] != null)
                     }
 
                     m.groups[3] != null -> {
@@ -457,6 +451,7 @@ object ProposalBuilder {
 
                     field == Field.OPEN && name?.continuedBy(m.value) == true -> {
                         namedField = true
+                        if (name?.conversion == true) name?.titled = true
                     }
 
                     else -> {

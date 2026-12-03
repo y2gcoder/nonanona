@@ -122,8 +122,8 @@ object ProposalBuilder {
     private val datePattern = Regex("(\\d{4})\\s*[-/.年년]\\s*(\\d{1,2})\\s*[-/.月월]\\s*(\\d{1,2})")
 
     /**
-     * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])과 결제·청구
-     * 라벨([PAYMENT])로 나눈다.
+     * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])은 받은 돈
+     * 문구가 꾸밀 수 있다([FieldName]).
      */
     private const val AGGREGATE = "合計|total|합계|총\\s*금액"
     private const val PAYMENT = "お会計|支払額|決済金額|결제\\s*금액"
@@ -246,18 +246,38 @@ object ProposalBuilder {
     private enum class Beside { NONE, NUMBER, MASK, DOUBT }
 
     /**
-     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1), 결제·청구 라벨(그룹 2), 일반 집계 낱말. 받은 돈·환산액 문구 뒤의
-     * 금액은 합계가 아닌 별도 필드다([Field]).
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2), 이름을 끊는 구분자(그룹 3), 합계 낱말. 받은 돈·환산액
+     * 문구 뒤의 금액은 합계가 아닌 별도 필드다([Field]).
      */
     private val fieldBoundary =
-        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|($PAYMENT)|(?:$AGGREGATE)", RegexOption.IGNORE_CASE)
+        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり)|(환산|換算)|([/／|｜])|(?:$TOTAL)", RegexOption.IGNORE_CASE)
+    private val aggregate = Regex("(?:$AGGREGATE)", RegexOption.IGNORE_CASE)
 
     /**
-     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]다. 결제·청구 라벨(`支払額`)은 언제나, 일반 집계 낱말은
-     * [READ] 뒤에서만 필드를 끝낸다. [OPEN] 동안의 일반 집계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를
-     * 끝내지 않는다.
+     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]다. [OPEN] 동안 문구가 꾸미는 합계 낱말([FieldName])은
+     * 필드 이름의 일부이고, 그 밖의 합계 낱말은 필드를 끝낸다. 상자 경계는 필드를 끝내지 않는다.
      */
     private enum class Field { NONE, OPEN, READ }
+
+    private enum class Script { HANGUL, LATIN, JAPANESE }
+
+    private fun script(word: String) =
+        when {
+            word.any { it in '가'..'힣' } -> Script.HANGUL
+            word.any { it in 'A'..'Z' || it in 'a'..'z' } -> Script.LATIN
+            else -> Script.JAPANESE
+        }
+
+    /**
+     * 열린 필드의 이름을 이어 갈 수 있는 문구. 같은 언어의 합계 낱말 중 환산 문구는 모두(`원화 환산 결제금액`, `換算支払額`), 받은 돈 문구는 일반
+     * 집계 낱말만(`お預り合計`) 꾸민다. 다른 언어(`원화 환산 支払額`)나 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다.
+     */
+    private class FieldName(
+        private val conversion: Boolean,
+        private val script: Script,
+    ) {
+        fun continuedBy(word: String) = script(word) == script && (conversion || aggregate.matches(word))
+    }
 
     /**
      * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
@@ -315,6 +335,7 @@ object ProposalBuilder {
     ) {
         private val taxes = mutableListOf<String>()
         private var field = Field.NONE
+        private var name: FieldName? = null
 
         /** 마지막 [find]에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지. */
         var namedField = false
@@ -420,16 +441,28 @@ object ProposalBuilder {
             return null
         }
 
-        /** [text]의 받은 돈·환산액 문구와 합계·결제 라벨을 차례로 지나며 [field]를 바꾼다. */
+        /** [text]의 받은 돈·환산액 문구, 구분자, 합계 낱말을 차례로 지나며 [field]를 바꾼다. */
         private fun enterField(text: String) {
             for (m in fieldBoundary.findAll(text)) {
-                field =
-                    when {
-                        m.groups[1] != null -> Field.OPEN
-                        m.groups[2] != null || field == Field.READ -> Field.NONE
-                        field == Field.OPEN -> Field.OPEN.also { namedField = true }
-                        else -> field
+                val opener = m.groups[1] ?: m.groups[2]
+                when {
+                    opener != null -> {
+                        field = Field.OPEN
+                        name = FieldName(m.groups[2] != null, script(opener.value))
                     }
+
+                    m.groups[3] != null -> {
+                        name = null
+                    }
+
+                    field == Field.OPEN && name?.continuedBy(m.value) == true -> {
+                        namedField = true
+                    }
+
+                    else -> {
+                        field = Field.NONE
+                    }
+                }
             }
         }
     }

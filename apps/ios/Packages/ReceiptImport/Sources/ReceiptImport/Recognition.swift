@@ -281,8 +281,8 @@ enum ProposalBuilder {
   static let sensitivePattern =
     #"TEL|電話|カード|card|会員|承認|予約\s*(?:番号|ID|コード|No)|reservation|booking|PIN|\d{2,4}-\d{2,4}-\d{3,4}"#
   static let datePattern = #"(\d{4})\s*[-/.年년]\s*(\d{1,2})\s*[-/.月월]\s*(\d{1,2})"#
-  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다. 일반 집계 낱말(`aggregateKeyword`)과 결제·청구
-  /// 라벨(`paymentKeyword`)로 나눈다.
+  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다. 일반 집계 낱말(`aggregateKeyword`)은 받은 돈 문구가
+  /// 꾸밀 수 있다(`FieldName`).
   static let aggregateKeyword = #"合計|total|합계|총\s*금액"#
   static let paymentKeyword = #"お会計|支払額|決済金額|결제\s*금액"#
   static let totalKeyword = "\(aggregateKeyword)|\(paymentKeyword)"
@@ -321,13 +321,29 @@ enum ProposalBuilder {
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
   /// 쉼표 수도 번호다.
   fileprivate enum Beside { case none, number, mask, doubt }
-  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1), 결제·청구 라벨(그룹 2), 일반 집계 낱말. 받은 돈·환산액
+  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2), 이름을 끊는 구분자(그룹 3), 합계 낱말. 받은 돈·환산액
   /// 문구 뒤의 금액은 합계가 아닌 별도 필드다(`Field`).
-  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(\(paymentKeyword))|(?:\(aggregateKeyword))"
-  /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`다. 결제·청구 라벨(`支払額`)은 언제나, 일반 집계
-  /// 낱말은 `read` 뒤에서만 필드를 끝낸다. `open` 동안의 일반 집계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는
-  /// 필드를 끝내지 않는다.
+  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり)|(환산|換算)|([/／|｜])|(?:\(totalKeyword))"
+  /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`다. `open` 동안 문구가 꾸미는 합계 낱말(`FieldName`)은
+  /// 필드 이름의 일부이고, 그 밖의 합계 낱말은 필드를 끝낸다. 상자 경계는 필드를 끝내지 않는다.
   fileprivate enum Field { case none, open, read }
+  fileprivate enum Script { case hangul, latin, japanese }
+  fileprivate static func script(_ word: String) -> Script {
+    if word.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { return .hangul }
+    if word.unicodeScalars.contains(where: { ("A"..."Z").contains($0) || ("a"..."z").contains($0) }) { return .latin }
+    return .japanese
+  }
+  /// 열린 필드의 이름을 이어 갈 수 있는 문구. 같은 언어의 합계 낱말 중 환산 문구는 모두(`원화 환산 결제금액`, `換算支払額`), 받은 돈 문구는
+  /// 일반 집계 낱말만(`お預り合計`) 꾸민다. 다른 언어(`원화 환산 支払額`)나 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다.
+  fileprivate struct FieldName {
+    let conversion: Bool
+    let script: Script
+    func continued(by word: String) -> Bool {
+      ProposalBuilder.script(word) == script
+        && (conversion
+          || word.range(of: "^(?:\(aggregateKeyword))$", options: [.regularExpression, .caseInsensitive]) != nil)
+    }
+  }
   /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
   /// 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
   /// 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
@@ -434,6 +450,7 @@ enum ProposalBuilder {
   private struct LabelScan {
     var guarded = false
     private var field = Field.none
+    private var name: FieldName?
     /// 마지막 `find`에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지.
     private(set) var namedField = false
     private(set) var fallback: Total?
@@ -551,13 +568,19 @@ enum ProposalBuilder {
       let matches =
         (try? NSRegularExpression(pattern: fieldBoundary, options: .caseInsensitive))?
         .matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) ?? []
+      let units = text as NSString
       for match in matches {
-        if match.range(at: 1).location != NSNotFound {
+        let opener = [1, 2].map { match.range(at: $0) }.first { $0.location != NSNotFound }
+        if let opener {
           field = .open
-        } else if match.range(at: 2).location != NSNotFound || field == .read {
-          field = .none
-        } else if field == .open {
+          name = FieldName(
+            conversion: match.range(at: 2).location != NSNotFound, script: script(units.substring(with: opener)))
+        } else if match.range(at: 3).location != NSNotFound {
+          name = nil
+        } else if field == .open, name?.continued(by: units.substring(with: match.range)) == true {
           namedField = true
+        } else {
+          field = .none
         }
       }
     }

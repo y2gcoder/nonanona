@@ -156,10 +156,11 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 currency(total.text, ocr.lines.map { it.text }),
+                // 숫자가 있는 가림 후보 줄(`承認番号 4938`)은 가게명으로 내보내지 않는다. 숫자 없는 상호(`カード館`)는 가림 후보여도 남긴다.
                 ocr.lines
-                    .first()
-                    .text
-                    .trim(),
+                    .firstOrNull { !(it.id in selection.lineIds && digit.containsMatchIn(it.text)) }
+                    ?.text
+                    ?.trim(),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
@@ -208,10 +209,13 @@ object ProposalBuilder {
     private const val COUNT = "[0-9][0-9,，.]*点(?!\\p{L})"
     private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))"
     private val count = Regex(COUNT)
+
+    /** 라벨과 수 사이의 번호 라벨(`承認番号`·`カード番号`)이나 가린 숫자(`****`). 그 뒤의 수는 번호일 수 있다. */
+    private val numberLabel = Regex("承認|番号|[*＊]{2,}")
     private val labeledNumber = Regex("(?:$TOTAL)((?:[^0-9]|$COUNT)*?)$AMOUNT", RegexOption.IGNORE_CASE)
     private val firstNumber = Regex(AMOUNT)
 
-    /** 점수를 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다. */
+    /** 점수나 번호 라벨을 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다. */
     private val yenBefore = Regex("[¥￥]$WS*$")
     private val yenAfter = Regex("^$WS*円")
 
@@ -220,7 +224,7 @@ object ProposalBuilder {
 
     /**
      * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액. 세금·점수 문구는 지우고 읽고, 통화는 지우기 전 줄로 판정한다(`合計 1,100
-     * (内消費税 ¥100)`의 ¥). 라벨 뒤에서 점수를 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
+     * (内消費税 ¥100)`의 ¥). 라벨 뒤나 오른쪽 상자의 금액 앞에서 점수나 번호 라벨을 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
      */
     private fun total(rows: ProposalRows): Total? {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
@@ -230,17 +234,17 @@ object ProposalBuilder {
             val inline = labeledNumber.find(text)
             if (inline != null) {
                 // 라벨과 금액 사이에서 실제로 건너뛴 점수만 본다(`合計 500 ポイント 5点`은 main처럼 500이다).
-                val skipped = count.containsMatchIn(inline.groupValues[1])
+                val skipped = skips(inline.groupValues[1])
                 amount(text, inline.groups[2]!!, skipped)?.let { return Total(it, line.text) }
                 if (skipped) counted += line.id
-            } else if (count.containsMatchIn(text.substring(totalKeyword.find(text)!!.range.last + 1))) {
+            } else if (skips(text.substring(totalKeyword.find(text)!!.range.last + 1))) {
                 counted += line.id
             }
             for (other in rows.observedRightOf(line)) {
-                if (count.containsMatchIn(other.text)) counted += line.id
-                firstNumber.find(other.text)?.let { m ->
-                    amount(other.text, m.groups[1]!!, line.id in counted)?.let { return Total(it, other.text) }
-                }
+                // 상자 안에서도 금액 앞만 본다(`1,200 点数 2点`의 점수는 금액 뒤라 1,200을 지우지 않는다).
+                val m = firstNumber.find(other.text)
+                if (skips(m?.let { other.text.substring(0, it.range.first) } ?: other.text)) counted += line.id
+                m?.let { amount(other.text, it.groups[1]!!, line.id in counted)?.let { a -> return Total(a, other.text) } }
             }
         }
         return rows.correctedValue(labels) { other ->
@@ -252,6 +256,10 @@ object ProposalBuilder {
     }
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
+
+    private val digit = Regex("[0-9０-９]")
+
+    private fun skips(text: String) = count.containsMatchIn(text) || numberLabel.containsMatchIn(text)
 
     private fun amount(
         text: String,
@@ -297,13 +305,13 @@ object ProposalBuilder {
         }
     }
 
-    /** 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. */
+    /** 공백은 [WS]로 두 앱이 같게 센다(`合計 500　円`의 전각 공백). 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. */
     private val krwMark =
         Regex(
-            "(?<=\\d)\\s*원|₩\\s*\\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\\s*\\d)",
+            "(?<=\\d)$WS*원|₩$WS*\\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*$WS*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=$WS*\\d)",
         )
     private val jpyMark =
-        Regex("(?<=\\d)\\s*円|[¥￥]\\s*\\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*JPY(?![A-Za-z0-9])")
+        Regex("(?<=\\d)$WS*円|[¥￥]$WS*\\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*$WS*JPY(?![A-Za-z0-9])")
 
     /**
      * 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, ML Kit이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면

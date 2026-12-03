@@ -294,8 +294,10 @@ enum ProposalBuilder {
   /// 숫자 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(2点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
   static let count = "[0-9][0-9,，.]*点(?!\\p{L})"
   static let amountToken = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))"
+  /// 라벨과 수 사이의 번호 라벨(`承認番号`·`カード番号`)이나 가린 숫자(`****`). 그 뒤의 수는 번호일 수 있다.
+  static let numberLabel = "承認|番号|[*＊]{2,}"
   static let labeledNumber = "(?:\(totalKeyword))((?:[^0-9]|\(count))*?)\(amountToken)"
-  /// 점수를 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다.
+  /// 점수나 번호 라벨을 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다.
   static let yenBefore = "[¥￥]\(whitespace)*$"
   static let yenAfter = "^\(whitespace)*円"
 
@@ -304,8 +306,10 @@ enum ProposalBuilder {
     let rows = ProposalRows(ocr: ocr)
     guard let total = total(rows) else { throw .missingTotal }
     guard let date = date(rows) else { throw .missingDate }
-    let merchant = ocr.lines.first?.text.trimmingCharacters(in: .whitespaces)
     let masks = SensitiveLines(ocr)
+    // 숫자가 있는 가림 후보 줄(`承認番号 4938`)은 가게명으로 내보내지 않는다. 숫자 없는 상호(`カード館`)는 가림 후보여도 남긴다.
+    let merchant = ocr.lines.first { !(masks.ids.contains($0.id) && contains("[0-9０-９]", $0.text)) }?.text
+      .trimmingCharacters(in: .whitespaces)
     let currency = currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
       ocr: ocr,
@@ -352,7 +356,7 @@ enum ProposalBuilder {
   private static let amountBox = #"^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$"#
 
   /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액. 세금·점수 문구는 지우고 읽고, 통화는 지우기 전 줄로 판정한다(`合計 1,100
-  /// (内消費税 ¥100)`의 ¥). 라벨 뒤에서 점수를 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
+  /// (内消費税 ¥100)`의 ¥). 라벨 뒤나 오른쪽 상자의 금액 앞에서 점수나 번호 라벨을 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
   private static func total(_ rows: ProposalRows) -> Total? {
     let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     var counted: Set<Int> = []
@@ -360,21 +364,23 @@ enum ProposalBuilder {
       let text = withoutTax(line.text)
       if let inline = firstMatch(labeledNumber, in: text) {
         // 라벨과 금액 사이에서 실제로 건너뛴 점수만 본다(`合計 500 ポイント 5点`은 main처럼 500이다).
-        let skipped = contains(count, (text as NSString).substring(with: inline.range(at: 1)))
+        let skipped = skips((text as NSString).substring(with: inline.range(at: 1)))
         if let value = amount(text, inline.range(at: 2), afterCount: skipped) {
           return Total(amount: value, text: line.text)
         }
         if skipped { counted.insert(line.id) }
       } else if let keyword = text.range(of: totalKeyword, options: [.regularExpression, .caseInsensitive]),
-        contains(count, String(text[keyword.upperBound...]))
+        skips(String(text[keyword.upperBound...]))
       {
         counted.insert(line.id)
       }
       for other in rows.observedRight(of: line) {
-        if contains(count, other.text) { counted.insert(line.id) }
-        if let token = firstMatch(amountToken, in: other.text),
-          let value = amount(other.text, token.range(at: 1), afterCount: counted.contains(line.id))
-        {
+        // 상자 안에서도 금액 앞만 본다(`1,200 点数 2点`의 점수는 금액 뒤라 1,200을 지우지 않는다).
+        let token = firstMatch(amountToken, in: other.text)
+        if skips(token.map { (other.text as NSString).substring(to: $0.range.location) } ?? other.text) {
+          counted.insert(line.id)
+        }
+        if let token, let value = amount(other.text, token.range(at: 1), afterCount: counted.contains(line.id)) {
           return Total(amount: value, text: other.text)
         }
       }
@@ -391,6 +397,10 @@ enum ProposalBuilder {
 
   private static func withoutTax(_ text: String) -> String {
     text.replacingOccurrences(of: taxOrCount, with: " ", options: .regularExpression)
+  }
+
+  private static func skips(_ text: String) -> Bool {
+    contains(count, text) || contains(numberLabel, text)
   }
 
   private static func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
@@ -442,12 +452,13 @@ enum ProposalBuilder {
     }
   }
 
-  /// 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자
-  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다.
+  /// 공백은 `whitespace`로 두 앱이 같게 센다(`合計 500　円`의 전각 공백). 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는
+  /// 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드
+  /// A1KRW2·A1KRW는 아니다.
   static let krwMark =
-    #"(?<=\d)\s*원|₩\s*\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\s*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\s*\d)"#
+    #"(?<=\d)\#(whitespace)*원|₩\#(whitespace)*\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\#(whitespace)*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\#(whitespace)*\d)"#
   static let jpyMark =
-    #"(?<=\d)\s*円|[¥￥]\s*\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\s*JPY(?![A-Za-z0-9])"#
+    #"(?<=\d)\#(whitespace)*円|[¥￥]\#(whitespace)*\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\#(whitespace)*JPY(?![A-Za-z0-9])"#
 
   /// 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, OCR이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면
   /// 사진 전체에서 표시가 붙은 줄이 더 많은 쪽, 그래도 같으면 한글 줄이 2줄 이상이면 KRW, 아니면 JPY(기존 동작)다.

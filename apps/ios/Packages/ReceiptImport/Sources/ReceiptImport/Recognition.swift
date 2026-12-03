@@ -310,6 +310,7 @@ enum ProposalBuilder {
   static let labelledRun = "(\(numberLabel))\(numberGap)(\(numberRun))"
   /// 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
   static let assignedRun = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*(\(numberRun))"
+  static let assignedLabel = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*$"
   static let leadingRun = "^\(numberGap)(\(numberRun))"
   static let danglingNumber = "(\(numberLabel))\(numberGap)$"
   static let runPiece = "[^\\-‐–−|_]+"
@@ -321,8 +322,9 @@ enum ProposalBuilder {
   static let storeRun = "(?:\(storeNumber))\(numberGap)(\(numberRun))"
 
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
-  /// 쉼표 수도 번호다.
-  fileprivate enum Beside { case none, number, mask, doubt }
+  /// 쉼표 수도 번호다. `assigned`는 `number`이면서 왼쪽 상자가 완전한 승인번호 라벨과 콜론으로 끝난 것이다(`承認番号： | 4,938 JPY`,
+  /// `assignedRun`과 같다).
+  fileprivate enum Beside { case none, number, mask, assigned, doubt }
   /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2, 원화가 대상이라고 적혔으면 그룹 3), 이름을 끊는
   /// 구분자(그룹 4), 합계 낱말. 받은 돈·환산액 문구 뒤의 금액은 합계가 아닌 별도 필드다(`Field`).
   static let fieldBoundary =
@@ -491,14 +493,16 @@ enum ProposalBuilder {
       }
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
-      let assigned = Set(
-        ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: labelled, range: whole) ?? [])
+      // 콜론 배정은 가게 정보 라벨을 지우기 전 글자로 본다(`承認番号： レジ番号 12,000円`의 12,000은 배정이 아니다).
+      var assigned = Set(
+        ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: text, range: whole) ?? [])
           .map { $0.range(at: 1).location })
       let leading = (try? NSRegularExpression(pattern: leadingRun))
       switch beside {
-      case .number, .mask:
+      case .number, .mask, .assigned:
         if let run = leading?.firstMatch(in: labelled, range: whole) {
           readRun(run.range(at: 1), in: labelled, masked: beside == .mask, numbers: &numbers, doubtful: &doubtful)
+          if beside == .assigned { assigned.insert(run.range(at: 1).location) }
         }
       case .doubt:
         if let run = leading?.firstMatch(in: text, range: whole) { doubtful.append(run.range(at: 1)) }
@@ -661,7 +665,8 @@ enum ProposalBuilder {
     /// 좌표상 같은 행에서 `value` 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 `value`의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
     /// 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호(`.number`)다. 멀리 떨어졌거나,
     /// 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다(`.doubt`). 숫자 없는 아래 행
-    /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다.
+    /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다. 번호이고 라벨 상자가 가게 정보 라벨을 지우기 전 글자에서
+    /// 승인번호 라벨과 콜론으로 끝나면 `.assigned`다.
     func beside(_ value: OCRLine, row: [OCRLine]) -> Beside {
       guard let label = row.filter({ $0.id != value.id && $0.x < value.x }).max(by: { $0.x < $1.x }) else {
         return .none
@@ -690,8 +695,8 @@ enum ProposalBuilder {
         return ProposalBuilder.contains(digit, (candidate as NSString).substring(with: run.range(at: 1)))
       }
       if valueBelow { return .doubt }
-      return ProposalBuilder.contains(mask, (labelled as NSString).substring(with: dangling.range(at: 1)))
-        ? .mask : .number
+      if ProposalBuilder.contains(mask, (labelled as NSString).substring(with: dangling.range(at: 1))) { return .mask }
+      return ProposalBuilder.contains(assignedLabel, text) ? .assigned : .number
     }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {

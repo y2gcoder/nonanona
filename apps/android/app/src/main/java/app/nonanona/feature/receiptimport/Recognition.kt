@@ -237,6 +237,7 @@ object ProposalBuilder {
 
     /** 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
     private val assignedRun = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*($NUMBER_RUN)")
+    private val assignedLabel = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*$")
     private val runPiece = Regex("[^\\-‐–−|_]+")
     private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
     private val digit = Regex("[0-9０-９]")
@@ -245,8 +246,11 @@ object ProposalBuilder {
     private val storeNumber = Regex("(?:レジ|登録|端末|POS)$WS*番号|(?:사업자$WS*(?:등록$WS*)?|등록$WS*|가맹점$WS*)번호")
     private val storeRun = Regex("(?:${storeNumber.pattern})$NUMBER_GAP($NUMBER_RUN)")
 
-    /** 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). [MASK]는 가림 기호 상자 옆이라 [NUMBER]와 같고 쉼표 수도 번호다. */
-    private enum class Beside { NONE, NUMBER, MASK, DOUBT }
+    /**
+     * 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). [MASK]는 가림 기호 상자 옆이라 [NUMBER]와 같고 쉼표 수도 번호다.
+     * [ASSIGNED]는 [NUMBER]이면서 왼쪽 상자가 완전한 승인번호 라벨과 콜론으로 끝난 것이다(`承認番号： | 4,938 JPY`, [assignedRun]과 같다).
+     */
+    private enum class Beside { NONE, NUMBER, MASK, ASSIGNED, DOUBT }
 
     /**
      * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2, 원화가 대상이라고 적혔으면 그룹 3), 이름을 끊는 구분자(그룹 4),
@@ -364,10 +368,14 @@ object ProposalBuilder {
             val doubtful = mutableListOf<IntRange>()
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
-            val assigned = assignedRun.findAll(labelled).map { it.groups[1]!!.range.first }.toSet()
+            // 콜론 배정은 가게 정보 라벨을 지우기 전 글자로 본다(`承認番号： レジ番号 12,000円`의 12,000은 배정이 아니다).
+            val assigned = assignedRun.findAll(text).map { it.groups[1]!!.range.first }.toMutableSet()
             when (beside) {
-                Beside.NUMBER, Beside.MASK -> {
-                    leadingRun.find(labelled)?.let { readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful) }
+                Beside.NUMBER, Beside.MASK, Beside.ASSIGNED -> {
+                    leadingRun.find(labelled)?.let {
+                        readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful)
+                        if (beside == Beside.ASSIGNED) assigned += it.groups[1]!!.range.first
+                    }
                 }
 
                 Beside.DOUBT -> {
@@ -525,7 +533,7 @@ object ProposalBuilder {
          * 좌표상 같은 행에서 [value] 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 [value]의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
          * 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호([Beside.NUMBER])다. 멀리
          * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]). 번호이고 라벨이
-         * 가림 기호면 [Beside.MASK]다.
+         * 가림 기호면 [Beside.MASK]다. 번호이고 라벨 상자가 가게 정보 라벨을 지우기 전 글자에서 승인번호 라벨과 콜론으로 끝나면 [Beside.ASSIGNED]다.
          * 숫자 없는 아래 행 문구(`VISA`)는 근거가 아니다.
          */
         fun beside(
@@ -555,6 +563,7 @@ object ProposalBuilder {
             return when {
                 valueBelow -> Beside.DOUBT
                 mask.matches(dangling.groupValues[1]) -> Beside.MASK
+                assignedLabel.containsMatchIn(text) -> Beside.ASSIGNED
                 else -> Beside.NUMBER
             }
         }

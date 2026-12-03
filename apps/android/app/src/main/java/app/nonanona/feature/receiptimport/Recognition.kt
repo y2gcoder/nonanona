@@ -368,13 +368,19 @@ object ProposalBuilder {
             val doubtful = mutableListOf<IntRange>()
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
-            // 콜론 배정은 가게 정보 라벨을 지우기 전 글자로 본다(`承認番号： レジ番号 12,000円`의 12,000은 배정이 아니다).
-            val assigned = assignedRun.findAll(text).map { it.groups[1]!!.range.first }.toMutableSet()
+            // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
+            // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
+            val assigned =
+                assignedRun
+                    .findAll(text)
+                    .filter { it.value in raw }
+                    .map { it.groups[1]!!.range.first }
+                    .toMutableSet()
             when (beside) {
                 Beside.NUMBER, Beside.MASK, Beside.ASSIGNED -> {
                     leadingRun.find(labelled)?.let {
                         readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful)
-                        if (beside == Beside.ASSIGNED) assigned += it.groups[1]!!.range.first
+                        if (beside == Beside.ASSIGNED && raw.startsWith(it.value)) assigned += it.groups[1]!!.range.first
                     }
                 }
 
@@ -533,7 +539,8 @@ object ProposalBuilder {
          * 좌표상 같은 행에서 [value] 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 [value]의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
          * 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호([Beside.NUMBER])다. 멀리
          * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]). 번호이고 라벨이
-         * 가림 기호면 [Beside.MASK]다. 번호이고 라벨 상자가 가게 정보 라벨을 지우기 전 글자에서 승인번호 라벨과 콜론으로 끝나면 [Beside.ASSIGNED]다.
+         * 가림 기호면 [Beside.MASK]다. 번호이고 라벨 상자가 원문에서 승인번호 라벨과 콜론으로 끝나면 [Beside.ASSIGNED]다.
+         * 값 상자도 원문이 공백 뒤 곧바로 그 값으로 시작해야 콜론 배정이다([LabelScan.find]).
          * 숫자 없는 아래 행 문구(`VISA`)는 근거가 아니다.
          */
         fun beside(
@@ -563,7 +570,7 @@ object ProposalBuilder {
             return when {
                 valueBelow -> Beside.DOUBT
                 mask.matches(dangling.groupValues[1]) -> Beside.MASK
-                assignedLabel.containsMatchIn(text) -> Beside.ASSIGNED
+                assignedLabel.containsMatchIn(label.text) -> Beside.ASSIGNED
                 else -> Beside.NUMBER
             }
         }

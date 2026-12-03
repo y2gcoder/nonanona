@@ -493,16 +493,20 @@ enum ProposalBuilder {
       }
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
-      // 콜론 배정은 가게 정보 라벨을 지우기 전 글자로 본다(`承認番号： レジ番号 12,000円`의 12,000은 배정이 아니다).
+      // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
+      // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
       var assigned = Set(
         ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: text, range: whole) ?? [])
+          .filter { raw.contains(units.substring(with: $0.range)) }
           .map { $0.range(at: 1).location })
       let leading = (try? NSRegularExpression(pattern: leadingRun))
       switch beside {
       case .number, .mask, .assigned:
         if let run = leading?.firstMatch(in: labelled, range: whole) {
           readRun(run.range(at: 1), in: labelled, masked: beside == .mask, numbers: &numbers, doubtful: &doubtful)
-          if beside == .assigned { assigned.insert(run.range(at: 1).location) }
+          if beside == .assigned, raw.hasPrefix((labelled as NSString).substring(with: run.range)) {
+            assigned.insert(run.range(at: 1).location)
+          }
         }
       case .doubt:
         if let run = leading?.firstMatch(in: text, range: whole) { doubtful.append(run.range(at: 1)) }
@@ -665,8 +669,8 @@ enum ProposalBuilder {
     /// 좌표상 같은 행에서 `value` 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 `value`의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
     /// 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호(`.number`)다. 멀리 떨어졌거나,
     /// 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다(`.doubt`). 숫자 없는 아래 행
-    /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다. 번호이고 라벨 상자가 가게 정보 라벨을 지우기 전 글자에서
-    /// 승인번호 라벨과 콜론으로 끝나면 `.assigned`다.
+    /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다. 번호이고 라벨 상자가 원문에서 승인번호
+    /// 라벨과 콜론으로 끝나면 `.assigned`다. 값 상자도 원문이 공백 뒤 곧바로 그 값으로 시작해야 콜론 배정이다(`LabelScan.find`).
     func beside(_ value: OCRLine, row: [OCRLine]) -> Beside {
       guard let label = row.filter({ $0.id != value.id && $0.x < value.x }).max(by: { $0.x < $1.x }) else {
         return .none
@@ -696,7 +700,7 @@ enum ProposalBuilder {
       }
       if valueBelow { return .doubt }
       if ProposalBuilder.contains(mask, (labelled as NSString).substring(with: dangling.range(at: 1))) { return .mask }
-      return ProposalBuilder.contains(assignedLabel, text) ? .assigned : .number
+      return ProposalBuilder.contains(assignedLabel, label.text) ? .assigned : .number
     }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {

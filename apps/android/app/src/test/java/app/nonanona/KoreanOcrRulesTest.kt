@@ -61,7 +61,8 @@ class KoreanOcrRulesTest {
                     try {
                         val proposal = OcrProposal.fromJson(ProposalBuilder.make(ocr).toJson())
                         val fields = proposal.fields
-                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}"
+                        "${fields.amountMinor} ${fields.currency} ${fields.date} ${proposal.needsTotalReview}" +
+                            if (expect.has("merchant")) " ${fields.merchant}" else ""
                     } catch (e: ProcessingException) {
                         e.failure.wire()
                     }
@@ -71,7 +72,8 @@ class KoreanOcrRulesTest {
                     } else {
                         "${expect.getLong(
                             "amount",
-                        )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}"
+                        )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}" +
+                            if (expect.has("merchant")) " ${expect.getString("merchant")}" else ""
                     }
                 "${case.getString("id")}: expected $expected, got $actual".takeIf { actual != expected }
             }

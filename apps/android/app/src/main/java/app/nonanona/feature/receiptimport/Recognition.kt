@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
 
 /** OCR 한 줄. 좌표는 0~1로 정규화한 왼쪽 위 기준이다. */
 data class OcrLine(
@@ -120,11 +121,26 @@ fun interface ReceiptRecognizer {
 object ProposalBuilder {
     private val datePattern = Regex("(\\d{4})\\s*[-/.年년]\\s*(\\d{1,2})\\s*[-/.月월]\\s*(\\d{1,2})")
 
-    /** 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). */
-    private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제\\s*금액|총\\s*금액"
+    /**
+     * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])은 받은 돈
+     * 문구가 꾸밀 수 있다([FieldName]).
+     */
+    private const val AGGREGATE = "合計|total|합계|총\\s*금액"
+    private const val PAYMENT = "お会計|支払額|決済金額|결제\\s*금액"
+    private const val TOTAL = "$AGGREGATE|$PAYMENT"
 
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
+
+    /** 세금·점수 문구의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 다르다(ADR-0013). */
+    private const val WS = "[\\t\\n\\u000B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+
+    /**
+     * 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄 전체가 아니라 이 부분만 지운 나머지로
+     * 합계를 찾는다. 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
+     */
+    private val taxOrCount =
+        Regex("(?:税額$WS*合計|内$WS*消費税等?(?:$WS*合計)?|合計$WS*税抜|合計$WS*点数)[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?")
 
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)
@@ -145,11 +161,13 @@ object ProposalBuilder {
             AllowedReceiptFields(
                 date,
                 total.amount,
-                currency(total.text, ocr.lines.map { it.text }),
+                total.currency ?: currency(total.text, ocr.lines.map { it.text }),
+                // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`과
+                // 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다.
                 ocr.lines
-                    .first()
-                    .text
-                    .trim(),
+                    .firstOrNull { !numberValue.containsMatchIn(storeNumber.replace(it.text, " ")) }
+                    ?.text
+                    ?.trim(),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
@@ -174,7 +192,7 @@ object ProposalBuilder {
                 .firstNotNullOfOrNull { isoDate(it.text) }
                 ?.let { return it }
         }
-        return rows.correctedValue(labels) { isoDate(it.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
+        return rows.correctedValue(labels) { _, other -> isoDate(other.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
     }
 
     fun isoDate(text: String): String? {
@@ -185,39 +203,339 @@ object ProposalBuilder {
         return "%04d-%02d-%02d".format(y.toInt(), mo.toInt(), d.toInt())
     }
 
-    /** 합계 금액과 그 금액을 읽은 글자(통화 판정용). */
+    /** 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시. */
     private data class Total(
         val amount: Long,
         val text: String,
+        val currency: String?,
         val needsReview: Boolean = false,
     )
 
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
-    private val labeledNumber = Regex("(?:$TOTAL)\\D*?([0-9][0-9,，.]*)", RegexOption.IGNORE_CASE)
-    private val firstNumber = Regex("([0-9][0-9,，.]*)")
+
+    // 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
+    private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
+    private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
+
+    /** 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. */
+    private const val MASK = "[*＊●•×]{2,}"
+    private const val NUMBER = "承認|番号|號碼|승인|번호|$MASK"
+    private val mask = Regex(MASK)
+    private val numberLabel = Regex(NUMBER)
+    private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
+
+    /**
+     * 번호 라벨·가림 기호 바로 뒤의 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 공백 전까지 한 값을 통째로 읽고([readRun]) 가림의
+     * 값 구분자(`-‐–−|_`)로 이은 조각까지 한 번호로 본다(`49–38`). 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 그룹 1은 라벨이다.
+     */
+    private const val NUMBER_GAP = "[^0-9０-９\\p{L}¥￥₩]*"
+    private const val NUMBER_CHARS = "[0-9０-９A-Za-z*＊●•×,，.]"
+    private const val NUMBER_RUN = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]$NUMBER_CHARS*+(?:[\\-‐–−|_]$NUMBER_CHARS++)*+"
+    private val labelledRun = Regex("($NUMBER)$NUMBER_GAP($NUMBER_RUN)")
+    private val leadingRun = Regex("^$NUMBER_GAP($NUMBER_RUN)")
+    private val danglingNumber = Regex("($NUMBER)$NUMBER_GAP$")
+
+    /** 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
+    private val assignedRun = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*($NUMBER_RUN)")
+    private val assignedLabel = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*$")
+    private val assignedValue = Regex("^$WS*($NUMBER_RUN)")
+    private val runPiece = Regex("[^\\-‐–−|_]+")
+    private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
+    private val digit = Regex("[0-9０-９]")
+
+    /** 가게 정보 번호(ADR-0013, 가림의 가게 정보 예외와 같은 낱말). 승인·카드 번호가 아니다. */
+    private val storeNumber = Regex("(?:レジ|登録|端末|POS)$WS*番号|(?:사업자$WS*(?:등록$WS*)?|등록$WS*|가맹점$WS*)번호")
+    private val storeRun = Regex("(?:${storeNumber.pattern})$NUMBER_GAP($NUMBER_RUN)")
+
+    /**
+     * 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). [MASK]는 가림 기호 상자 옆이라 [NUMBER]와 같고 쉼표 수도 번호다.
+     * [ASSIGNED]는 [NUMBER]이면서 왼쪽 상자가 완전한 승인번호 라벨과 콜론으로 끝난 것이다(`承認番号： | 4,938 JPY`, [assignedRun]과 같다).
+     */
+    private enum class Beside { NONE, NUMBER, MASK, ASSIGNED, DOUBT }
+
+    /**
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다, 그룹 1)과 환산액 문구(그룹 2, 원화가 대상이라고 적혔으면 그룹 3), 이름을 끊는 구분자(그룹 4),
+     * 합계 낱말. 받은 돈·환산액 문구 뒤의 금액은 합계가 아닌 별도 필드다([Field]).
+     */
+    private val fieldBoundary =
+        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり)|((원화$WS*)?환산|換算)|([/／|｜])|(?:$TOTAL)", RegexOption.IGNORE_CASE)
+    private val aggregate = Regex("(?:$AGGREGATE)", RegexOption.IGNORE_CASE)
+
+    /**
+     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]다. [OPEN] 동안 문구가 꾸미는 합계 낱말([FieldName])은
+     * 필드 이름의 일부이고, 그 밖의 합계 낱말은 필드를 끝낸다. 상자 경계는 필드를 끝내지 않는다.
+     */
+    private enum class Field { NONE, OPEN, READ }
+
+    /**
+     * 열린 필드의 이름을 이어 갈 수 있는 문구. 환산 문구는 모든 합계 낱말을(`원화 환산 결제금액`, `원화 환산 合計`, `換算支払額`), 받은 돈 문구는 일반
+     * 집계 낱말만(`お預り合計`) 꾸민다. 구분자(`お預り / 合計`) 뒤의 합계 낱말은 새 라벨이다. 원화 환산 이름을 합계 낱말로 이었는데([titled]) 그 뒤
+     * 금액에 엔화 표시가 붙었으면 환산액이 아니므로 그 낱말은 새 라벨이었다([LabelScan.find], `원화 환산 결제금액 ¥1,500`). 대상 통화가 적히지 않은
+     * 환산(`換算 合計 ¥1,500`, `円換算合計 ¥1,500`)은 통화로 가르지 않는다.
+     */
+    private class FieldName(
+        val conversion: Boolean,
+        val toWon: Boolean,
+    ) {
+        var titled = false
+
+        fun continuedBy(word: String) = conversion || aggregate.matches(word)
+    }
+
+    /**
+     * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
+     * 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
+     * 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
+     */
+    private val jpyBefore = Regex("(?:[¥￥]|(?<![A-Za-z0-9])JPY)$WS*$")
+    private val krwBefore = Regex("(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)$WS*$")
+    private val jpyAfter = Regex("^$WS*円")
+    private val krwAfter = Regex("^$WS*원(?!\\p{L})")
+    private val codeAfter = Regex("^$WS*(JPY|KRW)(?![A-Za-z0-9])(?!$WS*[0-9])")
+    private val gluedBefore = Regex("[A-Za-z.,]$")
+    private val sharedCode = Regex("$WS*(?:JPY|KRW)$WS*")
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
 
+    /**
+     * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
+     * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]). 번호인지 가격인지 모호한 값은 모든 합계 라벨과
+     * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자(`원화 환산 | 합계 ₩4,300`의
+     * 오른쪽)는 따로 합계 라벨로 보지 않는다.
+     */
     private fun total(rows: ProposalRows): Total? {
-        val labels = rows.lines.filter { totalKeyword.containsMatchIn(it.text) && !subtotal.containsMatchIn(it.text) }
+        val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
+        val guarded = mutableSetOf<Int>()
+        val fieldNames = mutableSetOf<Int>()
+        var fallback: Total? = null
         for (line in labels) {
-            number(labeledNumber, line.text)?.let { return Total(it, line.text) }
-            rows
-                .observedRightOf(line)
-                .firstNotNullOfOrNull { number(firstNumber, it.text)?.let { amount -> Total(amount, it.text) } }
-                ?.let { return it }
+            if (line.id in fieldNames) continue
+            val scan = LabelScan()
+            scan.find(line.text, afterKeyword = true)?.let { return it }
+            val row = listOf(line) + rows.observedRightOf(line)
+            for (other in row.drop(1)) {
+                scan.find(other.text, beside = rows.beside(other, row))?.let { return it }
+                if (scan.namedField) fieldNames += other.id
+            }
+            if (fallback == null && !scan.assignedFallback) fallback = scan.fallback
+            if (scan.guarded) guarded += line.id
         }
-        return rows.correctedValue(labels) { other ->
+        return rows.correctedValue(labels.filter { it.id !in fieldNames }) { label, other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
-            number(firstNumber, other.text)?.let { Total(it, other.text, needsReview = true) }
+            LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
+        } ?: fallback
+    }
+
+    /**
+     * 한 합계 라벨의 후보를 왼쪽부터(라벨 줄, 같은 행 오른쪽 상자 순) 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가
+     * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
+     * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
+     * 밀어내지만, 받은 돈·환산액 필드([Field])의 금액은 밀어내지 않는다.
+     */
+    private class LabelScan(
+        var guarded: Boolean = false,
+    ) {
+        private val taxes = mutableListOf<String>()
+        private var field = Field.NONE
+        private var name: FieldName? = null
+
+        /** 마지막 [find]에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지. */
+        var namedField = false
+            private set
+        var fallback: Total? = null
+            private set
+
+        /**
+         * [fallback]이 세금·점수 문구를 지운 라벨에서 승인번호 라벨에 콜론으로 배정된 값인지(`合計 (内消費税 ¥100) 承認番号：4,938 JPY`). 스캔 안에서는
+         * 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다([total]).
+         */
+        var assignedFallback = false
+            private set
+
+        fun find(
+            raw: String,
+            afterKeyword: Boolean = false,
+            beside: Beside = Beside.NONE,
+        ): Total? {
+            namedField = false
+            taxes += taxOrCount.findAll(raw).map { it.value }
+            val text = withoutTax(raw)
+            var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
+            // 좌표상 번호 라벨 옆 상자는 OCR 배열에서 라벨보다 먼저 읽혀도 그 라벨을 지난 것과 같다.
+            if (beside != Beside.NONE) guarded = true
+            val labelled = withoutStore(text)
+            val numbers = mutableListOf<IntRange>()
+            val doubtful = mutableListOf<IntRange>()
+            labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
+            storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
+            // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
+            // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
+            val assigned =
+                assignedRun
+                    .findAll(text)
+                    .filter { it.value in raw }
+                    .map { it.groups[1]!!.range.first }
+                    .toMutableSet()
+            when (beside) {
+                Beside.NUMBER, Beside.MASK, Beside.ASSIGNED -> {
+                    leadingRun.find(labelled)?.let {
+                        readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful)
+                        if (beside == Beside.ASSIGNED && assignedValue
+                                .find(raw)
+                                ?.groups
+                                ?.get(1)
+                                ?.range == it.groups[1]!!.range
+                        ) {
+                            assigned += it.groups[1]!!.range.first
+                        }
+                    }
+                }
+
+                Beside.DOUBT -> {
+                    leadingRun.find(text)?.let { doubtful += it.groups[1]!!.range }
+                }
+
+                Beside.NONE -> {
+                    Unit
+                }
+            }
+            var numberEnd: Int? = null
+            val read = mutableSetOf<IntRange>()
+            for (m in amountToken.findAll(text, from)) {
+                val token = m.groups[1]!!
+                val gap = text.substring(from, token.range.first)
+                if (skips(gap)) guarded = true
+                enterField(gap)
+                val inField = field != Field.NONE
+                val titled = field == Field.OPEN && name?.titled == true && name?.toWon == true
+                if (inField) field = Field.READ
+                val number = numbers.firstOrNull { token.range.first in it }
+                if (number != null) {
+                    guarded = true
+                    numberEnd = number.last + 1
+                    from = token.range.last + 1
+                    continue
+                }
+                // 모호한 값은 첫 금액 하나로만 읽는다. 같은 값의 뒤 조각(`4938-1234`의 1234)은 따로 금액이 아니다.
+                val doubt = doubtful.firstOrNull { token.range.first in it }
+                if (doubt != null && !read.add(doubt)) {
+                    from = token.range.last + 1
+                    continue
+                }
+                val before = text.substring(0, token.range.first)
+                val after = text.substring(token.range.last + 1)
+                val code =
+                    codeAfter
+                        .find(after)
+                        ?.takeUnless { gluedBefore.containsMatchIn(before) }
+                        ?.groupValues
+                        ?.get(1)
+                val jpyBehind = jpyAfter.containsMatchIn(after) || code == "JPY"
+                val krwBehind = krwAfter.containsMatchIn(after) || code == "KRW"
+                // 번호와 금액 사이의 통화 코드(`4938 JPY 12,000원`)는 금액 뒤에 표시가 없을 때만 그 금액의 표시다.
+                val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
+                val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
+                val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
+                if (!guarded || jpy || krw) {
+                    val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
+                    val found =
+                        Total(
+                            amount,
+                            (listOf(raw) + taxes).joinToString(" "),
+                            if (jpy == krw) {
+                                null
+                            } else if (jpy) {
+                                "JPY"
+                            } else {
+                                "KRW"
+                            },
+                        )
+                    val owned = inField && !(titled && found.currency == "JPY")
+                    if (doubt == null && (fallback == null || !owned)) return found
+                    if (doubt == null) {
+                        from = token.range.last + 1
+                        continue
+                    }
+                    if (fallback == null) {
+                        fallback = found
+                        assignedFallback = doubt.first in assigned && taxes.isNotEmpty()
+                    }
+                    guarded = true
+                    numberEnd = doubt.last + 1
+                    from = token.range.last + 1
+                    continue
+                }
+                from = token.range.last + 1
+                numberEnd = null
+            }
+            if (skips(text.substring(from))) guarded = true
+            enterField(text.substring(from))
+            return null
+        }
+
+        /** [text]의 받은 돈·환산액 문구, 구분자, 합계 낱말을 차례로 지나며 [field]를 바꾼다. */
+        private fun enterField(text: String) {
+            for (m in fieldBoundary.findAll(text)) {
+                when {
+                    m.groups[1] != null || m.groups[2] != null -> {
+                        field = Field.OPEN
+                        name = FieldName(m.groups[2] != null, m.groups[3] != null)
+                    }
+
+                    m.groups[4] != null -> {
+                        name = null
+                    }
+
+                    field == Field.OPEN && name?.continuedBy(m.value) == true -> {
+                        namedField = true
+                        if (name?.conversion == true) name?.titled = true
+                    }
+
+                    else -> {
+                        field = Field.NONE
+                    }
+                }
+            }
         }
     }
+
+    private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
+
+    /**
+     * 번호 라벨 뒤 값 [run]을 가림의 값 구분자로 나눈 조각 단위로 읽는다. 천 단위 금액 조각 앞까지가 번호다(`4938|1,200円`의 4938). 첫 조각이
+     * 천 단위 금액이면(`承認番号 12,000円`) 번호인지 가격인지 모호하다. 가림 기호 뒤([masked])의 첫 조각은 쉼표가 있어도 번호다
+     * (`●●●● 4,938 JPY`). 조각 일부만 번호로 자르지 않는다.
+     */
+    private fun readRun(
+        run: MatchGroup,
+        masked: Boolean,
+        numbers: MutableList<IntRange>,
+        doubtful: MutableList<IntRange>,
+    ) {
+        val start = run.range.first
+        var end = start
+        for (piece in runPiece.findAll(run.value)) {
+            if (!(masked && end == start) && groupedAmount.matches(piece.value.trimEnd(',', '，', '.'))) {
+                if (end == start) doubtful += (start + piece.range.first)..(start + piece.range.last)
+                break
+            }
+            end = start + piece.range.last + 1
+        }
+        if (end > start) numbers += start until end
+    }
+
+    /** 가게 정보 번호를 같은 길이의 공백으로 바꾼다. 글자 위치는 그대로다. */
+    private fun withoutStore(text: String) = storeNumber.replace(text) { " ".repeat(it.value.length) }
+
+    private fun skips(text: String) = count.containsMatchIn(text) || numberLabel.containsMatchIn(text)
 
     private class ProposalRows(
         ocr: OcrResult,
     ) {
         val lines = ocr.lines
+        private val pixelWidth = ocr.pixelWidth.toDouble()
+        private val pixelHeight = ocr.pixelHeight.toDouble()
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
         fun observedRightOf(label: OcrLine): List<OcrLine> {
@@ -225,10 +543,50 @@ object ProposalBuilder {
             return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
         }
 
+        /**
+         * 좌표상 같은 행에서 [value] 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 [value]의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
+         * 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호([Beside.NUMBER])다. 멀리
+         * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]). 번호이고 라벨이
+         * 가림 기호면 [Beside.MASK]다. 번호이고 라벨 상자가 원문에서 승인번호 라벨과 콜론으로 끝나면 [Beside.ASSIGNED]다.
+         * 값 상자도 원문에서 값 앞이 공백뿐이어야 콜론 배정이다([LabelScan.find]). `/ 12,000円`처럼 구분자가 앞서면 아니다.
+         * 숫자 없는 아래 행 문구(`VISA`)는 근거가 아니다.
+         */
+        fun beside(
+            value: OcrLine,
+            row: List<OcrLine>,
+        ): Beside {
+            val label = row.filter { it.id != value.id && it.x < value.x }.maxByOrNull { it.x } ?: return Beside.NONE
+            val text = withoutTax(label.text)
+            if (!danglingNumber.containsMatchIn(text)) return Beside.NONE
+            val dangling = danglingNumber.find(withoutStore(text)) ?: return Beside.DOUBT
+            val gap = (value.x - label.x - label.width) * pixelWidth
+            if (gap > 2 * max(label.height, value.height) * pixelHeight) return Beside.DOUBT
+            val mid = label.y + label.height / 2
+            val valueBelow =
+                lines.any {
+                    val below = it.y + it.height / 2 - mid
+                    below > label.height / 2 &&
+                        below < label.height * 2 &&
+                        it.x < label.x + label.width &&
+                        it.x + it.width > label.x &&
+                        leadingRun
+                            .find(withoutTax(it.text))
+                            ?.groupValues
+                            ?.get(1)
+                            ?.let { run -> digit.containsMatchIn(run) } == true
+                }
+            return when {
+                valueBelow -> Beside.DOUBT
+                mask.matches(dangling.groupValues[1]) -> Beside.MASK
+                assignedLabel.containsMatchIn(label.text) -> Beside.ASSIGNED
+                else -> Beside.NUMBER
+            }
+        }
+
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.
         fun <T : Any> correctedValue(
             labels: List<OcrLine>,
-            value: (OcrLine) -> T?,
+            value: (label: OcrLine, other: OcrLine) -> T?,
         ): T? {
             if (labels.isEmpty()) return null
             val (boxes, correction) = geometry
@@ -238,7 +596,7 @@ object ProposalBuilder {
                 boxes
                     .mapNotNull { other ->
                         if (other.line.x > line.x && other.distance(label) < 0.5 && !other.disagreesWithDirectionOf(label)) {
-                            value(other.line)
+                            value(line, other.line)
                         } else {
                             null
                         }
@@ -247,13 +605,13 @@ object ProposalBuilder {
         }
     }
 
-    /** 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. */
+    /** 공백은 [WS]로 두 앱이 같게 센다(`合計 500　円`의 전각 공백). 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다. */
     private val krwMark =
         Regex(
-            "(?<=\\d)\\s*원|₩\\s*\\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\\s*\\d)",
+            "(?<=\\d)$WS*원|₩$WS*\\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*$WS*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=$WS*\\d)",
         )
     private val jpyMark =
-        Regex("(?<=\\d)\\s*円|[¥￥]\\s*\\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*\\s*JPY(?![A-Za-z0-9])")
+        Regex("(?<=\\d)$WS*円|[¥￥]$WS*\\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\\d[\\d,.]*$WS*JPY(?![A-Za-z0-9])")
 
     /**
      * 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, ML Kit이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면
@@ -272,17 +630,6 @@ object ProposalBuilder {
         val hangulLines = allTexts.count { text -> text.any { it in '\uAC00'..'\uD7A3' } }
         return if (hangulLines >= 2) "KRW" else "JPY"
     }
-
-    private fun number(
-        regex: Regex,
-        text: String,
-    ): Long? =
-        regex
-            .find(text)
-            ?.groupValues
-            ?.get(1)
-            ?.filter { it in '0'..'9' }
-            ?.toLongOrNull()
 
     fun sha256Hex(bytes: ByteArray): String =
         java.security.MessageDigest

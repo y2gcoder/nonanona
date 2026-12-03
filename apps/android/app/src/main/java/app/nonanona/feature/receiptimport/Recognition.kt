@@ -183,7 +183,6 @@ object ProposalBuilder {
             isoDate(line.text)?.let { return it }
             rows
                 .observedRightOf(line)
-                .sortedBy { it.x }
                 .firstNotNullOfOrNull { isoDate(it.text) }
                 ?.let { return it }
         }
@@ -213,20 +212,22 @@ object ProposalBuilder {
     private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
 
     /** 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. */
-    private const val NUMBER = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
+    private const val MASK = "[*＊●•×]{2,}"
+    private const val NUMBER = "承認|番号|號碼|승인|번호|$MASK"
+    private val mask = Regex(MASK)
     private val numberLabel = Regex(NUMBER)
     private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
     /**
      * 번호 라벨·가림 기호 바로 뒤의 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 공백 전까지 한 값을 통째로 읽고([readRun]) 가림의
-     * 값 구분자(`-‐–−|_`)로 이은 조각까지 한 번호로 본다(`49–38`). 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다.
+     * 값 구분자(`-‐–−|_`)로 이은 조각까지 한 번호로 본다(`49–38`). 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 그룹 1은 라벨이다.
      */
     private const val NUMBER_GAP = "[^0-9０-９\\p{L}¥￥₩]*"
     private const val NUMBER_CHARS = "[0-9０-９A-Za-z*＊●•×,，.]"
     private const val NUMBER_RUN = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]$NUMBER_CHARS*+(?:[\\-‐–−|_]$NUMBER_CHARS++)*+"
-    private val labelledRun = Regex("(?:$NUMBER)$NUMBER_GAP($NUMBER_RUN)")
+    private val labelledRun = Regex("($NUMBER)$NUMBER_GAP($NUMBER_RUN)")
     private val leadingRun = Regex("^$NUMBER_GAP($NUMBER_RUN)")
-    private val danglingNumber = Regex("(?:$NUMBER)$NUMBER_GAP$")
+    private val danglingNumber = Regex("($NUMBER)$NUMBER_GAP$")
     private val runPiece = Regex("[^\\-‐–−|_]+")
     private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
     private val digit = Regex("[0-9０-９]")
@@ -235,8 +236,11 @@ object ProposalBuilder {
     private val storeNumber = Regex("(?:レジ|登録|端末|POS)$WS*番号|(?:사업자$WS*(?:등록$WS*)?|등록$WS*|가맹점$WS*)번호")
     private val storeRun = Regex("(?:${storeNumber.pattern})$NUMBER_GAP($NUMBER_RUN)")
 
-    /** 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). */
-    private enum class Beside { NONE, NUMBER, DOUBT }
+    /** 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계([ProposalRows.beside]). [MASK]는 가림 기호 상자 옆이라 [NUMBER]와 같고 쉼표 수도 번호다. */
+    private enum class Beside { NONE, NUMBER, MASK, DOUBT }
+
+    /** 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구. 그 뒤의 금액은 합계가 아닌 별도 필드다. */
+    private val separateField = Regex("お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算")
 
     /**
      * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
@@ -256,11 +260,13 @@ object ProposalBuilder {
 
     /**
      * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
-     * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]).
+     * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]). 번호인지 가격인지 모호한 값은 모든 합계 라벨과
+     * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것).
      */
     private fun total(rows: ProposalRows): Total? {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         val guarded = mutableSetOf<Int>()
+        var fallback: Total? = null
         for (line in labels) {
             val scan = LabelScan()
             scan.find(line.text, afterKeyword = true)?.let { return it }
@@ -268,24 +274,26 @@ object ProposalBuilder {
             for (other in row.drop(1)) {
                 scan.find(other.text, beside = rows.beside(other, row))?.let { return it }
             }
-            scan.fallback?.let { return it }
+            if (fallback == null) fallback = scan.fallback
             if (scan.guarded) guarded += line.id
         }
         return rows.correctedValue(labels) { label, other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
             LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
-        }
+        } ?: fallback
     }
 
     /**
      * 한 합계 라벨의 후보를 왼쪽부터(라벨 줄, 같은 행 오른쪽 상자 순) 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가
      * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
-     * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 두고, 그 라벨에 통화 표시가 붙은 다른 금액이 없을 때만 쓴다.
+     * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
+     * 밀어내지만, 받은 돈·환산액 문구 뒤의 금액([separateField])은 별도 필드라 밀어내지 않는다.
      */
     private class LabelScan(
         var guarded: Boolean = false,
     ) {
         private val taxes = mutableListOf<String>()
+        private var separate = false
         var fallback: Total? = null
             private set
 
@@ -302,18 +310,28 @@ object ProposalBuilder {
             val labelled = withoutStore(text)
             val numbers = mutableListOf<IntRange>()
             val doubtful = mutableListOf<IntRange>()
-            labelledRun.findAll(labelled).forEach { readRun(it.groups[1]!!, numbers, doubtful) }
+            labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
             when (beside) {
-                Beside.NUMBER -> leadingRun.find(labelled)?.let { readRun(it.groups[1]!!, numbers, doubtful) }
-                Beside.DOUBT -> leadingRun.find(text)?.let { doubtful += it.groups[1]!!.range }
-                Beside.NONE -> Unit
+                Beside.NUMBER, Beside.MASK -> {
+                    leadingRun.find(labelled)?.let { readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful) }
+                }
+
+                Beside.DOUBT -> {
+                    leadingRun.find(text)?.let { doubtful += it.groups[1]!!.range }
+                }
+
+                Beside.NONE -> {
+                    Unit
+                }
             }
             var numberEnd: Int? = null
             val read = mutableSetOf<IntRange>()
             for (m in amountToken.findAll(text, from)) {
                 val token = m.groups[1]!!
-                if (skips(text.substring(from, token.range.first))) guarded = true
+                val gap = text.substring(from, token.range.first)
+                if (skips(gap)) guarded = true
+                if (separateField.containsMatchIn(gap)) separate = true
                 val number = numbers.firstOrNull { token.range.first in it }
                 if (number != null) {
                     guarded = true
@@ -355,7 +373,11 @@ object ProposalBuilder {
                                 "KRW"
                             },
                         )
-                    if (doubt == null) return found
+                    if (doubt == null && (fallback == null || !separate)) return found
+                    if (doubt == null) {
+                        from = token.range.last + 1
+                        continue
+                    }
                     if (fallback == null) fallback = found
                     guarded = true
                     numberEnd = doubt.last + 1
@@ -366,6 +388,7 @@ object ProposalBuilder {
                 numberEnd = null
             }
             if (skips(text.substring(from))) guarded = true
+            if (separateField.containsMatchIn(text.substring(from))) separate = true
             return null
         }
     }
@@ -374,17 +397,19 @@ object ProposalBuilder {
 
     /**
      * 번호 라벨 뒤 값 [run]을 가림의 값 구분자로 나눈 조각 단위로 읽는다. 천 단위 금액 조각 앞까지가 번호다(`4938|1,200円`의 4938). 첫 조각이
-     * 천 단위 금액이면(`承認番号 12,000円`, `●●●● 4,938 JPY`) 번호인지 가격인지 모호하다. 조각 일부만 번호로 자르지 않는다.
+     * 천 단위 금액이면(`承認番号 12,000円`) 번호인지 가격인지 모호하다. 가림 기호 뒤([masked])의 첫 조각은 쉼표가 있어도 번호다
+     * (`●●●● 4,938 JPY`). 조각 일부만 번호로 자르지 않는다.
      */
     private fun readRun(
         run: MatchGroup,
+        masked: Boolean,
         numbers: MutableList<IntRange>,
         doubtful: MutableList<IntRange>,
     ) {
         val start = run.range.first
         var end = start
         for (piece in runPiece.findAll(run.value)) {
-            if (groupedAmount.matches(piece.value.trimEnd(',', '，', '.'))) {
+            if (!(masked && end == start) && groupedAmount.matches(piece.value.trimEnd(',', '，', '.'))) {
                 if (end == start) doubtful += (start + piece.range.first)..(start + piece.range.last)
                 break
             }
@@ -406,15 +431,19 @@ object ProposalBuilder {
         private val pixelHeight = ocr.pixelHeight.toDouble()
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
+        /** 같은 행에서 [label] 오른쪽의 상자를 왼쪽부터 준다. OCR 배열 순서는 보지 않는다. */
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2
-            return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
+            return lines
+                .filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
+                .sortedBy { it.x }
         }
 
         /**
          * 좌표상 같은 행에서 [value] 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나면 [value]의 첫 값은 그 라벨의 값일 수 있다. OCR 배열 순서는
          * 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호([Beside.NUMBER])다. 멀리
-         * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]).
+         * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]). 번호이고 라벨이
+         * 가림 기호면 [Beside.MASK]다.
          * 숫자 없는 아래 행 문구(`VISA`)는 근거가 아니다.
          */
         fun beside(
@@ -424,7 +453,7 @@ object ProposalBuilder {
             val label = row.filter { it.id != value.id && it.x < value.x }.maxByOrNull { it.x } ?: return Beside.NONE
             val text = withoutTax(label.text)
             if (!danglingNumber.containsMatchIn(text)) return Beside.NONE
-            if (!danglingNumber.containsMatchIn(withoutStore(text))) return Beside.DOUBT
+            val dangling = danglingNumber.find(withoutStore(text)) ?: return Beside.DOUBT
             val gap = (value.x - label.x - label.width) * pixelWidth
             if (gap > 2 * max(label.height, value.height) * pixelHeight) return Beside.DOUBT
             val mid = label.y + label.height / 2
@@ -441,7 +470,11 @@ object ProposalBuilder {
                             ?.get(1)
                             ?.let { run -> digit.containsMatchIn(run) } == true
                 }
-            return if (valueBelow) Beside.DOUBT else Beside.NUMBER
+            return when {
+                valueBelow -> Beside.DOUBT
+                mask.matches(dangling.groupValues[1]) -> Beside.MASK
+                else -> Beside.NUMBER
+            }
         }
 
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

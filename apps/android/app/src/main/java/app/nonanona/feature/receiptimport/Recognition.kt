@@ -234,6 +234,9 @@ object ProposalBuilder {
     private val labelledRun = Regex("($NUMBER)$NUMBER_GAP($NUMBER_RUN)")
     private val leadingRun = Regex("^$NUMBER_GAP($NUMBER_RUN)")
     private val danglingNumber = Regex("($NUMBER)$NUMBER_GAP$")
+
+    /** 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
+    private val assignedRun = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*($NUMBER_RUN)")
     private val runPiece = Regex("[^\\-‐–−|_]+")
     private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
     private val digit = Regex("[0-9０-９]")
@@ -310,7 +313,7 @@ object ProposalBuilder {
                 scan.find(other.text, beside = rows.beside(other, row))?.let { return it }
                 if (scan.namedField) fieldNames += other.id
             }
-            if (fallback == null) fallback = scan.fallback
+            if (fallback == null && !scan.assignedFallback) fallback = scan.fallback
             if (scan.guarded) guarded += line.id
         }
         return rows.correctedValue(labels.filter { it.id !in fieldNames }) { label, other ->
@@ -338,6 +341,13 @@ object ProposalBuilder {
         var fallback: Total? = null
             private set
 
+        /**
+         * [fallback]이 세금·점수 문구를 지운 라벨에서 승인번호 라벨에 콜론으로 배정된 값인지(`合計 (内消費税 ¥100) 承認番号：4,938 JPY`). 스캔 안에서는
+         * 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다([total]).
+         */
+        var assignedFallback = false
+            private set
+
         fun find(
             raw: String,
             afterKeyword: Boolean = false,
@@ -354,6 +364,7 @@ object ProposalBuilder {
             val doubtful = mutableListOf<IntRange>()
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
+            val assigned = assignedRun.findAll(labelled).map { it.groups[1]!!.range.first }.toSet()
             when (beside) {
                 Beside.NUMBER, Beside.MASK -> {
                     leadingRun.find(labelled)?.let { readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful) }
@@ -424,7 +435,10 @@ object ProposalBuilder {
                         from = token.range.last + 1
                         continue
                     }
-                    if (fallback == null) fallback = found
+                    if (fallback == null) {
+                        fallback = found
+                        assignedFallback = doubt.first in assigned && taxes.isNotEmpty()
+                    }
                     guarded = true
                     numberEnd = doubt.last + 1
                     from = token.range.last + 1

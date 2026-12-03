@@ -308,6 +308,8 @@ enum ProposalBuilder {
   static let numberChars = "[0-9０-９A-Za-z*＊●•×,，.]"
   static let numberRun = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]\(numberChars)*+(?:[\\-‐–−|_]\(numberChars)++)*+"
   static let labelledRun = "(\(numberLabel))\(numberGap)(\(numberRun))"
+  /// 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
+  static let assignedRun = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*(\(numberRun))"
   static let leadingRun = "^\(numberGap)(\(numberRun))"
   static let danglingNumber = "(\(numberLabel))\(numberGap)$"
   static let runPiece = "[^\\-‐–−|_]+"
@@ -425,7 +427,7 @@ enum ProposalBuilder {
         if let found = scan.find(other.text, beside: rows.beside(other, row: row)) { return found }
         if scan.namedField { fieldNames.insert(other.id) }
       }
-      if fallback == nil { fallback = scan.fallback }
+      if fallback == nil, !scan.assignedFallback { fallback = scan.fallback }
       if scan.guarded { guarded.insert(line.id) }
     }
     return rows.correctedValue(labels.filter { !fieldNames.contains($0.id) }) { label, other in
@@ -450,6 +452,9 @@ enum ProposalBuilder {
     /// 마지막 `find`에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지.
     private(set) var namedField = false
     private(set) var fallback: Total?
+    /// `fallback`이 세금·점수 문구를 지운 라벨에서 승인번호 라벨에 콜론으로 배정된 값인지(`合計 (内消費税 ¥100) 承認番号：4,938 JPY`).
+    /// 스캔 안에서는 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다(`total`).
+    private(set) var assignedFallback = false
     private var taxes: [String] = []
 
     init(guarded: Bool = false) { self.guarded = guarded }
@@ -486,6 +491,9 @@ enum ProposalBuilder {
       }
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
+      let assigned = Set(
+        ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: labelled, range: whole) ?? [])
+          .map { $0.range(at: 1).location })
       let leading = (try? NSRegularExpression(pattern: leadingRun))
       switch beside {
       case .number, .mask:
@@ -547,7 +555,10 @@ enum ProposalBuilder {
             from = NSMaxRange(token)
             continue
           }
-          if fallback == nil { fallback = found }
+          if fallback == nil {
+            fallback = found
+            assignedFallback = assigned.contains(doubt.location) && !taxes.isEmpty
+          }
           guarded = true
           numberEnd = NSMaxRange(doubt)
           from = NSMaxRange(token)

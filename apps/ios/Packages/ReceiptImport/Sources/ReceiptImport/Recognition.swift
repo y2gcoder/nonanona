@@ -297,10 +297,13 @@ enum ProposalBuilder {
   /// 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다.
   static let numberLabel = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
   static let numberValue = "(?:\(numberLabel))[^0-9０-９]*[0-9０-９]"
-  /// 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이
-  /// 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 라벨로 끝난 상자 바로 오른쪽 상자의 첫 값도 번호다.
+  /// 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 가림의 값 구분자(`-‐–−|_`)로 이은 조각까지
+  /// 한 번호다(`49–38`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)과 천 단위
+  /// 쉼표가 있는 수(`1,200円`)는 번호가 아니다. 가게 정보 번호(`レジ番号`)는 번호 라벨로 보지 않는다.
   static let numberGap = "[^0-9０-９\\p{L}¥￥₩]*"
-  static let numberDigits = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z][0-9０-９A-Za-z*＊●•×\\-]*"
+  static let numberPart = "[0-9０-９A-Za-z*＊●•×]"
+  static let numberDigits =
+    "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]\(numberPart)*(?:[\\-‐–−|_]\(numberPart)+)*(?![,，.][0-9０-９])"
   static let ownedNumber = "(?:\(numberLabel))\(numberGap)(\(numberDigits))"
   static let leadingNumber = "^\(numberGap)(\(numberDigits))"
   static let danglingNumber = "(?:\(numberLabel))\(numberGap)$"
@@ -383,8 +386,9 @@ enum ProposalBuilder {
     for line in labels {
       var scan = LabelScan()
       if let found = scan.find(line.text, afterKeyword: true) { return found }
-      for other in rows.observedRight(of: line) {
-        if let found = scan.find(other.text) { return found }
+      let row = [line] + rows.observedRight(of: line)
+      for other in row.dropFirst() {
+        if let found = scan.find(other.text, numberFirst: rows.isNumberBeside(other, row: row)) { return found }
       }
       if scan.guarded { guarded.insert(line.id) }
     }
@@ -404,11 +408,11 @@ enum ProposalBuilder {
   private struct LabelScan {
     var guarded = false
     private var taxes: [String] = []
-    private var dangling = false
 
     init(guarded: Bool = false) { self.guarded = guarded }
 
-    mutating func find(_ raw: String, afterKeyword: Bool = false) -> Total? {
+    /// `numberFirst`면 상자의 첫 값이 왼쪽 번호 라벨 상자의 번호다(`ProposalRows.isNumberBeside`).
+    mutating func find(_ raw: String, afterKeyword: Bool = false, numberFirst: Bool = false) -> Total? {
       let rawUnits = raw as NSString
       taxes +=
         ((try? NSRegularExpression(pattern: taxOrCount))?
@@ -427,13 +431,14 @@ enum ProposalBuilder {
         (try? NSRegularExpression(pattern: amountToken))?
         .matches(in: text, range: NSRange(location: start, length: units.length - start)) ?? []
       let whole = NSRange(location: 0, length: units.length)
-      var numbers = ((try? NSRegularExpression(pattern: ownedNumber))?.matches(in: text, range: whole) ?? [])
+      let labelled = withoutStore(text)
+      var numbers = ((try? NSRegularExpression(pattern: ownedNumber))?.matches(in: labelled, range: whole) ?? [])
         .map { $0.range(at: 1) }
-      if dangling, let leading = (try? NSRegularExpression(pattern: leadingNumber))?.firstMatch(in: text, range: whole)
+      if numberFirst,
+        let leading = (try? NSRegularExpression(pattern: leadingNumber))?.firstMatch(in: labelled, range: whole)
       {
         numbers.append(leading.range(at: 1))
       }
-      dangling = contains(danglingNumber, text)
       var numberEnd: Int?
       var from = start
       for match in tokens {
@@ -476,6 +481,17 @@ enum ProposalBuilder {
     text.replacingOccurrences(of: taxOrCount, with: " ", options: .regularExpression)
   }
 
+  /// 가게 정보 번호를 같은 길이(UTF-16)의 공백으로 바꾼다. 글자 위치는 그대로다.
+  private static func withoutStore(_ text: String) -> String {
+    let result = NSMutableString(string: text)
+    for match in (try? NSRegularExpression(pattern: storeNumber))?
+      .matches(in: text, range: NSRange(location: 0, length: result.length)) ?? []
+    {
+      result.replaceCharacters(in: match.range, with: String(repeating: " ", count: match.range.length))
+    }
+    return result as String
+  }
+
   private static func skips(_ text: String) -> Bool {
     contains(count, text) || contains(numberLabel, text)
   }
@@ -497,6 +513,22 @@ enum ProposalBuilder {
     private lazy var geometry = ItemRowGeometry.boxes(ocr)
 
     init(ocr: OCRResult) { self.ocr = ocr }
+
+    /// 같은 행에서 좌표상 `value` 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나고(가게 정보 번호는 빼고) 줄 높이 두 배 안으로 붙어 있으며,
+    /// 그 라벨 바로 아래 행에 번호 값이 따로 없을 때만 `value`의 첫 값은 그 라벨의 번호다. OCR 배열 순서는 보지 않는다.
+    func isNumberBeside(_ value: OCRLine, row: [OCRLine]) -> Bool {
+      guard let label = row.filter({ $0.id != value.id && $0.x < value.x }).max(by: { $0.x < $1.x }),
+        ProposalBuilder.contains(danglingNumber, withoutStore(withoutTax(label.text)))
+      else { return false }
+      let gap = (value.x - label.x - label.width) * Double(ocr.pixelWidth)
+      guard gap <= 2 * max(label.height, value.height) * Double(ocr.pixelHeight) else { return false }
+      let mid = label.y + label.height / 2
+      return !lines.contains {
+        let below = $0.y + $0.height / 2 - mid
+        return below > label.height / 2 && below < label.height * 2 && $0.x < label.x + label.width
+          && $0.x + $0.width > label.x && ProposalBuilder.contains(leadingNumber, withoutTax($0.text))
+      }
+    }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {
       let mid = label.y + label.height / 2

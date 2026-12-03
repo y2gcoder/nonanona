@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
 
 /** OCR 한 줄. 좌표는 0~1로 정규화한 왼쪽 위 기준이다. */
 data class OcrLine(
@@ -217,11 +218,14 @@ object ProposalBuilder {
     private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
     /**
-     * 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이
-     * 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 라벨로 끝난 상자 바로 오른쪽 상자의 첫 값도 번호다.
+     * 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 가림의 값 구분자(`-‐–−|_`)로 이은 조각까지
+     * 한 번호다(`49–38`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)과 천 단위
+     * 쉼표가 있는 수(`1,200円`)는 번호가 아니다. 가게 정보 번호(`レジ番号`)는 번호 라벨로 보지 않는다.
      */
     private const val NUMBER_GAP = "[^0-9０-９\\p{L}¥￥₩]*"
-    private const val NUMBER_DIGITS = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z][0-9０-９A-Za-z*＊●•×\\-]*"
+    private const val NUMBER_PART = "[0-9０-９A-Za-z*＊●•×]"
+    private const val NUMBER_DIGITS =
+        "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]$NUMBER_PART*(?:[\\-‐–−|_]$NUMBER_PART+)*(?![,，.][0-9０-９])"
     private val ownedNumber = Regex("(?:$NUMBER)$NUMBER_GAP($NUMBER_DIGITS)")
     private val leadingNumber = Regex("^$NUMBER_GAP($NUMBER_DIGITS)")
     private val danglingNumber = Regex("(?:$NUMBER)$NUMBER_GAP$")
@@ -255,8 +259,9 @@ object ProposalBuilder {
         for (line in labels) {
             val scan = LabelScan()
             scan.find(line.text, afterKeyword = true)?.let { return it }
-            for (other in rows.observedRightOf(line)) {
-                scan.find(other.text)?.let { return it }
+            val row = listOf(line) + rows.observedRightOf(line)
+            for (other in row.drop(1)) {
+                scan.find(other.text, numberFirst = rows.isNumberBeside(other, row))?.let { return it }
             }
             if (scan.guarded) guarded += line.id
         }
@@ -274,18 +279,19 @@ object ProposalBuilder {
         var guarded: Boolean = false,
     ) {
         private val taxes = mutableListOf<String>()
-        private var dangling = false
 
+        /** [numberFirst]면 상자의 첫 값이 왼쪽 번호 라벨 상자의 번호다([ProposalRows.isNumberBeside]). */
         fun find(
             raw: String,
             afterKeyword: Boolean = false,
+            numberFirst: Boolean = false,
         ): Total? {
             taxes += taxOrCount.findAll(raw).map { it.value }
             val text = withoutTax(raw)
             var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
-            val numbers = ownedNumber.findAll(text).map { it.groups[1]!!.range }.toMutableList()
-            if (dangling) leadingNumber.find(text)?.let { numbers += it.groups[1]!!.range }
-            dangling = danglingNumber.containsMatchIn(text)
+            val labelled = withoutStore(text)
+            val numbers = ownedNumber.findAll(labelled).map { it.groups[1]!!.range }.toMutableList()
+            if (numberFirst) leadingNumber.find(labelled)?.let { numbers += it.groups[1]!!.range }
             var numberEnd: Int? = null
             for (m in amountToken.findAll(text, from)) {
                 val token = m.groups[1]!!
@@ -335,17 +341,45 @@ object ProposalBuilder {
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
 
+    /** 가게 정보 번호를 같은 길이의 공백으로 바꾼다. 글자 위치는 그대로다. */
+    private fun withoutStore(text: String) = storeNumber.replace(text) { " ".repeat(it.value.length) }
+
     private fun skips(text: String) = count.containsMatchIn(text) || numberLabel.containsMatchIn(text)
 
     private class ProposalRows(
         ocr: OcrResult,
     ) {
         val lines = ocr.lines
+        private val pixelWidth = ocr.pixelWidth.toDouble()
+        private val pixelHeight = ocr.pixelHeight.toDouble()
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
 
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2
             return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
+        }
+
+        /**
+         * 같은 행에서 좌표상 [value] 바로 왼쪽 상자가 번호 라벨·가림 기호로 끝나고(가게 정보 번호는 빼고) 줄 높이 두 배 안으로 붙어 있으며,
+         * 그 라벨 바로 아래 행에 번호 값이 따로 없을 때만 [value]의 첫 값은 그 라벨의 번호다. OCR 배열 순서는 보지 않는다.
+         */
+        fun isNumberBeside(
+            value: OcrLine,
+            row: List<OcrLine>,
+        ): Boolean {
+            val label = row.filter { it.id != value.id && it.x < value.x }.maxByOrNull { it.x } ?: return false
+            if (!danglingNumber.containsMatchIn(withoutStore(withoutTax(label.text)))) return false
+            val gap = (value.x - label.x - label.width) * pixelWidth
+            if (gap > 2 * max(label.height, value.height) * pixelHeight) return false
+            val mid = label.y + label.height / 2
+            return lines.none {
+                val below = it.y + it.height / 2 - mid
+                below > label.height / 2 &&
+                    below < label.height * 2 &&
+                    it.x < label.x + label.width &&
+                    it.x + it.width > label.x &&
+                    leadingNumber.containsMatchIn(withoutTax(it.text))
+            }
         }
 
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

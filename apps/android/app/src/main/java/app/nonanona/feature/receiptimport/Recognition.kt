@@ -156,9 +156,10 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 total.currency ?: currency(total.text, ocr.lines.map { it.text }),
-                // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`은 남는다.
+                // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`과
+                // 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다.
                 ocr.lines
-                    .firstOrNull { !numberValue.containsMatchIn(it.text) }
+                    .firstOrNull { !numberValue.containsMatchIn(storeNumber.replace(it.text, " ")) }
                     ?.text
                     ?.trim(),
             ),
@@ -196,7 +197,7 @@ object ProposalBuilder {
         return "%04d-%02d-%02d".format(y.toInt(), mo.toInt(), d.toInt())
     }
 
-    /** 합계 금액, 그 금액을 읽은 원문 상자(통화 보완용), 금액 토큰에 붙은 통화 표시. */
+    /** 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시. */
     private data class Total(
         val amount: Long,
         val text: String,
@@ -208,18 +209,27 @@ object ProposalBuilder {
 
     // 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
     private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
-    private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))")
+    private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
 
     /** 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. */
     private const val NUMBER = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
     private val numberLabel = Regex(NUMBER)
     private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
-    /** 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. */
+    /** 가게 정보 번호(ADR-0013, 가림의 가게 정보 예외와 같은 낱말). 승인·카드 번호가 아니다. */
+    private val storeNumber = Regex("(?:レジ|登録|端末|POS)$WS*番号|(?:사업자$WS*(?:등록$WS*)?|등록$WS*|가맹점$WS*)번호")
+
+    /**
+     * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円·원은 글자가 이어지지 않을 때만
+     * (`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
+     * 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
+     */
     private val jpyBefore = Regex("(?:[¥￥]|(?<![A-Za-z0-9])JPY)$WS*$")
-    private val jpyAfter = Regex("^$WS*(?:円|JPY(?![A-Za-z0-9]))")
     private val krwBefore = Regex("(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)$WS*$")
-    private val krwAfter = Regex("^$WS*(?:원|KRW(?![A-Za-z0-9]))")
+    private val jpyAfter = Regex("^$WS*円(?!\\p{L})")
+    private val krwAfter = Regex("^$WS*원(?!\\p{L})")
+    private val codeAfter = Regex("^$WS*(JPY|KRW)(?![A-Za-z0-9])(?!$WS*[0-9])")
+    private val gluedBefore = Regex("[A-Za-z.,]$")
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
@@ -233,41 +243,52 @@ object ProposalBuilder {
         val guarded = mutableSetOf<Int>()
         for (line in labels) {
             val scan = LabelScan()
-            val text = withoutTax(line.text)
-            scan.find(text, totalKeyword.find(text)!!.range.last + 1, line.text)?.let { return it }
+            scan.find(line.text, afterKeyword = true)?.let { return it }
             for (other in rows.observedRightOf(line)) {
-                scan.find(withoutTax(other.text), 0, other.text)?.let { return it }
+                scan.find(other.text)?.let { return it }
             }
             if (scan.guarded) guarded += line.id
         }
         return rows.correctedValue(labels) { label, other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
-            LabelScan(label.id in guarded).find(other.text, 0, other.text)?.copy(needsReview = true)
+            LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
         }
     }
 
-    /** 한 합계 라벨의 후보를 왼쪽부터 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가 붙은 금액만 받는다. */
+    /**
+     * 한 합계 라벨의 후보를 왼쪽부터(라벨 줄, 같은 행 오른쪽 상자 순) 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가
+     * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
+     */
     private class LabelScan(
         var guarded: Boolean = false,
     ) {
+        private val taxes = mutableListOf<String>()
+
         fun find(
-            text: String,
-            start: Int,
-            source: String,
+            raw: String,
+            afterKeyword: Boolean = false,
         ): Total? {
-            var from = start
-            for (m in amountToken.findAll(text, start)) {
+            taxes += taxOrCount.findAll(raw).map { it.value }
+            val text = withoutTax(raw)
+            var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
+            for (m in amountToken.findAll(text, from)) {
                 val token = m.groups[1]!!
                 if (skips(text.substring(from, token.range.first))) guarded = true
                 val before = text.substring(0, token.range.first)
                 val after = text.substring(token.range.last + 1)
-                val jpy = jpyBefore.containsMatchIn(before) || jpyAfter.containsMatchIn(after)
-                val krw = krwBefore.containsMatchIn(before) || krwAfter.containsMatchIn(after)
+                val code =
+                    codeAfter
+                        .find(after)
+                        ?.takeUnless { gluedBefore.containsMatchIn(before) }
+                        ?.groupValues
+                        ?.get(1)
+                val jpy = jpyBefore.containsMatchIn(before) || jpyAfter.containsMatchIn(after) || code == "JPY"
+                val krw = krwBefore.containsMatchIn(before) || krwAfter.containsMatchIn(after) || code == "KRW"
                 if (!guarded || jpy || krw) {
                     val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
                     return Total(
                         amount,
-                        source,
+                        (listOf(raw) + taxes).joinToString(" "),
                         if (jpy == krw) {
                             null
                         } else if (jpy) {

@@ -297,18 +297,26 @@ enum ProposalBuilder {
   /// 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다.
   static let numberLabel = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
   static let numberValue = "(?:\(numberLabel))[^0-9０-９]*[0-9０-９]"
+  /// 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이
+  /// 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 라벨로 끝난 상자 바로 오른쪽 상자의 첫 값도 번호다.
+  static let numberGap = "[^0-9０-９\\p{L}¥￥₩]*"
+  static let numberDigits = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z][0-9０-９A-Za-z*＊●•×\\-]*"
+  static let ownedNumber = "(?:\(numberLabel))\(numberGap)(\(numberDigits))"
+  static let leadingNumber = "^\(numberGap)(\(numberDigits))"
+  static let danglingNumber = "(?:\(numberLabel))\(numberGap)$"
   /// 가게 정보 번호(ADR-0013, 가림의 가게 정보 예외와 같은 낱말). 승인·카드 번호가 아니다.
   static let storeNumber =
     "(?:レジ|登録|端末|POS)\(whitespace)*番号|(?:사업자\(whitespace)*(?:등록\(whitespace)*)?|등록\(whitespace)*|가맹점\(whitespace)*)번호"
-  /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円·원은 글자가 이어지지 않을 때만
-  /// (`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
+  /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
+  /// 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
   /// 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
   static let jpyBefore = "(?:[¥￥]|(?<![A-Za-z0-9])JPY)\(whitespace)*$"
   static let krwBefore = "(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)\(whitespace)*$"
-  static let jpyAfter = "^\(whitespace)*円(?!\\p{L})"
+  static let jpyAfter = "^\(whitespace)*円"
   static let krwAfter = "^\(whitespace)*원(?!\\p{L})"
   static let codeAfter = "^\(whitespace)*(JPY|KRW)(?![A-Za-z0-9])(?!\(whitespace)*[0-9])"
   static let gluedBefore = "[A-Za-z.,]$"
+  static let sharedCode = "^\(whitespace)*(?:JPY|KRW)\(whitespace)*$"
 
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
@@ -396,6 +404,7 @@ enum ProposalBuilder {
   private struct LabelScan {
     var guarded = false
     private var taxes: [String] = []
+    private var dangling = false
 
     init(guarded: Bool = false) { self.guarded = guarded }
 
@@ -417,15 +426,38 @@ enum ProposalBuilder {
       let tokens =
         (try? NSRegularExpression(pattern: amountToken))?
         .matches(in: text, range: NSRange(location: start, length: units.length - start)) ?? []
+      let whole = NSRange(location: 0, length: units.length)
+      var numbers = ((try? NSRegularExpression(pattern: ownedNumber))?.matches(in: text, range: whole) ?? [])
+        .map { $0.range(at: 1) }
+      if dangling, let leading = (try? NSRegularExpression(pattern: leadingNumber))?.firstMatch(in: text, range: whole)
+      {
+        numbers.append(leading.range(at: 1))
+      }
+      dangling = contains(danglingNumber, text)
+      var numberEnd: Int?
       var from = start
       for match in tokens {
         let token = match.range(at: 1)
         if skips(units.substring(with: NSRange(location: from, length: token.location - from))) { guarded = true }
+        if let number = numbers.first(where: { NSLocationInRange(token.location, $0) }) {
+          guarded = true
+          numberEnd = NSMaxRange(number)
+          from = NSMaxRange(token)
+          continue
+        }
         let before = units.substring(to: token.location)
         let after = units.substring(from: NSMaxRange(token))
         let code = contains(gluedBefore, before) ? nil : firstGroup(codeAfter, after)
-        let jpy = contains(jpyBefore, before) || contains(jpyAfter, after) || code == "JPY"
-        let krw = contains(krwBefore, before) || contains(krwAfter, after) || code == "KRW"
+        let jpyBehind = contains(jpyAfter, after) || code == "JPY"
+        let krwBehind = contains(krwAfter, after) || code == "KRW"
+        // 번호와 금액 사이의 통화 코드(`4938 JPY 12,000원`)는 금액 뒤에 표시가 없을 때만 그 금액의 표시다.
+        let front =
+          jpyBehind == krwBehind
+          || numberEnd.map {
+            !contains(sharedCode, units.substring(with: NSRange(location: $0, length: token.location - $0)))
+          } ?? true
+        let jpy = jpyBehind || (front && contains(jpyBefore, before))
+        let krw = krwBehind || (front && contains(krwBefore, before))
         if !guarded || jpy || krw {
           guard let amount = Int(units.substring(with: token).filter { $0.isASCII && $0.isNumber }) else { return nil }
           return Total(
@@ -433,6 +465,7 @@ enum ProposalBuilder {
             currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
         }
         from = NSMaxRange(token)
+        numberEnd = nil
       }
       if skips(units.substring(from: from)) { guarded = true }
       return nil

@@ -216,20 +216,31 @@ object ProposalBuilder {
     private val numberLabel = Regex(NUMBER)
     private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
+    /**
+     * 번호 라벨·가림 기호에 딸린 번호 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`, `4938-1234`). 뒤에 통화 표시가 붙어도 가격이
+     * 아니다. 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 라벨로 끝난 상자 바로 오른쪽 상자의 첫 값도 번호다.
+     */
+    private const val NUMBER_GAP = "[^0-9０-９\\p{L}¥￥₩]*"
+    private const val NUMBER_DIGITS = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z][0-9０-９A-Za-z*＊●•×\\-]*"
+    private val ownedNumber = Regex("(?:$NUMBER)$NUMBER_GAP($NUMBER_DIGITS)")
+    private val leadingNumber = Regex("^$NUMBER_GAP($NUMBER_DIGITS)")
+    private val danglingNumber = Regex("(?:$NUMBER)$NUMBER_GAP$")
+
     /** 가게 정보 번호(ADR-0013, 가림의 가게 정보 예외와 같은 낱말). 승인·카드 번호가 아니다. */
     private val storeNumber = Regex("(?:レジ|登録|端末|POS)$WS*番号|(?:사업자$WS*(?:등록$WS*)?|등록$WS*|가맹점$WS*)번호")
 
     /**
-     * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円·원은 글자가 이어지지 않을 때만
-     * (`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
+     * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
+     * 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
      * 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
      */
     private val jpyBefore = Regex("(?:[¥￥]|(?<![A-Za-z0-9])JPY)$WS*$")
     private val krwBefore = Regex("(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)$WS*$")
-    private val jpyAfter = Regex("^$WS*円(?!\\p{L})")
+    private val jpyAfter = Regex("^$WS*円")
     private val krwAfter = Regex("^$WS*원(?!\\p{L})")
     private val codeAfter = Regex("^$WS*(JPY|KRW)(?![A-Za-z0-9])(?!$WS*[0-9])")
     private val gluedBefore = Regex("[A-Za-z.,]$")
+    private val sharedCode = Regex("$WS*(?:JPY|KRW)$WS*")
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
@@ -263,6 +274,7 @@ object ProposalBuilder {
         var guarded: Boolean = false,
     ) {
         private val taxes = mutableListOf<String>()
+        private var dangling = false
 
         fun find(
             raw: String,
@@ -271,9 +283,20 @@ object ProposalBuilder {
             taxes += taxOrCount.findAll(raw).map { it.value }
             val text = withoutTax(raw)
             var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
+            val numbers = ownedNumber.findAll(text).map { it.groups[1]!!.range }.toMutableList()
+            if (dangling) leadingNumber.find(text)?.let { numbers += it.groups[1]!!.range }
+            dangling = danglingNumber.containsMatchIn(text)
+            var numberEnd: Int? = null
             for (m in amountToken.findAll(text, from)) {
                 val token = m.groups[1]!!
                 if (skips(text.substring(from, token.range.first))) guarded = true
+                val number = numbers.firstOrNull { token.range.first in it }
+                if (number != null) {
+                    guarded = true
+                    numberEnd = number.last + 1
+                    from = token.range.last + 1
+                    continue
+                }
                 val before = text.substring(0, token.range.first)
                 val after = text.substring(token.range.last + 1)
                 val code =
@@ -282,8 +305,12 @@ object ProposalBuilder {
                         ?.takeUnless { gluedBefore.containsMatchIn(before) }
                         ?.groupValues
                         ?.get(1)
-                val jpy = jpyBefore.containsMatchIn(before) || jpyAfter.containsMatchIn(after) || code == "JPY"
-                val krw = krwBefore.containsMatchIn(before) || krwAfter.containsMatchIn(after) || code == "KRW"
+                val jpyBehind = jpyAfter.containsMatchIn(after) || code == "JPY"
+                val krwBehind = krwAfter.containsMatchIn(after) || code == "KRW"
+                // 번호와 금액 사이의 통화 코드(`4938 JPY 12,000원`)는 금액 뒤에 표시가 없을 때만 그 금액의 표시다.
+                val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
+                val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
+                val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
                 if (!guarded || jpy || krw) {
                     val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
                     return Total(
@@ -299,6 +326,7 @@ object ProposalBuilder {
                     )
                 }
                 from = token.range.last + 1
+                numberEnd = null
             }
             if (skips(text.substring(from))) guarded = true
             return null

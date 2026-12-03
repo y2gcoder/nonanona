@@ -318,9 +318,12 @@ enum ProposalBuilder {
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
   /// 쉼표 수도 번호다.
   fileprivate enum Beside { case none, number, mask, doubt }
-  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1). 그 뒤의 금액은 합계가 아닌 별도 필드이고, 그 범위는 다음
-  /// 합계·결제 라벨(`totalKeyword`) 앞에서 끝난다.
+  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1)와 합계·결제 라벨(`totalKeyword`). 받은 돈·환산액 문구 뒤의
+  /// 금액은 합계가 아닌 별도 필드다(`Field`).
   static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:\(totalKeyword))"
+  /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`이고, `read` 뒤에 오는 합계·결제 라벨에서 끝난다.
+  /// `open` 동안의 합계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를 끝내지 않는다.
+  fileprivate enum Field { case none, open, read }
   /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
   /// 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
   /// 때만(`4938 JPY 1,200`의 JPY는 1,200의 것이다) 이 토큰의 표시다.
@@ -391,22 +394,25 @@ enum ProposalBuilder {
 
   /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
   /// 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다(`LabelScan`). 번호인지 가격인지 모호한 값은 모든 합계
-  /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것).
+  /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자
+  /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다.
   private static func total(_ rows: ProposalRows) -> Total? {
     let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     var guarded: Set<Int> = []
+    var fieldNames: Set<Int> = []
     var fallback: Total?
-    for line in labels {
+    for line in labels where !fieldNames.contains(line.id) {
       var scan = LabelScan()
       if let found = scan.find(line.text, afterKeyword: true) { return found }
       let row = [line] + rows.observedRight(of: line)
       for other in row.dropFirst() {
         if let found = scan.find(other.text, beside: rows.beside(other, row: row)) { return found }
+        if scan.namedField { fieldNames.insert(other.id) }
       }
       if fallback == nil { fallback = scan.fallback }
       if scan.guarded { guarded.insert(line.id) }
     }
-    return rows.correctedValue(labels) { label, other in
+    return rows.correctedValue(labels.filter { !fieldNames.contains($0.id) }) { label, other in
       guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)), isoDate(other.text) == nil
       else { return nil }
       var scan = LabelScan(guarded: guarded.contains(label.id))
@@ -420,16 +426,19 @@ enum ProposalBuilder {
   /// 표시가 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과
   /// 같다).
   /// 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 `fallback`에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
-  /// 밀어내지만, 받은 돈·환산액 문구 뒤의 금액(`fieldBoundary`)은 다음 합계·결제 라벨 전까지 별도 필드라 밀어내지 않는다.
+  /// 밀어내지만, 받은 돈·환산액 필드(`Field`)의 금액은 밀어내지 않는다.
   private struct LabelScan {
     var guarded = false
-    private var separate = false
+    private var field = Field.none
+    /// 마지막 `find`에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지.
+    private(set) var namedField = false
     private(set) var fallback: Total?
     private var taxes: [String] = []
 
     init(guarded: Bool = false) { self.guarded = guarded }
 
     mutating func find(_ raw: String, afterKeyword: Bool = false, beside: Beside = .none) -> Total? {
+      namedField = false
       let rawUnits = raw as NSString
       taxes +=
         ((try? NSRegularExpression(pattern: taxOrCount))?
@@ -478,7 +487,9 @@ enum ProposalBuilder {
         let token = match.range(at: 1)
         let gap = units.substring(with: NSRange(location: from, length: token.location - from))
         if skips(gap) { guarded = true }
-        separate = inSeparateField(gap)
+        enterField(gap)
+        let inField = field != .none
+        if inField { field = .read }
         if let number = numbers.first(where: { NSLocationInRange(token.location, $0) }) {
           guarded = true
           numberEnd = NSMaxRange(number)
@@ -512,7 +523,7 @@ enum ProposalBuilder {
           let found = Total(
             amount: amount, text: ([raw] + taxes).joined(separator: " "),
             currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
-          if doubt == nil, fallback == nil || !separate { return found }
+          if doubt == nil, fallback == nil || !inField { return found }
           guard let doubt else {
             from = NSMaxRange(token)
             continue
@@ -527,17 +538,24 @@ enum ProposalBuilder {
         numberEnd = nil
       }
       if skips(units.substring(from: from)) { guarded = true }
-      separate = inSeparateField(units.substring(from: from))
+      enterField(units.substring(from: from))
       return nil
     }
 
-    /// `text`를 지난 뒤 받은 돈·환산액 범위 안인지. `text`의 마지막 경계 문구가 정한다.
-    private func inSeparateField(_ text: String) -> Bool {
-      guard
-        let last = (try? NSRegularExpression(pattern: fieldBoundary, options: .caseInsensitive))?
-          .matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).last
-      else { return separate }
-      return last.range(at: 1).location != NSNotFound
+    /// `text`의 받은 돈·환산액 문구와 합계·결제 라벨을 차례로 지나며 `field`를 바꾼다.
+    private mutating func enterField(_ text: String) {
+      let matches =
+        (try? NSRegularExpression(pattern: fieldBoundary, options: .caseInsensitive))?
+        .matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) ?? []
+      for match in matches {
+        if match.range(at: 1).location != NSNotFound {
+          field = .open
+        } else if field == .read {
+          field = .none
+        } else if field == .open {
+          namedField = true
+        }
+      }
     }
   }
 

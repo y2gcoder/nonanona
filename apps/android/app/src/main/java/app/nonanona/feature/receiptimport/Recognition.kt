@@ -241,10 +241,16 @@ object ProposalBuilder {
     private enum class Beside { NONE, NUMBER, MASK, DOUBT }
 
     /**
-     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1). 그 뒤의 금액은 합계가 아닌 별도 필드이고, 그 범위는 다음 합계·결제
-     * 라벨([TOTAL]) 앞에서 끝난다.
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1)와 합계·결제 라벨([TOTAL]). 받은 돈·환산액 문구 뒤의 금액은 합계가
+     * 아닌 별도 필드다([Field]).
      */
     private val fieldBoundary = Regex("(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:$TOTAL)", RegexOption.IGNORE_CASE)
+
+    /**
+     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]이고, [READ] 뒤에 오는 합계·결제 라벨에서 끝난다. [OPEN]
+     * 동안의 합계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를 끝내지 않는다.
+     */
+    private enum class Field { NONE, OPEN, READ }
 
     /**
      * 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
@@ -265,23 +271,27 @@ object ProposalBuilder {
     /**
      * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
      * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]). 번호인지 가격인지 모호한 값은 모든 합계 라벨과
-     * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것).
+     * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자(`원화 환산 | 합계 ₩4,300`의
+     * 오른쪽)는 따로 합계 라벨로 보지 않는다.
      */
     private fun total(rows: ProposalRows): Total? {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         val guarded = mutableSetOf<Int>()
+        val fieldNames = mutableSetOf<Int>()
         var fallback: Total? = null
         for (line in labels) {
+            if (line.id in fieldNames) continue
             val scan = LabelScan()
             scan.find(line.text, afterKeyword = true)?.let { return it }
             val row = listOf(line) + rows.observedRightOf(line)
             for (other in row.drop(1)) {
                 scan.find(other.text, beside = rows.beside(other, row))?.let { return it }
+                if (scan.namedField) fieldNames += other.id
             }
             if (fallback == null) fallback = scan.fallback
             if (scan.guarded) guarded += line.id
         }
-        return rows.correctedValue(labels) { label, other ->
+        return rows.correctedValue(labels.filter { it.id !in fieldNames }) { label, other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
             LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
         } ?: fallback
@@ -291,13 +301,17 @@ object ProposalBuilder {
      * 한 합계 라벨의 후보를 왼쪽부터(라벨 줄, 같은 행 오른쪽 상자 순) 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가
      * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
      * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
-     * 밀어내지만, 받은 돈·환산액 문구 뒤의 금액([fieldBoundary])은 다음 합계·결제 라벨 전까지 별도 필드라 밀어내지 않는다.
+     * 밀어내지만, 받은 돈·환산액 필드([Field])의 금액은 밀어내지 않는다.
      */
     private class LabelScan(
         var guarded: Boolean = false,
     ) {
         private val taxes = mutableListOf<String>()
-        private var separate = false
+        private var field = Field.NONE
+
+        /** 마지막 [find]에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지. */
+        var namedField = false
+            private set
         var fallback: Total? = null
             private set
 
@@ -306,6 +320,7 @@ object ProposalBuilder {
             afterKeyword: Boolean = false,
             beside: Beside = Beside.NONE,
         ): Total? {
+            namedField = false
             taxes += taxOrCount.findAll(raw).map { it.value }
             val text = withoutTax(raw)
             var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
@@ -335,7 +350,9 @@ object ProposalBuilder {
                 val token = m.groups[1]!!
                 val gap = text.substring(from, token.range.first)
                 if (skips(gap)) guarded = true
-                separate = inSeparateField(gap)
+                enterField(gap)
+                val inField = field != Field.NONE
+                if (inField) field = Field.READ
                 val number = numbers.firstOrNull { token.range.first in it }
                 if (number != null) {
                     guarded = true
@@ -377,7 +394,7 @@ object ProposalBuilder {
                                 "KRW"
                             },
                         )
-                    if (doubt == null && (fallback == null || !separate)) return found
+                    if (doubt == null && (fallback == null || !inField)) return found
                     if (doubt == null) {
                         from = token.range.last + 1
                         continue
@@ -392,13 +409,22 @@ object ProposalBuilder {
                 numberEnd = null
             }
             if (skips(text.substring(from))) guarded = true
-            separate = inSeparateField(text.substring(from))
+            enterField(text.substring(from))
             return null
         }
 
-        /** [text]를 지난 뒤 받은 돈·환산액 범위 안인지. [text]의 마지막 경계 문구가 정한다. */
-        private fun inSeparateField(text: String): Boolean =
-            fieldBoundary.findAll(text).lastOrNull()?.let { it.groups[1] != null } ?: separate
+        /** [text]의 받은 돈·환산액 문구와 합계·결제 라벨을 차례로 지나며 [field]를 바꾼다. */
+        private fun enterField(text: String) {
+            for (m in fieldBoundary.findAll(text)) {
+                field =
+                    when {
+                        m.groups[1] != null -> Field.OPEN
+                        field == Field.READ -> Field.NONE
+                        field == Field.OPEN -> Field.OPEN.also { namedField = true }
+                        else -> field
+                    }
+            }
+        }
     }
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")

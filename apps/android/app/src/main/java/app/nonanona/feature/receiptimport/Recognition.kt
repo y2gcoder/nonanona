@@ -238,6 +238,7 @@ object ProposalBuilder {
     /** 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
     private val assignedRun = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*($NUMBER_RUN)")
     private val assignedLabel = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*$")
+    private val assignedValue = Regex("^$WS*($NUMBER_RUN)")
     private val runPiece = Regex("[^\\-‐–−|_]+")
     private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
     private val digit = Regex("[0-9０-９]")
@@ -380,7 +381,14 @@ object ProposalBuilder {
                 Beside.NUMBER, Beside.MASK, Beside.ASSIGNED -> {
                     leadingRun.find(labelled)?.let {
                         readRun(it.groups[1]!!, beside == Beside.MASK, numbers, doubtful)
-                        if (beside == Beside.ASSIGNED && raw.startsWith(it.value)) assigned += it.groups[1]!!.range.first
+                        if (beside == Beside.ASSIGNED && assignedValue
+                                .find(raw)
+                                ?.groups
+                                ?.get(1)
+                                ?.range == it.groups[1]!!.range
+                        ) {
+                            assigned += it.groups[1]!!.range.first
+                        }
                     }
                 }
 
@@ -540,7 +548,7 @@ object ProposalBuilder {
          * 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호([Beside.NUMBER])다. 멀리
          * 떨어졌거나, 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다([Beside.DOUBT]). 번호이고 라벨이
          * 가림 기호면 [Beside.MASK]다. 번호이고 라벨 상자가 원문에서 승인번호 라벨과 콜론으로 끝나면 [Beside.ASSIGNED]다.
-         * 값 상자도 원문이 공백 뒤 곧바로 그 값으로 시작해야 콜론 배정이다([LabelScan.find]).
+         * 값 상자도 원문에서 값 앞이 공백뿐이어야 콜론 배정이다([LabelScan.find]). `/ 12,000円`처럼 구분자가 앞서면 아니다.
          * 숫자 없는 아래 행 문구(`VISA`)는 근거가 아니다.
          */
         fun beside(

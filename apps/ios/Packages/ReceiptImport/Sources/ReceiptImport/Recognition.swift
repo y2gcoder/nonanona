@@ -311,6 +311,7 @@ enum ProposalBuilder {
   /// 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
   static let assignedRun = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*(\(numberRun))"
   static let assignedLabel = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*$"
+  static let assignedValue = "^\(whitespace)*(\(numberRun))"
   static let leadingRun = "^\(numberGap)(\(numberRun))"
   static let danglingNumber = "(\(numberLabel))\(numberGap)$"
   static let runPiece = "[^\\-‐–−|_]+"
@@ -504,7 +505,11 @@ enum ProposalBuilder {
       case .number, .mask, .assigned:
         if let run = leading?.firstMatch(in: labelled, range: whole) {
           readRun(run.range(at: 1), in: labelled, masked: beside == .mask, numbers: &numbers, doubtful: &doubtful)
-          if beside == .assigned, raw.hasPrefix((labelled as NSString).substring(with: run.range)) {
+          if beside == .assigned,
+            (try? NSRegularExpression(pattern: assignedValue))?
+              .firstMatch(in: raw, range: NSRange(location: 0, length: rawUnits.length))?.range(at: 1)
+              == run.range(at: 1)
+          {
             assigned.insert(run.range(at: 1).location)
           }
         }
@@ -670,7 +675,8 @@ enum ProposalBuilder {
     /// 보지 않는다. 줄 높이 두 배 안으로 붙어 있고 그 라벨 바로 아래 행에 숫자가 든 값이 따로 없으면 번호(`.number`)다. 멀리 떨어졌거나,
     /// 아래 행에 숫자가 든 값(`4938`, `AB12`)이 있거나, 가게 정보 번호 라벨(`レジ番号`)이면 모호하다(`.doubt`). 숫자 없는 아래 행
     /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다. 번호이고 라벨 상자가 원문에서 승인번호
-    /// 라벨과 콜론으로 끝나면 `.assigned`다. 값 상자도 원문이 공백 뒤 곧바로 그 값으로 시작해야 콜론 배정이다(`LabelScan.find`).
+    /// 라벨과 콜론으로 끝나면 `.assigned`다. 값 상자도 원문에서 값 앞이 공백뿐이어야
+    /// 콜론 배정이다(`LabelScan.find`). `/ 12,000円`처럼 구분자가 앞서면 아니다.
     func beside(_ value: OCRLine, row: [OCRLine]) -> Beside {
       guard let label = row.filter({ $0.id != value.id && $0.x < value.x }).max(by: { $0.x < $1.x }) else {
         return .none

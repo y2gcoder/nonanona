@@ -281,8 +281,11 @@ enum ProposalBuilder {
   static let sensitivePattern =
     #"TEL|電話|カード|card|会員|承認|予約\s*(?:番号|ID|コード|No)|reservation|booking|PIN|\d{2,4}-\d{2,4}-\d{3,4}"#
   static let datePattern = #"(\d{4})\s*[-/.年년]\s*(\d{1,2})\s*[-/.月월]\s*(\d{1,2})"#
-  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다.
-  static let totalKeyword = #"合計|お会計|支払額|決済金額|total|합계|결제\s*금액|총\s*금액"#
+  /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다. 일반 집계 낱말(`aggregateKeyword`)과 결제·청구
+  /// 라벨(`paymentKeyword`)로 나눈다.
+  static let aggregateKeyword = #"合計|total|합계|총\s*금액"#
+  static let paymentKeyword = #"お会計|支払額|決済金額|결제\s*금액"#
+  static let totalKeyword = "\(aggregateKeyword)|\(paymentKeyword)"
   static let subtotalKeyword = "小計|소계"
   /// 세금·점수 문구의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 다르다(ADR-0013).
   static let whitespace = #"[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"#
@@ -318,11 +321,12 @@ enum ProposalBuilder {
   /// 같은 행 오른쪽 상자의 첫 값과 좌표상 바로 왼쪽 상자의 관계(`ProposalRows.beside`). `mask`는 가림 기호 상자 옆이라 `number`와 같고
   /// 쉼표 수도 번호다.
   fileprivate enum Beside { case none, number, mask, doubt }
-  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1)와 합계·결제 라벨(`totalKeyword`). 받은 돈·환산액 문구 뒤의
-  /// 금액은 합계가 아닌 별도 필드다(`Field`).
-  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:\(totalKeyword))"
-  /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`이고, `read` 뒤에 오는 합계·결제 라벨에서 끝난다.
-  /// `open` 동안의 합계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를 끝내지 않는다.
+  /// 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1), 결제·청구 라벨(그룹 2), 일반 집계 낱말. 받은 돈·환산액
+  /// 문구 뒤의 금액은 합계가 아닌 별도 필드다(`Field`).
+  static let fieldBoundary = "(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(\(paymentKeyword))|(?:\(aggregateKeyword))"
+  /// 받은 돈·환산액 필드의 수명. 문구를 지나면 `open`, 그 필드의 금액을 읽으면 `read`다. 결제·청구 라벨(`支払額`)은 언제나, 일반 집계
+  /// 낱말은 `read` 뒤에서만 필드를 끝낸다. `open` 동안의 일반 집계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는
+  /// 필드를 끝내지 않는다.
   fileprivate enum Field { case none, open, read }
   /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. 뒤의 円은 항상(`500円税込`), 원은 글자가
   /// 이어지지 않을 때만(`원화`의 원은 아니다), 뒤의 통화 코드는 토큰이 영숫자 코드 안이 아니고(`2480KRW`, `AB4938KRW`는 아니다) 코드 뒤에 금액이 오지 않을
@@ -550,7 +554,7 @@ enum ProposalBuilder {
       for match in matches {
         if match.range(at: 1).location != NSNotFound {
           field = .open
-        } else if field == .read {
+        } else if match.range(at: 2).location != NSNotFound || field == .read {
           field = .none
         } else if field == .open {
           namedField = true

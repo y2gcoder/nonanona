@@ -121,8 +121,13 @@ fun interface ReceiptRecognizer {
 object ProposalBuilder {
     private val datePattern = Regex("(\\d{4})\\s*[-/.年년]\\s*(\\d{1,2})\\s*[-/.月월]\\s*(\\d{1,2})")
 
-    /** 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). */
-    private const val TOTAL = "合計|お会計|支払額|決済金額|total|합계|결제\\s*금액|총\\s*금액"
+    /**
+     * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])과 결제·청구
+     * 라벨([PAYMENT])로 나눈다.
+     */
+    private const val AGGREGATE = "合計|total|합계|총\\s*금액"
+    private const val PAYMENT = "お会計|支払額|決済金額|결제\\s*금액"
+    private const val TOTAL = "$AGGREGATE|$PAYMENT"
 
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
@@ -241,14 +246,16 @@ object ProposalBuilder {
     private enum class Beside { NONE, NUMBER, MASK, DOUBT }
 
     /**
-     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1)와 합계·결제 라벨([TOTAL]). 받은 돈·환산액 문구 뒤의 금액은 합계가
-     * 아닌 별도 필드다([Field]).
+     * 받은 돈·거스름돈(품목 읽기의 결제 줄 낱말과 같다)과 환산액 문구(그룹 1), 결제·청구 라벨(그룹 2), 일반 집계 낱말. 받은 돈·환산액 문구 뒤의
+     * 금액은 합계가 아닌 별도 필드다([Field]).
      */
-    private val fieldBoundary = Regex("(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|(?:$TOTAL)", RegexOption.IGNORE_CASE)
+    private val fieldBoundary =
+        Regex("(お預り|お預かり|預り|お釣|釣銭|おつり|환산|換算)|($PAYMENT)|(?:$AGGREGATE)", RegexOption.IGNORE_CASE)
 
     /**
-     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]이고, [READ] 뒤에 오는 합계·결제 라벨에서 끝난다. [OPEN]
-     * 동안의 합계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를 끝내지 않는다.
+     * 받은 돈·환산액 필드의 수명. 문구를 지나면 [OPEN], 그 필드의 금액을 읽으면 [READ]다. 결제·청구 라벨(`支払額`)은 언제나, 일반 집계 낱말은
+     * [READ] 뒤에서만 필드를 끝낸다. [OPEN] 동안의 일반 집계 낱말(`원화 환산 합계`, `お預り合計`)은 필드 이름의 일부다. 상자 경계는 필드를
+     * 끝내지 않는다.
      */
     private enum class Field { NONE, OPEN, READ }
 
@@ -419,7 +426,7 @@ object ProposalBuilder {
                 field =
                     when {
                         m.groups[1] != null -> Field.OPEN
-                        field == Field.READ -> Field.NONE
+                        m.groups[2] != null || field == Field.READ -> Field.NONE
                         field == Field.OPEN -> Field.OPEN.also { namedField = true }
                         else -> field
                     }

@@ -291,26 +291,27 @@ enum ProposalBuilder {
   static let taxOrCount =
     "(?:税額\(whitespace)*合計|内\(whitespace)*消費税等?(?:\(whitespace)*合計)?|合計\(whitespace)*税抜|合計\(whitespace)*点数)"
     + "[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?"
-  /// 숫자 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(2点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
-  static let count = "[0-9][0-9,，.]*点(?!\\p{L})"
+  /// 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
+  static let count = "[0-9０-９][0-9０-９,，.]*点(?!\\p{L})"
   static let amountToken = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))"
-  /// 라벨과 수 사이의 번호 라벨(`承認番号`·`カード番号`)이나 가린 숫자(`****`). 그 뒤의 수는 번호일 수 있다.
-  static let numberLabel = "承認|番号|[*＊]{2,}"
-  static let labeledNumber = "(?:\(totalKeyword))((?:[^0-9]|\(count))*?)\(amountToken)"
-  /// 점수나 번호 라벨을 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다.
-  static let yenBefore = "[¥￥]\(whitespace)*$"
-  static let yenAfter = "^\(whitespace)*円"
+  /// 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다.
+  static let numberLabel = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
+  static let numberValue = "(?:\(numberLabel))[^0-9０-９]*[0-9０-９]"
+  /// 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다.
+  static let jpyBefore = "(?:[¥￥]|(?<![A-Za-z0-9])JPY)\(whitespace)*$"
+  static let jpyAfter = "^\(whitespace)*(?:円|JPY(?![A-Za-z0-9]))"
+  static let krwBefore = "(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)\(whitespace)*$"
+  static let krwAfter = "^\(whitespace)*(?:원|KRW(?![A-Za-z0-9]))"
 
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
     let rows = ProposalRows(ocr: ocr)
     guard let total = total(rows) else { throw .missingTotal }
     guard let date = date(rows) else { throw .missingDate }
+    // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`은 남는다.
+    let merchant = ocr.lines.first { !contains(numberValue, $0.text) }?.text.trimmingCharacters(in: .whitespaces)
     let masks = SensitiveLines(ocr)
-    // 숫자가 있는 가림 후보 줄(`承認番号 4938`)은 가게명으로 내보내지 않는다. 숫자 없는 상호(`カード館`)는 가림 후보여도 남긴다.
-    let merchant = ocr.lines.first { !(masks.ids.contains($0.id) && contains("[0-9０-９]", $0.text)) }?.text
-      .trimmingCharacters(in: .whitespaces)
-    let currency = currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
+    let currency = total.currency ?? currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
       ocr: ocr,
       fields: AllowedReceiptFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
@@ -331,7 +332,7 @@ enum ProposalBuilder {
       let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
       if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
-    return rows.correctedValue(labels) { isoDate($0.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
+    return rows.correctedValue(labels) { isoDate($1.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
   }
 
   static func isoDate(_ raw: String) -> String? {
@@ -345,53 +346,69 @@ enum ProposalBuilder {
     return String(format: "%04d-%02d-%02d", parts[0], parts[1], parts[2])
   }
 
-  /// 합계 금액과 그 금액을 읽은 글자(통화 판정용).
+  /// 합계 금액, 그 금액을 읽은 원문 상자(통화 보완용), 금액 토큰에 붙은 통화 표시.
   private struct Total {
     let amount: Int
     let text: String
+    let currency: String?
     var needsReview = false
   }
 
   // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
   private static let amountBox = #"^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$"#
 
-  /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액. 세금·점수 문구는 지우고 읽고, 통화는 지우기 전 줄로 판정한다(`合計 1,100
-  /// (内消費税 ¥100)`의 ¥). 라벨 뒤나 오른쪽 상자의 금액 앞에서 점수나 번호 라벨을 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
+  /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
+  /// 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다(`LabelScan`).
   private static func total(_ rows: ProposalRows) -> Total? {
     let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
-    var counted: Set<Int> = []
+    var guarded: Set<Int> = []
     for line in labels {
+      var scan = LabelScan()
       let text = withoutTax(line.text)
-      if let inline = firstMatch(labeledNumber, in: text) {
-        // 라벨과 금액 사이에서 실제로 건너뛴 점수만 본다(`合計 500 ポイント 5点`은 main처럼 500이다).
-        let skipped = skips((text as NSString).substring(with: inline.range(at: 1)))
-        if let value = amount(text, inline.range(at: 2), afterCount: skipped) {
-          return Total(amount: value, text: line.text)
-        }
-        if skipped { counted.insert(line.id) }
-      } else if let keyword = text.range(of: totalKeyword, options: [.regularExpression, .caseInsensitive]),
-        skips(String(text[keyword.upperBound...]))
-      {
-        counted.insert(line.id)
+      guard let keyword = text.range(of: totalKeyword, options: [.regularExpression, .caseInsensitive]) else {
+        continue
       }
+      if let found = scan.find(text, from: NSMaxRange(NSRange(keyword, in: text)), source: line.text) { return found }
       for other in rows.observedRight(of: line) {
-        // 상자 안에서도 금액 앞만 본다(`1,200 点数 2点`의 점수는 금액 뒤라 1,200을 지우지 않는다).
-        let token = firstMatch(amountToken, in: other.text)
-        if skips(token.map { (other.text as NSString).substring(to: $0.range.location) } ?? other.text) {
-          counted.insert(line.id)
-        }
-        if let token, let value = amount(other.text, token.range(at: 1), afterCount: counted.contains(line.id)) {
-          return Total(amount: value, text: other.text)
-        }
+        if let found = scan.find(withoutTax(other.text), from: 0, source: other.text) { return found }
       }
+      if scan.guarded { guarded.insert(line.id) }
     }
-    let afterCount = labels.contains { counted.contains($0.id) }
-    return rows.correctedValue(labels) { other in
-      guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-        isoDate(other.text) == nil, let token = firstMatch(amountToken, in: other.text),
-        let amount = amount(other.text, token.range(at: 1), afterCount: afterCount)
+    return rows.correctedValue(labels) { label, other in
+      guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)), isoDate(other.text) == nil
       else { return nil }
-      return Total(amount: amount, text: other.text, needsReview: true)
+      var scan = LabelScan(guarded: guarded.contains(label.id))
+      var found = scan.find(other.text, from: 0, source: other.text)
+      found?.needsReview = true
+      return found
+    }
+  }
+
+  /// 한 합계 라벨의 후보를 왼쪽부터 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가 붙은 금액만 받는다.
+  private struct LabelScan {
+    var guarded = false
+
+    mutating func find(_ text: String, from start: Int, source: String) -> Total? {
+      let units = text as NSString
+      let tokens =
+        (try? NSRegularExpression(pattern: amountToken))?
+        .matches(in: text, range: NSRange(location: start, length: units.length - start)) ?? []
+      var from = start
+      for match in tokens {
+        let token = match.range(at: 1)
+        if skips(units.substring(with: NSRange(location: from, length: token.location - from))) { guarded = true }
+        let before = units.substring(to: token.location)
+        let after = units.substring(from: NSMaxRange(token))
+        let jpy = contains(jpyBefore, before) || contains(jpyAfter, after)
+        let krw = contains(krwBefore, before) || contains(krwAfter, after)
+        if !guarded || jpy || krw {
+          guard let amount = Int(units.substring(with: token).filter { $0.isASCII && $0.isNumber }) else { return nil }
+          return Total(amount: amount, text: source, currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
+        }
+        from = NSMaxRange(token)
+      }
+      if skips(units.substring(from: from)) { guarded = true }
+      return nil
     }
   }
 
@@ -403,21 +420,8 @@ enum ProposalBuilder {
     contains(count, text) || contains(numberLabel, text)
   }
 
-  private static func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
-    try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
-      .firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
-  }
-
   private static func contains(_ pattern: String, _ text: String) -> Bool {
     text.range(of: pattern, options: .regularExpression) != nil
-  }
-
-  private static func amount(_ text: String, _ token: NSRange, afterCount: Bool) -> Int? {
-    let units = text as NSString
-    let yen =
-      contains(yenBefore, units.substring(to: token.location))
-      || contains(yenAfter, units.substring(from: NSMaxRange(token)))
-    return afterCount && !yen ? nil : Int(units.substring(with: token).filter { $0.isASCII && $0.isNumber })
   }
 
   private final class ProposalRows {
@@ -435,7 +439,7 @@ enum ProposalBuilder {
     }
 
     // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.
-    func correctedValue<T>(_ labels: [OCRLine], value: (OCRLine) -> T?) -> T? {
+    func correctedValue<T>(_ labels: [OCRLine], value: (OCRLine, OCRLine) -> T?) -> T? {
       guard !labels.isEmpty else { return nil }
       let (boxes, correction) = geometry
       guard correction != nil else { return nil }
@@ -444,7 +448,7 @@ enum ProposalBuilder {
         let values = boxes.compactMap { other -> T? in
           guard other.line.x > line.x, other.distance(to: label) < 0.5, !other.disagreesWithDirection(of: label)
           else { return nil }
-          return value(other.line)
+          return value(line, other.line)
         }
         if values.count == 1 { return values.first }
       }

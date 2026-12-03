@@ -155,10 +155,10 @@ object ProposalBuilder {
             AllowedReceiptFields(
                 date,
                 total.amount,
-                currency(total.text, ocr.lines.map { it.text }),
-                // 숫자가 있는 가림 후보 줄(`承認番号 4938`)은 가게명으로 내보내지 않는다. 숫자 없는 상호(`カード館`)는 가림 후보여도 남긴다.
+                total.currency ?: currency(total.text, ocr.lines.map { it.text }),
+                // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`은 남는다.
                 ocr.lines
-                    .firstOrNull { !(it.id in selection.lineIds && digit.containsMatchIn(it.text)) }
+                    .firstOrNull { !numberValue.containsMatchIn(it.text) }
                     ?.text
                     ?.trim(),
             ),
@@ -185,7 +185,7 @@ object ProposalBuilder {
                 .firstNotNullOfOrNull { isoDate(it.text) }
                 ?.let { return it }
         }
-        return rows.correctedValue(labels) { isoDate(it.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
+        return rows.correctedValue(labels) { _, other -> isoDate(other.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
     }
 
     fun isoDate(text: String): String? {
@@ -196,81 +196,97 @@ object ProposalBuilder {
         return "%04d-%02d-%02d".format(y.toInt(), mo.toInt(), d.toInt())
     }
 
-    /** 합계 금액과 그 금액을 읽은 글자(통화 판정용). */
+    /** 합계 금액, 그 금액을 읽은 원문 상자(통화 보완용), 금액 토큰에 붙은 통화 표시. */
     private data class Total(
         val amount: Long,
         val text: String,
+        val currency: String?,
         val needsReview: Boolean = false,
     )
 
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
 
-    // 숫자 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(2点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
-    private const val COUNT = "[0-9][0-9,，.]*点(?!\\p{L})"
-    private const val AMOUNT = "([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))"
-    private val count = Regex(COUNT)
+    // 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
+    private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
+    private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9,，.]*点(?!\\p{L}))")
 
-    /** 라벨과 수 사이의 번호 라벨(`承認番号`·`カード番号`)이나 가린 숫자(`****`). 그 뒤의 수는 번호일 수 있다. */
-    private val numberLabel = Regex("承認|番号|[*＊]{2,}")
-    private val labeledNumber = Regex("(?:$TOTAL)((?:[^0-9]|$COUNT)*?)$AMOUNT", RegexOption.IGNORE_CASE)
-    private val firstNumber = Regex(AMOUNT)
+    /** 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. */
+    private const val NUMBER = "承認|番号|號碼|승인|번호|[*＊●•×]{2,}"
+    private val numberLabel = Regex(NUMBER)
+    private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
-    /** 점수나 번호 라벨을 건너뛴 뒤의 금액은 엔 표시(앞의 ¥·￥, 뒤의 円)가 붙어야 한다. 표시 없는 수는 `合計(2点) 承認番号 4938`의 번호일 수 있다. */
-    private val yenBefore = Regex("[¥￥]$WS*$")
-    private val yenAfter = Regex("^$WS*円")
+    /** 금액 토큰에 바로 붙은 통화 표시. 같은 줄의 환산 금액(`(원화 환산 ₩4,300)`)은 보지 않는다. */
+    private val jpyBefore = Regex("(?:[¥￥]|(?<![A-Za-z0-9])JPY)$WS*$")
+    private val jpyAfter = Regex("^$WS*(?:円|JPY(?![A-Za-z0-9]))")
+    private val krwBefore = Regex("(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)$WS*$")
+    private val krwAfter = Regex("^$WS*(?:원|KRW(?![A-Za-z0-9]))")
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
 
     /**
-     * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액. 세금·점수 문구는 지우고 읽고, 통화는 지우기 전 줄로 판정한다(`合計 1,100
-     * (内消費税 ¥100)`의 ¥). 라벨 뒤나 오른쪽 상자의 금액 앞에서 점수나 번호 라벨을 건너뛰었으면 그다음 금액은 엔 표시가 있을 때만 받는다.
+     * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
+     * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]).
      */
     private fun total(rows: ProposalRows): Total? {
         val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
-        val counted = mutableSetOf<Int>()
+        val guarded = mutableSetOf<Int>()
         for (line in labels) {
+            val scan = LabelScan()
             val text = withoutTax(line.text)
-            val inline = labeledNumber.find(text)
-            if (inline != null) {
-                // 라벨과 금액 사이에서 실제로 건너뛴 점수만 본다(`合計 500 ポイント 5点`은 main처럼 500이다).
-                val skipped = skips(inline.groupValues[1])
-                amount(text, inline.groups[2]!!, skipped)?.let { return Total(it, line.text) }
-                if (skipped) counted += line.id
-            } else if (skips(text.substring(totalKeyword.find(text)!!.range.last + 1))) {
-                counted += line.id
-            }
+            scan.find(text, totalKeyword.find(text)!!.range.last + 1, line.text)?.let { return it }
             for (other in rows.observedRightOf(line)) {
-                // 상자 안에서도 금액 앞만 본다(`1,200 点数 2点`의 점수는 금액 뒤라 1,200을 지우지 않는다).
-                val m = firstNumber.find(other.text)
-                if (skips(m?.let { other.text.substring(0, it.range.first) } ?: other.text)) counted += line.id
-                m?.let { amount(other.text, it.groups[1]!!, line.id in counted)?.let { a -> return Total(a, other.text) } }
+                scan.find(withoutTax(other.text), 0, other.text)?.let { return it }
             }
+            if (scan.guarded) guarded += line.id
         }
-        return rows.correctedValue(labels) { other ->
+        return rows.correctedValue(labels) { label, other ->
             if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
-            firstNumber.find(other.text)?.let { m ->
-                amount(other.text, m.groups[1]!!, labels.any { it.id in counted })?.let { Total(it, other.text, needsReview = true) }
+            LabelScan(label.id in guarded).find(other.text, 0, other.text)?.copy(needsReview = true)
+        }
+    }
+
+    /** 한 합계 라벨의 후보를 왼쪽부터 읽는다. 점수·번호 라벨·가림 기호를 지나면 그 라벨 안에서는 통화 표시가 붙은 금액만 받는다. */
+    private class LabelScan(
+        var guarded: Boolean = false,
+    ) {
+        fun find(
+            text: String,
+            start: Int,
+            source: String,
+        ): Total? {
+            var from = start
+            for (m in amountToken.findAll(text, start)) {
+                val token = m.groups[1]!!
+                if (skips(text.substring(from, token.range.first))) guarded = true
+                val before = text.substring(0, token.range.first)
+                val after = text.substring(token.range.last + 1)
+                val jpy = jpyBefore.containsMatchIn(before) || jpyAfter.containsMatchIn(after)
+                val krw = krwBefore.containsMatchIn(before) || krwAfter.containsMatchIn(after)
+                if (!guarded || jpy || krw) {
+                    val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
+                    return Total(
+                        amount,
+                        source,
+                        if (jpy == krw) {
+                            null
+                        } else if (jpy) {
+                            "JPY"
+                        } else {
+                            "KRW"
+                        },
+                    )
+                }
+                from = token.range.last + 1
             }
+            if (skips(text.substring(from))) guarded = true
+            return null
         }
     }
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
 
-    private val digit = Regex("[0-9０-９]")
-
     private fun skips(text: String) = count.containsMatchIn(text) || numberLabel.containsMatchIn(text)
-
-    private fun amount(
-        text: String,
-        token: MatchGroup,
-        afterCount: Boolean,
-    ): Long? {
-        val yen =
-            yenBefore.containsMatchIn(text.substring(0, token.range.first)) ||
-                yenAfter.containsMatchIn(text.substring(token.range.last + 1))
-        return if (afterCount && !yen) null else token.value.filter { it in '0'..'9' }.toLongOrNull()
-    }
 
     private class ProposalRows(
         ocr: OcrResult,
@@ -286,7 +302,7 @@ object ProposalBuilder {
         // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.
         fun <T : Any> correctedValue(
             labels: List<OcrLine>,
-            value: (OcrLine) -> T?,
+            value: (label: OcrLine, other: OcrLine) -> T?,
         ): T? {
             if (labels.isEmpty()) return null
             val (boxes, correction) = geometry
@@ -296,7 +312,7 @@ object ProposalBuilder {
                 boxes
                     .mapNotNull { other ->
                         if (other.line.x > line.x && other.distance(label) < 0.5 && !other.disagreesWithDirectionOf(label)) {
-                            value(other.line)
+                            value(line, other.line)
                         } else {
                             null
                         }

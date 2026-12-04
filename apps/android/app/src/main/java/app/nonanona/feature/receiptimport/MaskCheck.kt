@@ -663,7 +663,7 @@ internal object SensitiveText {
         return found && labelsOwnValues(text)
     }
 
-    /** 자기 바로 뒤에 값이 있어야 하는 번호 라벨(iOS `SensitiveText.addedLabels`). AUTH·APPR·MEMBER 꼬리는 #111이 맞춘다. */
+    /** 자기 바로 뒤에 값이 있어야 하는 번호 라벨(iOS `SensitiveText.addedLabels`). AUTH·APPR·MEMBER는 Android에서 접두 라벨이라 다른 라벨로 본다(#111). */
     private val numberLabel = Regex("番号|號碼|$NL(?:CARDNO|TELEPHONE)$NR", RegexOption.IGNORE_CASE)
 
     /** 라벨 바로 뒤의 번호 접미사와 구분 기호(`会員 番号 4938`의 ` 番号 `). */

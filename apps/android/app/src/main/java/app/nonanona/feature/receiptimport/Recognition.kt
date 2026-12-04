@@ -373,7 +373,8 @@ object ProposalBuilder {
      * 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`), 번호 표시 값일 때만 값을 가진다. 필드 처음에 선 라벨의 번호 표시 값은 모양과
      * 상관없이 번호다(`MEMBER #12345678AB ACTIVE`, `MEMBER #221B STATUS: ACTIVE`). 이름 안 라벨의 번호 표시 값은 필드 끝에 서고 주소·층 표기
      * ([addressNumber], `#2F`, `#２F`, `#B1`, `#221B`)가 아닐 때만 번호다(`Sample Member #12345678`은 번호, `Sample Member #221B Market Street`는
-     * 상호). 전화 라벨 값도 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). `Sample Member 12345678`과
+     * 상호). 전화 라벨 값도 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). 전화번호 길이의 숫자열([phoneDigits])에 OCR 글자가
+     * 한두 개 붙은 값은 주소가 아니다(`TEL: O312345678`, `TEL: 0312345678O`). `Sample Member 12345678`과
      * `Sample Member Cafe5-Phone 2nd Street`의 수도 상호 낱말이다.
      */
     private fun labelledValue(text: String) =
@@ -388,12 +389,13 @@ object ProposalBuilder {
             val address = addressNumber.matches(run.value)
             val marked = numberMark.containsMatchIn(gap) && (starts || (ends && !address))
             val owned = !branchAfter.containsMatchIn(after) && (!wordLabel.matches(label.value) || marked || (starts && ends))
-            val fits = !(address && phoneWord.matches(label.value))
+            val fits = !(address && phoneWord.matches(label.value) && !phoneDigits.containsMatchIn(run.value))
             digit.containsMatchIn(run.value) && fits && (assigned || owned)
         }
 
     private val wordLabel = Regex("(?i)MEMBER")
     private val phoneWord = Regex(PHONE_LABEL)
+    private val phoneDigits = Regex("[0-9０-９]{9,}")
     private val numberMark = Regex("[#＃№]")
 
     /** 주소·층 표기: 숫자 앞뒤에 영문 한두 자가 붙은 값(`2F`, `２F`, `B1`, `221B`, `2nd`). */

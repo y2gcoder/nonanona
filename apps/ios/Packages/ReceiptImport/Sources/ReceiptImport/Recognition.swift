@@ -522,7 +522,8 @@ enum ProposalBuilder {
   /// 번호 표시 값일 때만 값을 가진다. 필드 처음에 선 라벨의 번호 표시 값은 모양과 상관없이 번호다(`MEMBER #12345678AB ACTIVE`,
   /// `MEMBER #221B STATUS: ACTIVE`). 이름 안 라벨의 번호 표시 값은 필드 끝에 서고 주소·층 표기(`addressNumber`, `#2F`, `#２F`, `#B1`,
   /// `#221B`)가 아닐 때만 번호다(`Sample Member #12345678`은 번호, `Sample Member #221B Market Street`는 상호). 전화 라벨 값도
-  /// 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). `Sample Member 12345678`과 `Sample Member Cafe5-Phone 2nd Street`의
+  /// 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). 전화번호 길이의 숫자열(`phoneDigits`)에 OCR 글자가 한두 개 붙은 값은
+  /// 주소가 아니다(`TEL: O312345678`, `TEL: 0312345678O`). `Sample Member 12345678`과 `Sample Member Cafe5-Phone 2nd Street`의
   /// 수도 상호 낱말이다.
   private static func labelledValue(_ text: String) -> Bool {
     let units = text as NSString
@@ -546,7 +547,7 @@ enum ProposalBuilder {
       let marked = contains(numberMark, gap) && (starts || (ends && !address))
       let name = units.substring(with: label.range)
       let owned = !contains(branchAfter, after) && (!contains(wordLabel, name) || marked || (starts && ends))
-      let fits = !(address && contains(phoneWord, name))
+      let fits = !(address && contains(phoneWord, name) && !contains(phoneDigits, value))
       return contains(digit, value) && fits && (assigned || owned)
     }
   }
@@ -554,6 +555,7 @@ enum ProposalBuilder {
   static let wordLabel = "^(?i:MEMBER)$"
   static let numberMark = "[#＃№]"
   static let phoneWord = "^(?:\(phoneLabel))$"
+  static let phoneDigits = "[0-9０-９]{9,}"
   /// 주소·층 표기: 숫자 앞뒤에 영문 한두 자가 붙은 값(`2F`, `２F`, `B1`, `221B`, `2nd`).
   static let addressNumber = "^(?:[0-9０-９]+[A-Za-z]{1,2}|[A-Za-z]{1,2}[0-9０-９]+)$"
   static let fieldStart = "^(?:.*[|｜])?\(whitespace)*$"

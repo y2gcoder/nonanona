@@ -1902,6 +1902,163 @@
       "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "member-label-then-members-word-value",
+      "reviews": ["issue:111"],
+      "note": "MEMBERS는 붙여 쓴 꼬리 목록(NO·CODE·CD·ID·NUM·NUMBER)에 없어 라벨이 아니다. 회원번호 값의 소유자를 바꾸지 않는다.",
+      "lines": [
+        {"text": "회원번호 안내", "box": [40, 600, 250, 620]},
+        {"text": "MEMBERS", "box": [260, 600, 350, 620]},
+        {"text": "4938", "box": [360, 600, 410, 620]}
+      ],
+      "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authentic-store-word-stays-visible",
+      "reviews": ["issue:111"],
+      "note": "AUTH로 시작하는 상호 낱말(AUTHENTIC)은 라벨이 아니다.",
+      "lines": [
+        {"text": "AUTHENTIC CAFE", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [45, 603, 365, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "memberid-glued",
+      "reviews": ["issue:111"],
+      "note": "붙여 쓴 꼬리 ID는 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "MEMBERID A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authorization-word-label",
+      "reviews": ["issue:111"],
+      "note": "꼬리를 좁혀도 AUTHORIZATION은 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "AUTHORIZATION 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authno-glued-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 감소 반례. 라벨과 값 사이 구분자가 빠진 OCR. Android 숫자 보정이 NO0을 N00으로 바꿔도 라벨이다.",
+      "lines": [
+        {"text": "AUTHNO0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authno-misread-zero",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 감소 반례. NO의 O를 0으로 읽은 AUTHN0도 라벨이다.",
+      "lines": [
+        {"text": "AUTHN0: 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approvalno-glued",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 두 앱 차이. 좁은 행에서 공백이 빠진 APPROVAL No.도 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "APPROVALNO: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "appro-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치). 잘린 APPRO도 승인 라벨이다.",
+      "lines": [
+        {"text": "APPRO CODE: Q3K9T", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "appro-code-mixed-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치).",
+      "lines": [
+        {"text": "APPRO CODE: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "appro-code-letter-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례. 숫자 없는 승인값은 짝의 근거가 아니어서 줄을 가리고 확인을 안내한다.",
+      "lines": [
+        {"text": "APPRO CODE: KFTQDG", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-status-then-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치). 승인 상태 낱말은 라벨이 아니지만 값을 찾으면 그 값과 함께 가린다.",
+      "lines": [
+        {"text": "Resp: APPROVED", "box": [40, 600, 155, 620]},
+        {"text": "Code: A1B2C3", "box": [40, 623, 160, 643]}
+      ],
+      "expect": {"masked": {"status": [42, 603, 153, 617], "value": [42, 626, 158, 640]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approved-code-letter-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 상태 낱말 뒤에 라벨 꼬리(CODE)가 오면 라벨이다. 숫자 없는 값은 짝이 아니어서 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFTQDG", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-code-one-digit-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 숫자 하나인 승인값도 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFTQ7G", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-code-two-digit-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 대조군. 숫자 두 자리 승인값은 짝이다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFT27G", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approved-status-then-letter-code-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 다음 행에 값 후보(숫자 없는 승인값)가 있으면 상태 낱말도 main처럼 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "Resp: APPROVED", "box": [40, 600, 155, 620]},
+        {"text": "Code: KFTQDG", "box": [40, 623, 160, 643]}
+      ],
+      "expect": {"masked": {"status": [42, 603, 153, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-status-code-and-total-in-one-box",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 안내 소실 반례. 승인값과 합계가 한 상자에 섞이면 줄을 가리고 섞인 줄 안내를 한다.",
+      "lines": [
+        {"text": "Resp: APPROVED Code: A1B2C3 TOTAL $18.00", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
+    },
+    {
+      "id": "apprvl-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "APPR로 시작하는 약어(APPRVL)도 승인 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "APPRVL CODE: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "standalone-number-word-slip-value",
       "reviews": ["issue:88"],
       "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",

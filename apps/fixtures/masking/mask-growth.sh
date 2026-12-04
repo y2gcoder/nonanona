@@ -49,9 +49,10 @@ mkdir "$work/head" "$work/base"
 git archive "$head" | tar -x -C "$work/head"
 git archive "$based" | tar -x -C "$work/base"
 
-# 시험 도구가 쓰는 곳도 사본 안이어야 한다. Swift 패키지와 Gradle 프로젝트까지의 폴더가 링크가 아닌 실제 폴더인지, Gradle
-# 프로젝트 안에 폴더 링크나 대상 없는 링크(build·.gradle 등 출력 위치가 될 수 있다)가 없는지 도구를 부르기 전에 확인한다.
-# Swift 빌드 출력은 작업 폴더 안의 지정 경로로 보낸다. 파일 링크와 Swift 소스·시험 안의 폴더 링크는 읽기만 하므로 그대로 둔다.
+# 시험 도구가 쓰는 곳도 사본 안이어야 한다. 도구를 부르기 전에 두 사본에서 Swift 패키지와 Gradle 프로젝트까지의 폴더가 링크가
+# 아닌 실제 폴더인지 확인한다. Gradle은 프로젝트 안 어디에 쓸지(build, .gradle의 잠금 파일 등) 미리 알 수 없으므로 프로젝트
+# 안의 링크는 대상의 유형이나 존재와 관계없이 거절한다. Swift 빌드 출력은 작업 폴더 안의 지정 경로로 보내므로, Swift 소스·시험
+# 안의 링크는 읽기만 하고 그대로 둔다. 원래 local.properties의 SDK 링크는 아래 Java 단계가 원래 위치에서 읽을 뿐이다.
 package=apps/ios/Packages/ReceiptImport
 refuse() {
   echo "시험 전에 멈춘다($1 사본): $2" >&2
@@ -71,7 +72,7 @@ for name in head base; do
   done
   find "$work/$name/apps/android" -type l -print0 >"$work/links"
   while IFS= read -r -d '' link; do
-    [[ -e $link && ! -d $link ]] || refuse "$name" "${link#"$work/$name/"}가 폴더 링크이거나 대상 없는 링크다"
+    refuse "$name" "Gradle 프로젝트 안의 ${link#"$work/$name/"}가 링크다"
   done <"$work/links"
 done
 

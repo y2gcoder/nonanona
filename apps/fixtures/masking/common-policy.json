@@ -2314,6 +2314,46 @@
         {"text": "端末 番号", "box": [40, 600, 140, 620]}
       ],
       "expect": {"masked": {}, "visible": {"line": [42, 603, 138, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-glued-to-masked-card-masks-line",
+      "reviews": ["issue:113", "review:codex-pr120-2"],
+      "note": "가게 번호 값이 공백 없이 카드 표기에 붙어 읽히면 보존하지 않는다. 가게 번호로 보존하는 값은 공백이나 줄 끝으로 닫힌 숫자 4자리 이하뿐이다.",
+      "lines": [
+        {"text": "端末 番号 0312XXXX-XXXX-XXXX-4938", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 368, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-label-before-masked-card-masks-line",
+      "reviews": ["issue:113", "review:codex-pr120-2"],
+      "note": "가게 번호 라벨 바로 뒤가 숫자 값이 아닌 카드 표기면 그 카드 표기를 가린다.",
+      "lines": [
+        {"text": "端末 番号: XXXX-XXXX-XXXX-4938 VISA", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 368, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-box-with-value-leaves-next-value-to-label",
+      "reviews": ["issue:113", "review:codex-pr120-2"],
+      "note": "값이 든 가게 번호 상자(端末番号 0312)는 뒤 값의 소유자가 아니다. 오른쪽 Q3K9T는 main처럼 승인번호의 값이다.",
+      "lines": [
+        {"text": "承認番号", "box": [40, 600, 140, 620]},
+        {"text": "端末番号 0312", "box": [150, 600, 235, 620]},
+        {"text": "Q3K9T", "box": [245, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"value": [247, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-box-with-value-lower-leaves-next-value-to-label",
+      "reviews": ["issue:113", "review:codex-pr120-2"],
+      "note": "같은 배치에서 가게 번호 상자가 9px 아래에 있어도 같다.",
+      "lines": [
+        {"text": "承認番号", "box": [40, 600, 140, 620]},
+        {"text": "端末番号 0312", "box": [150, 609, 235, 629]},
+        {"text": "Q3K9T", "box": [245, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"value": [247, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     }
   ]
 }

@@ -773,7 +773,12 @@ class AppViewModel(
         if (now.session == null || now.uploads[draftId] == UploadState.Uploading) return
         viewModelScope.launch {
             // 확인 창에는 기기 경계를 지난 영수증(사진 ID·사본 해시·값)을 그대로 담는다.
-            val outbound = runCatching { processor.outboundReceipts() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return@launch
+            val outbound =
+                runCatching { processor.outboundReceipts() }.getOrElse {
+                    setUpload(draftId, UploadState.Failed(ReceiptUploadFailure.Unknown, 0))
+                    return@launch
+                }
+            if (outbound.isEmpty()) return@launch
             mutableState.update {
                 if (it.room?.id != room.id) {
                     it

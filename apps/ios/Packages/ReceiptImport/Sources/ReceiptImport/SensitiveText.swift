@@ -15,6 +15,9 @@ struct SensitiveText {
   private static let labelTail = #"\s*[:：]?\s*(?:(?:CODE|NO|NUM|ID|CD)(?![A-Z])|#)"#
   /// 라벨 접두로 시작하는 승인 상태·상호 낱말(Android와 같다). 1번 묶음이 낱말이다.
   private static let statusWord = expression(#"(?<![A-Z])(APPROVED|MEMBERS|AUTHENTIC)(?![A-Z])"#)
+  /// Android `hasPayload`의 영문·숫자 값(4자 이상, 숫자 2자리 이상).
+  private static let alphanumericValue = expression(
+    #"(?<![A-Z0-9])(?=(?:[A-Z-]*\d){2})[A-Z0-9][A-Z0-9-]{2,}[A-Z0-9](?![A-Z0-9])"#)
   /// 상호 낱말(상태 낱말 중 뒤 영문을 값 후보로 보지 않는 것).
   private static let nameWord = expression(#"^(?:MEMBERS|AUTHENTIC)$"#)
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
@@ -64,6 +67,8 @@ struct SensitiveText {
   let isNameWord: Bool
   /// 상태 낱말 뒤 같은 상자의 값 후보: 숫자·가림 기호, 상호 낱말이 아니면 영문도. 가격·날짜는 후보가 아니다.
   let hasStatusInlineCandidate: Bool
+  /// 상태 낱말 뒤 같은 상자의 값이 Android `hasPayload`의 값 조건을 채운다(`APPROVED 4938`).
+  let hasStatusInlinePayload: Bool
   let labelRanges: [NSRange]
   let valueRanges: [NSRange]
   /// 라벨 뒤 값이 짝의 근거다. 기존 라벨은 그중 하나라도 값이 있으면 짝이다(main과 같다). 추가 라벨은 각자 Android `hasPayload`의
@@ -137,14 +142,21 @@ struct SensitiveText {
     let word = status.map { units.substring(with: $0.range(at: 1)) } ?? ""
     let name = Self.nameWord.firstMatch(in: word, range: NSRange(location: 0, length: word.utf16.count)) != nil
     isNameWord = name
+    let cut = status.map { hit in
+      let rest = NSRange(location: NSMaxRange(hit.range), length: range.length - NSMaxRange(hit.range))
+      return boundaries.reduce(units.substring(with: rest)) { text, boundary in
+        guard let part = Range(NSIntersectionRange(boundary, rest), in: normalized) else { return text }
+        return text.replacingOccurrences(of: normalized[part], with: " ")
+      }
+    }
     hasStatusInlineCandidate =
-      status.map { hit in
-        let rest = NSRange(location: NSMaxRange(hit.range), length: range.length - NSMaxRange(hit.range))
-        let cut = boundaries.reduce(units.substring(with: rest)) { text, boundary in
-          guard let part = Range(NSIntersectionRange(boundary, rest), in: normalized) else { return text }
-          return text.replacingOccurrences(of: normalized[part], with: " ")
-        }
-        return cut.contains { $0.isNumber || "*●•#×".contains($0) } || (!name && cut.contains { $0.isLetter })
+      cut.map { cut in
+        cut.contains { $0.isNumber || "*●•#×".contains($0) } || (!name && cut.contains { $0.isLetter })
+      } ?? false
+    hasStatusInlinePayload =
+      cut.map { cut in
+        cut.filter(\.isNumber).count >= 3 || cut.filter { "*●•#×".contains($0) }.count >= 3
+          || Self.alphanumericValue.firstMatch(in: cut, range: NSRange(location: 0, length: cut.utf16.count)) != nil
       } ?? false
     let item = Self.itemCode.firstMatch(in: normalized, range: range) != nil
     let businessField = item || Self.business.firstMatch(in: normalized, range: range) != nil

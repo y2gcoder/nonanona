@@ -162,7 +162,9 @@ struct SensitiveLines {
       // 결제 화면의 "라벨 ……… 값" 행처럼 같은 행의 먼 칸이 이미 강한 번호로 가려지면 짝이 있는 라벨이다(ADR-0013).
       // 다른 라벨 줄 안의 번호(승인번호 334522)는 그 라벨의 값이라 이 라벨의 짝이 아니다(Android와 같다).
       let strongOnRow = same.contains { $0.text.hasStrongNumber && !$0.text.hasLabel && $0.left.x >= label.right.x }
-      let paired = label.text.hasPayload || !fragments.isEmpty || foundDigit || strongOnRow || numberWordValue
+      let paired =
+        label.text.hasPayload || (isStatus && label.text.hasStatusInlinePayload) || !fragments.isEmpty || foundDigit
+        || strongOnRow || numberWordValue
       if isStatus && !paired {
         // 상태 낱말은 값 후보가 전혀 없을 때만 안내하지 않고, 상호 낱말이면 가리지도 않는다(Android와 같다).
         let candidate =

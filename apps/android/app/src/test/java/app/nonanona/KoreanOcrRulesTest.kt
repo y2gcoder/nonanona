@@ -73,7 +73,7 @@ class KoreanOcrRulesTest {
                         "${expect.getLong(
                             "amount",
                         )} ${expect.getString("currency")} ${expect.getString("date")} ${expect.optBoolean("needsTotalReview")}" +
-                            if (expect.has("merchant")) " ${expect.getString("merchant")}" else ""
+                            if (expect.has("merchant")) " ${expect.opt("merchant").takeUnless { it == JSONObject.NULL }}" else ""
                     }
                 "${case.getString("id")}: expected $expected, got $actual".takeIf { actual != expected }
             }

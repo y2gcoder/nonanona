@@ -309,9 +309,12 @@ enum ProposalBuilder {
   /// 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
   static let count = "[0-9０-９][0-9０-９,，.]*点(?!\\p{L})"
   static let amountToken = "([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))"
-  /// 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다.
+  /// 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. 영문 라벨(`TEL`, `CARD NO`, `AUTH`,
+  /// `MEMBER NO`)은 앞뒤에 영문자가 붙지 않은 낱말만 센다(`HOTEL`, `iPhone`은 아니다).
   static let mask = "[*＊●•×]{2,}"
-  static let numberLabel = "承認|番号|號碼|승인|번호|\(mask)"
+  static let numberLabel =
+    "承認|番号|號碼|승인|번호|電話|전화|연락처|"
+    + "(?<![A-Za-z])(?i:TEL|(?:TELE)?PHONE|CARD\(whitespace)*NO|AUTH(?:CODE|NO)?|APPR(?:NO|CODE)?|MEMBER(?:NO)?)(?![A-Za-z])|\(mask)"
   static let numberValue = "(?:\(numberLabel))[^0-9０-９]*[0-9０-９]"
   /// 번호 라벨·가림 기호 바로 뒤의 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 공백 전까지 한 값을 통째로 읽고(`readRun`) 가림의
   /// 값 구분자(`-‐–−|_`)로 이은 조각까지 한 번호로 본다(`49–38`). 앞에 통화 표시가 붙은 값(`承認番号 ¥1,200`)은 번호가 아니다. 그룹 1은
@@ -320,9 +323,24 @@ enum ProposalBuilder {
   static let numberChars = "[0-9０-９A-Za-z*＊●•×,，.]"
   static let numberRun = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]\(numberChars)*+(?:[\\-‐–−|_]\(numberChars)++)*+"
   static let labelledRun = "(\(numberLabel))\(numberGap)(\(numberRun))"
-  /// 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
-  static let assignedRun = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*(\(numberRun))"
-  static let assignedLabel = "(?:承認番号|승인\(whitespace)*번호)\(whitespace)*[:：]\(whitespace)*$"
+  /// 완전한 번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
+  static let assignedName =
+    "(?:承認|カード|会員|予約|電話)\(whitespace)*番号|(?:승인|카드|회원|예약|전화)\(whitespace)*번호"
+  static let assignedRun = "(?:\(assignedName))\(whitespace)*[:：]\(whitespace)*(\(numberRun))"
+  static let assignedLabel = "(?:\(assignedName))\(whitespace)*[:：]\(whitespace)*$"
+  /// 같은 원문에서 콜론에 바로 붙은 값은 통화 표시가 있어도 그 라벨의 값이다(`承認番号：¥4,938`, `승인번호: 4,938원`). 그룹 1이 값이다.
+  static let assignedPriced =
+    "(?:\(assignedName))\(whitespace)*[:：]\(whitespace)*((?:[¥￥₩]\(whitespace)*)?[0-9][0-9,，.]*)"
+  /// 라벨 없이도 원문 모양으로 번호에 속하는 수. 가림 기호가 이어지는 카드 앞자리(`12345678 ****`), 같은 구분자로 이은 4자리 네 묶음 카드
+  /// 표기, 0으로 시작해 같은 구분자로 이은 세 묶음 전화번호(`03-1234-5678`, `010.1234.5678`)다. 자릿수나 선행 0 하나만으로는 번호로 보지
+  /// 않는다.
+  static let cardPrefix = "(?<![0-9])[0-9]{4}(?:[ \\-‐–−]*[0-9]{4})*[ \\-‐–−]*\(mask)"
+  static let cardGroups = "(?<![0-9])[0-9]{4}([ \\-‐–−])[0-9]{4}\\1[0-9]{4}\\1[0-9]{4}(?![0-9])"
+  static let phone = "(?<![0-9])0[0-9]{1,3}(?:[\\-‐–−][0-9]{2,4}[\\-‐–−]|\\.[0-9]{2,4}\\.)[0-9]{4}(?![0-9])"
+  /// 영문자에 바로 붙거나 `영문자-` 뒤의 수는 코드 조각이다(`Q7K2M9`, `RSV-12345`). 합계 낱말에 붙은 수(`TOTAL1,200`)는 아니다.
+  static let letterBefore = "[A-Za-z][\\-‐–−]?$"
+  static let letterAfter = "^[A-Za-z]"
+  static let totalBefore = "(?:\(totalKeyword))\(whitespace)*[:：]?\(whitespace)*$"
   static let assignedValue = "^\(whitespace)*(\(numberRun))"
   static let leadingRun = "^\(numberGap)(\(numberRun))"
   static let danglingNumber = "(\(numberLabel))\(numberGap)$"
@@ -373,11 +391,7 @@ enum ProposalBuilder {
     let rows = ProposalRows(ocr: ocr)
     guard let total = total(rows) else { throw .missingTotal }
     guard let date = date(rows) else { throw .missingDate }
-    // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`과
-    // 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다.
-    let merchant = ocr.lines.first {
-      !contains(numberValue, $0.text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression))
-    }?.text.trimmingCharacters(in: .whitespaces)
+    let merchant = merchant(ocr)
     let masks = SensitiveLines(ocr)
     let currency = total.currency ?? currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
@@ -386,6 +400,49 @@ enum ProposalBuilder {
       suggestedMaskLineIDs: masks.ids.sorted(),
       needsMaskReview: masks.unmatchedLabel || masks.isTilted,
       needsTotalReview: total.needsReview ? true : nil)
+  }
+
+  static let phoneLabel =
+    "(?<![A-Za-z])(?i:TEL|TELEPHONE|PHONE)(?![A-Za-z])\\.?|電話(?:番号)?|전화(?:\(whitespace)*번호)?|연락처"
+  static let phoneTail =
+    "^(.*?\\S)\(whitespace)*(?:\(phoneLabel))\(whitespace)*[:：]?\(whitespace)*\(phone)\(whitespace)*$"
+  static let standaloneLabel = "^\\p{L}{0,4}\(whitespace)*(?:\(numberLabel))\(whitespace)*[:：.#\\-]?$"
+  static let bookingCode = "(?<![A-Za-z0-9])[A-Z]{1,4}[\\-‐–−][0-9]{5,}(?![0-9])"
+  static let dateNoise = "[0-9:年月日년월일時分曜火水木金土월화수목금토일()（）\(whitespace)/.\\-]"
+
+  /// 가게명: 민감 줄을 건너뛴 첫 줄. 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`), 값 없는 번호 라벨
+  /// 줄(`예약번호`), 전화·카드 묶음·예약 코드 모양이 든 줄, 예약번호 라벨 아래 값(`BookingValues.ids`)은 건너뛴다. `カード館 2号店`과 가게
+  /// 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다. 완전한 전화 라벨과 전화번호로 끝나는 줄은 앞의 상호만 쓴다
+  /// (`架空商店 TEL 03-1234-5678`). 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다.
+  private static func merchant(_ ocr: OCRResult) -> String? {
+    let booked = BookingValues.ids(ocr)
+    var skipped = false
+    for line in ocr.lines {
+      let text = line.text.trimmingCharacters(in: .whitespaces)
+      if let name = firstGroup(phoneTail, text)?.trimmingCharacters(in: .whitespaces),
+        name.contains(where: \.isLetter), !sensitiveLine(name)
+      {
+        return name
+      }
+      if sensitiveLine(text) || booked.contains(line.id) {
+        skipped = true
+        continue
+      }
+      if skipped, isoDate(text) != nil,
+        text.replacingOccurrences(of: datePattern, with: "", options: .regularExpression)
+          .replacingOccurrences(of: dateNoise, with: "", options: .regularExpression).isEmpty
+      {
+        return nil
+      }
+      return text
+    }
+    return nil
+  }
+
+  private static func sensitiveLine(_ text: String) -> Bool {
+    contains(numberValue, text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression))
+      || contains(standaloneLabel, text) || contains(phone, text) || contains(cardGroups, text)
+      || contains(bookingCode, text)
   }
 
   /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
@@ -467,7 +524,7 @@ enum ProposalBuilder {
     /// 마지막 `find`에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지.
     private(set) var namedField = false
     private(set) var fallback: Total?
-    /// `fallback`이 세금·점수 문구를 지운 라벨에서 승인번호 라벨에 콜론으로 배정된 값인지(`合計 (内消費税 ¥100) 承認番号：4,938 JPY`).
+    /// `fallback`이 번호 라벨에 콜론으로 배정된 값인지(`合計 承認番号：4,938 JPY`, `承認番号： | 4,938 JPY`). 세액 문구 유무와 관계없다.
     /// 스캔 안에서는 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다(`total`).
     private(set) var assignedFallback = false
     private var taxes: [String] = []
@@ -506,12 +563,20 @@ enum ProposalBuilder {
       }
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
+      for pattern in [cardPrefix, cardGroups, phone] {
+        numbers += ((try? NSRegularExpression(pattern: pattern))?.matches(in: text, range: whole) ?? []).map(\.range)
+      }
       // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
       // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
       var assigned = Set(
         ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: text, range: whole) ?? [])
           .filter { raw.contains(units.substring(with: $0.range)) }
           .map { $0.range(at: 1).location })
+      for match in (try? NSRegularExpression(pattern: assignedPriced))?.matches(in: text, range: whole) ?? []
+      where raw.contains(units.substring(with: match.range)) {
+        doubtful.append(match.range(at: 1))
+        assigned.insert(match.range(at: 1).location)
+      }
       let leading = (try? NSRegularExpression(pattern: leadingRun))
       switch beside {
       case .number, .mask, .assigned:
@@ -569,6 +634,15 @@ enum ProposalBuilder {
           } ?? true
         let jpy = jpyBehind || (front && contains(jpyBefore, before))
         let krw = krwBehind || (front && contains(krwBefore, before))
+        if !jpy, !krw,
+          contains(letterAfter, after)
+            || (contains(letterBefore, before)
+              && before.range(of: totalBefore, options: [.regularExpression, .caseInsensitive]) == nil)
+        {
+          guarded = true
+          from = NSMaxRange(token)
+          continue
+        }
         if !guarded || jpy || krw {
           guard let amount = Int(units.substring(with: token).filter { $0.isASCII && $0.isNumber }) else { return nil }
           let found = Total(
@@ -582,7 +656,7 @@ enum ProposalBuilder {
           }
           if fallback == nil {
             fallback = found
-            assignedFallback = assigned.contains(doubt.location) && !taxes.isEmpty
+            assignedFallback = assigned.contains(doubt.location)
           }
           guarded = true
           numberEnd = NSMaxRange(doubt)

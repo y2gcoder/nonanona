@@ -192,7 +192,20 @@ class ReceiptProcessor(
         mutex.withLock {
             val item = find(id, ItemState.Ready)
             check(fields)
-            val artifact = flatten(item, maskLineIds, regions)
+            val shapes = shapes(item, maskLineIds, regions)
+            val artifact =
+                runInterruptible(dispatcher) {
+                    val photo = store.photoFile(draftId, item.photoFileName)
+                    if (hooks.unpaintedMaskAtPosition == item.position) {
+                        MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }
+                    } else {
+                        MaskedArtifact.flatten(flattener, photo, shapes)
+                    }
+                }
+            // 올릴 바이트 그대로 디코드해 칠할 가림이 칠해졌는지 본다. 해시를 여기서 고정하므로 경계는 같은 바이트만 보낸다.
+            if (!runInterruptible(dispatcher) { MaskPaint.isPainted(artifact.pngBytes, shapes) }) {
+                throw ProcessorException(ProcessorError.MaskNotPainted)
+            }
             val fileName = "$id.png"
             val artifactFile = store.artifactFile(draftId, fileName)
             store.writeAtomic(artifactFile, artifact.pngBytes)
@@ -288,20 +301,27 @@ class ReceiptProcessor(
         maskLineIds: Set<Int>,
         regions: List<MaskRegion>,
     ): MaskedArtifact {
+        val shapes = shapes(item, maskLineIds, regions)
+        return runInterruptible(dispatcher) { MaskedArtifact.flatten(flattener, store.photoFile(draftId, item.photoFileName), shapes) }
+    }
+
+    /** 저장한 픽셀 크기가 아니라 굽는(디코딩한) 크기로 투영한다(이전 디코딩 규칙의 초안도 같은 자리, B1). */
+    private fun shapes(
+        item: ProcessingItem,
+        maskLineIds: Set<Int>,
+        regions: List<MaskRegion>,
+    ): (Int, Int) -> List<MaskShape> {
         val proposal = OcrProposal.fromJson(store.proposalFile(draftId, item.id).readText())
-        // 저장한 픽셀 크기가 아니라 지금 디코딩한 크기로 투영한다(이전 디코딩 규칙의 초안도 같은 자리, B1).
-        return runInterruptible(dispatcher) {
-            MaskedArtifact.flatten(flattener, store.photoFile(draftId, item.photoFileName)) { width, height ->
-                // 추천 밖에서 사용자가 켠 줄은 마지막 검정에 들어가 보존 상자 되돌림에 풀리지 않는다.
-                Masking.shapes(proposal.ocr.lines, maskLineIds, proposal.suggestedMaskLineIds.toSet(), width, height) +
-                    Masking.regionRects(regions, width, height)
-            }
+        return { width, height ->
+            // 추천 밖에서 사용자가 켠 줄은 마지막 검정에 들어가 보존 상자 되돌림에 풀리지 않는다.
+            Masking.shapes(proposal.ocr.lines, maskLineIds, proposal.suggestedMaskLineIds.toSet(), width, height) +
+                Masking.regionRects(regions, width, height)
         }
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고, 허용한 PNG 청크만 있고,
-     * 원본과 다른 바이트인지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 칠해졌는지는 확인할 때
+     * 픽셀로 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
         mutex.withLock {
@@ -316,9 +336,6 @@ class ReceiptProcessor(
                 if (ProposalBuilder.sha256Hex(bytes) != expected) throw BoundaryViolation("artifact_hash_mismatch")
                 PngChunks.names(bytes).firstOrNull { it !in PngChunks.allowed }?.let {
                     throw BoundaryViolation("disallowed_png_chunk")
-                }
-                if (store.photoFile(draftId, item.photoFileName).readBytes().contentEquals(bytes)) {
-                    throw BoundaryViolation("artifact_equals_original")
                 }
                 // 검사한 바이트를 그대로 넘긴다. 검사 뒤에 파일을 다시 읽지 않는다.
                 OutboundReceipt(receipt, bytes, expected)

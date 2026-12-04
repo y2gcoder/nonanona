@@ -121,6 +121,15 @@ sealed interface ReviewEdit {
     ) : ReviewEdit
 }
 
+/** "확인하고 다음"이 확인하지 못한 이유. 어느 쪽이든 확인 전 상태와 입력은 그대로다. */
+enum class ConfirmFailure {
+    /** 확인 상태나 사본을 기기에 쓰지 못했다. */
+    Storage,
+
+    /** 확인할 사본에 가림이 칠해지지 않았다. 그 사진은 올리지 않는다. */
+    MaskNotPainted,
+}
+
 /** 검토 화면이 그리는 값. 화면은 이 값과 동작만 알고, 저장·굽기는 ViewModel과 처리기가 맡는다. */
 class ReceiptReviewContent(
     val item: ProcessingItem,
@@ -138,7 +147,7 @@ class ReceiptReviewContent(
     /** 고친 입력을 디스크에 쓰지 못했다(입력은 화면·메모리에 남아 있다). */
     val saveFailed: Boolean = false,
     /** 확인을 디스크에 남기지 못했다(확인되지 않았다). */
-    val confirmFailed: Boolean = false,
+    val confirmFailure: ConfirmFailure? = null,
 )
 
 class ReceiptReviewActions(
@@ -666,9 +675,14 @@ private fun ConfirmBar(
         enabled = !hasProblems && !content.busy,
         buttonModifier = Modifier.testTag("review_confirm_next"),
     ) {
-        if (content.confirmFailed) {
+        if (content.confirmFailure != null) {
             Text(
-                stringResource(R.string.review_confirm_error),
+                stringResource(
+                    when (content.confirmFailure) {
+                        ConfirmFailure.Storage -> R.string.review_confirm_error
+                        ConfirmFailure.MaskNotPainted -> R.string.review_confirm_mask_error
+                    },
+                ),
                 style = DesignTypography.supporting,
                 color = colors.error,
                 modifier = Modifier.testTag("review_confirm_error"),

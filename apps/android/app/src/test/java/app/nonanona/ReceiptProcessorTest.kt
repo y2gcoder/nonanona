@@ -6,6 +6,7 @@ import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.IncomingPhoto
 import app.nonanona.feature.receiptimport.ItemState
 import app.nonanona.feature.receiptimport.MaskRegion
+import app.nonanona.feature.receiptimport.MaskShape
 import app.nonanona.feature.receiptimport.OcrLine
 import app.nonanona.feature.receiptimport.OcrResult
 import app.nonanona.feature.receiptimport.OutboundManualEntry
@@ -14,6 +15,7 @@ import app.nonanona.feature.receiptimport.ProcessingFailure
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
+import app.nonanona.feature.receiptimport.ReceiptFlattener
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ReceiptRecognizer
 import app.nonanona.feature.receiptimport.ReceiptStorageException
@@ -37,6 +39,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.awt.Color
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -654,5 +657,190 @@ class ReceiptProcessorTest {
             assertEquals(manual, items.getValue(failed).confirmed?.fields)
             assertEquals(store.loadProcessing(draft.id), reopened.snapshot())
             assertEquals(listOf(ready), reopened.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    // 가림 적용 검증(#129): 확인할 때 올릴 사본의 픽셀로 본다. 바이트·메타데이터 차이에 기대지 않는다.
+
+    private fun processor(
+        store: ReceiptDraftStore,
+        flattener: ReceiptFlattener,
+    ) = ReceiptProcessor(store, store.list().single(), TruthRecognizer(), flattener)
+
+    /** 정답에서 r01의 민감 상자(TEL, 카드 번호) 픽셀 사각형. */
+    private fun sensitiveRects(): List<java.awt.Rectangle> =
+        truths.getJSONObject(0).getJSONArray("sensitive").let { a ->
+            (0 until a.length()).map {
+                val r = a.getJSONObject(it).getJSONArray("rect")
+                java.awt.Rectangle(r.getInt(0), r.getInt(1), r.getInt(2) - r.getInt(0), r.getInt(3) - r.getInt(1))
+            }
+        }
+
+    private fun png(image: java.awt.image.BufferedImage) = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+
+    /** 확인이 MaskNotPainted로 거절되고, 사본도 확인 상태도 남지 않고, 경계는 아무것도 내보내지 않는다. */
+    private suspend fun assertRefused(
+        store: ReceiptDraftStore,
+        processor: ReceiptProcessor,
+        id: String,
+    ) {
+        val proposal = processor.proposal(id)
+        try {
+            processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            fail("unpainted mask must be refused at confirm")
+        } catch (e: ProcessorException) {
+            assertEquals(ProcessorError.MaskNotPainted, e.error)
+        }
+        val draftId = processor.draftId
+        assertEquals(
+            ItemState.Ready,
+            store
+                .loadProcessing(draftId)!!
+                .items
+                .single { it.id == id }
+                .state,
+        )
+        assertFalse("사본을 쓰지 않는다", store.artifactFile(draftId, "$id.png").exists())
+        assertTrue(processor.outboundReceipts().isEmpty())
+    }
+
+    /**
+     * 가림 0곳인 장(PDF 쪽처럼 사본이 원본 바이트와 같다)은 정상 장과 함께 나간다. 예전에는 Android 경계가
+     * artifact_equals_original로 묶음 전체를 거절했다(#126). 정상 가림도 픽셀 검증을 지난다.
+     */
+    @Test
+    fun maskFreePageLeavesWithMaskedPagesEvenWhenItsCopyEqualsTheOriginal() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            val draft = store.create(DraftSource.Share, listOf(fixture(0), fixture(1)))
+            val samePixels =
+                ReceiptFlattener { original, shapes ->
+                    val image = ImageIO.read(original)
+                    if (shapes(image.width, image.height).isEmpty()) original.readBytes() else JvmFlattener.flatten(original, shapes)
+                }
+            val processor = processor(store, samePixels)
+            processor.run()
+            val (masked, free) = processor.snapshot().items.map { it.id }
+            // 메타데이터 없는 PNG 쪽 그림처럼 원본에서 보조 청크를 뺀다(제안을 만든 뒤라 OCR 대역과 상관없다).
+            val page = store.photoFile(draft.id, draft.photos[1].name)
+            page.writeBytes(PngChunks.stripAncillary(page.readBytes()))
+
+            val maskedProposal = processor.proposal(masked)
+            assertTrue(maskedProposal.suggestedMaskLineIds.isNotEmpty())
+            processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
+            val freeReceipt = processor.confirm(free, processor.proposal(free).fields, emptySet())
+            assertArrayEquals(
+                "가림 0곳 사본은 원본과 같은 바이트",
+                page.readBytes(),
+                store.artifactFile(draft.id, freeReceipt.artifactFileName!!).readBytes(),
+            )
+            assertEquals(listOf(masked, free), processor.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    /**
+     * 가림을 칠하지 않은 사본이 원본과 메타데이터(sBIT 같은 보조 청크)만 다르다. 바이트로는 원본과 달라 예전 경계를 지났다.
+     * 픽셀로는 가림이 없어 확인에서 거절한다.
+     */
+    @Test
+    fun unpaintedCopyThatDiffersOnlyInMetadataIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, ReceiptFlattener { original, _ -> original.readBytes() })
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val photo = store.photoFile(draft.id, draft.photos[0].name)
+            val stripped = PngChunks.stripAncillary(photo.readBytes())
+            val sBit = byteArrayOf(0, 0, 0, 3, 's'.code.toByte(), 'B'.code.toByte(), 'I'.code.toByte(), 'T'.code.toByte(), 8, 8, 8)
+            val crc =
+                java.util.zip
+                    .CRC32()
+                    .apply { update(sBit, 4, 7) }
+                    .value
+            val withSBit =
+                stripped.copyOfRange(0, 33) + sBit +
+                    java.nio.ByteBuffer
+                        .allocate(4)
+                        .putInt(crc.toInt())
+                        .array() +
+                    stripped.copyOfRange(33, stripped.size)
+            photo.writeBytes(withSBit)
+            assertEquals(listOf("IHDR", "sBIT"), PngChunks.names(withSBit).take(2))
+            assertFalse("바이트로는 원본과 다르다", PngChunks.stripAncillary(withSBit).contentEquals(withSBit))
+            assertRefused(store, processor, id)
+        }
+
+    /** 민감 상자 하나의 가운데가 원본 픽셀로 남은 사본(일부만 칠함)은 거절한다. */
+    @Test
+    fun partlyPaintedCopyIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(fixture(0)))
+            val hole = sensitiveRects().last().let { java.awt.Rectangle(it.x + it.width / 2 - 6, it.y + it.height / 2 - 3, 12, 6) }
+            val partly =
+                ReceiptFlattener { original, shapes ->
+                    val source = ImageIO.read(original)
+                    val image = ImageIO.read(JvmFlattener.flatten(original, shapes).inputStream())
+                    for (y in hole.y until hole.y + hole.height) {
+                        for (x in hole.x until hole.x + hole.width) {
+                            image.setRGB(
+                                x,
+                                y,
+                                source.getRGB(x, y),
+                            )
+                        }
+                    }
+                    png(image)
+                }
+            val processor = processor(store, partly)
+            processor.run()
+            assertRefused(
+                store,
+                processor,
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id,
+            )
+        }
+
+    /** 같은 가림을 아래로 40픽셀 어긋나게 칠한 사본은 거절한다. */
+    @Test
+    fun copyPaintedInTheWrongPlaceIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(fixture(0)))
+
+            fun shifted(shape: MaskShape): MaskShape =
+                when (shape) {
+                    is MaskShape.Rect -> shape.copy(top = shape.top + 40, bottom = shape.bottom + 40)
+                    is MaskShape.Quad -> shape.copy(ys = shape.ys.map { it + 40 })
+                    is MaskShape.Restore -> MaskShape.Restore(shifted(shape.area))
+                }
+            val processor =
+                processor(
+                    store,
+                    ReceiptFlattener {
+                        original,
+                        shapes,
+                        ->
+                        JvmFlattener.flatten(original) { w, h -> shapes(w, h).map(::shifted) }
+                    },
+                )
+            processor.run()
+            assertRefused(
+                store,
+                processor,
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id,
+            )
         }
 }

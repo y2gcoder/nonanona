@@ -440,6 +440,91 @@ struct ReceiptProcessorTests {
       try await processor.confirm(items[1].id, fields: ok, maskLineIDs: [])
     }
   }
+
+  // 가림 적용 검증(#129): 확인할 때 올릴 사본의 픽셀로 본다. 바이트·메타데이터 차이에 기대지 않는다.
+
+  /// 가림 0곳인 장은 가림이 있는 장과 함께 나간다. 가림이 있는 장도 픽셀 검증을 지난다.
+  @Test func maskFreePageLeavesWithMaskedPages() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let ids = await processor.snapshot().items.map(\.id)
+    let masked = try await processor.proposal(ids[0])
+    #expect(!masked.suggestedMaskLineIDs.isEmpty)
+    try await processor.confirm(ids[0], fields: masked.fields, maskLineIDs: Set(masked.suggestedMaskLineIDs))
+    try await processor.confirm(ids[1], fields: try await processor.proposal(ids[1]).fields, maskLineIDs: [])
+    #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == ids)
+  }
+
+  /// 가림을 칠하지 않은 사본은 원본과 메타데이터만 다르다(픽셀은 같다). 바이트로는 달라도 확인에서 거절한다.
+  @Test func unpaintedCopyThatDiffersOnlyInMetadataIsRefused() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(
+      store: store, draft: draft, recognizer: TruthRecognizer(), hooks: ProcessingHooks(unpaintedMaskAtPosition: 1))
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    let original = store.photoURL(draft.id, draft.photoFileNames[0])
+    let unpainted = try Masking.flatten(original: original, plan: MaskPlan(black: []))
+    #expect(unpainted.pngData != (try Data(contentsOf: original)), "바이트로는 원본과 다르다")
+    #expect(try rgba(unpainted.pngData).bytes == (try rgba(Data(contentsOf: original))).bytes, "픽셀은 원본과 같다")
+
+    await #expect(throws: ProcessorError.maskNotPainted) {
+      try await processor.confirm(id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    }
+    #expect(await processor.snapshot().items.first?.state == .ready)
+    #expect(!FileManager.default.fileExists(atPath: store.artifactURL(draft.id, id + ".png").path), "사본을 쓰지 않는다")
+    #expect(try await processor.outboundReceipts().isEmpty)
+  }
+
+  /// 민감 상자 가운데가 원본으로 남은 사본(일부만 칠함)과 가림을 40픽셀 아래에 칠한 사본은 픽셀 검증에서 거절한다.
+  @Test func partlyPaintedOrMisplacedCopiesAreRefused() async throws {
+    let t = truths[0]
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(t)])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    let plan = proposal.maskPlan(lineIDs: Set(proposal.suggestedMaskLineIDs), regions: [])
+    let image = try ImageLoading.cgImage(store.photoURL(draft.id, draft.photoFileNames[0]))
+    let painted = try Masking.render(image, plan: plan)
+    #expect(MaskPaint.isPainted(try png(painted), plan: plan))
+
+    let card = try #require(t.sensitive.last?.rect)
+    let hole = CGRect(x: (card[0] + card[2]) / 2 - 6, y: (card[1] + card[3]) / 2 - 3, width: 12, height: 6)
+    #expect(!MaskPaint.isPainted(try png(painted, whiteOut: hole), plan: plan), "일부만 칠함")
+
+    let dy = 40 / Double(t.height)
+    func shifted(_ polygons: [[CGPoint]]) -> [[CGPoint]] { polygons.map { $0.map { CGPoint(x: $0.x, y: $0.y + dy) } } }
+    let misplaced = try Masking.render(
+      image, plan: MaskPlan(black: shifted(plan.black), restore: shifted(plan.restore), cover: shifted(plan.cover)))
+    #expect(!MaskPaint.isPainted(try png(misplaced), plan: plan), "어긋난 자리")
+  }
+}
+
+/// 사본처럼 PNG로 인코딩한다. `whiteOut`(위 기준 픽셀)이 있으면 그 자리를 흰색으로 남긴다.
+private func png(_ image: CGImage, whiteOut: CGRect? = nil) throws -> Data {
+  var output = image
+  if let whiteOut {
+    let ctx = try #require(
+      CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(
+      CGRect(
+        x: whiteOut.minX, y: Double(image.height) - whiteOut.maxY, width: whiteOut.width, height: whiteOut.height))
+    output = try #require(ctx.makeImage())
+  }
+  let data = NSMutableData()
+  let encoder = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+  CGImageDestinationAddImage(encoder, output, nil)
+  #expect(CGImageDestinationFinalize(encoder))
+  return data as Data
 }
 
 private struct RGBA {

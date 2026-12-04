@@ -298,7 +298,7 @@ struct AdaptiveStateTests {
 
     faults.set(["processing.json"])
     await model.confirmAndNext(first)
-    #expect(model.confirmFailed.contains(first))
+    #expect(model.confirmFailed[first] == .storage)
     #expect(model.reviewing == first, "다음 사진으로 가지 않는다")
     #expect(model.item(first)?.state == .ready)
     #expect(model.resolvedReview(first).amount == "1600")
@@ -318,7 +318,7 @@ struct AdaptiveStateTests {
     model.retrySave(first)
     try await until("저장 안내가 사라지기가") { !model.draftSaveFailed.contains(first) }
     await model.confirmAndNext(first)
-    #expect(!model.confirmFailed.contains(first))
+    #expect(model.confirmFailed[first] == nil)
     #expect(model.item(first)?.confirmed?.fields.amountMinor == 1600)
   }
 

@@ -373,7 +373,7 @@ object PngChunks {
         return out.toByteArray()
     }
 
-    private fun chunks(png: ByteArray): List<Pair<String, IntRange>> {
+    internal fun chunks(png: ByteArray): List<Pair<String, IntRange>> {
         if (png.size <= 8 || !png.copyOfRange(0, 8).contentEquals(signature)) {
             throw ProcessingException(ProcessingFailure.InvalidImage)
         }

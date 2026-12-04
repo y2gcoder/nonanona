@@ -192,7 +192,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                                     busy = state.confirming != null,
                                     showsMaskedPreview = state.showsMaskedPreviewFor(route),
                                     saveFailed = route in state.draftSaveFailed,
-                                    confirmFailed = route in state.confirmFailed,
+                                    confirmFailure = state.confirmFailed[route],
                                 ),
                             actions =
                                 ReceiptReviewActions(

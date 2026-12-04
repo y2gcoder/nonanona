@@ -70,13 +70,17 @@ public struct ProcessingHooks: Sendable {
   public var failFirstAttemptAtPosition: Int?
   /// 이 위치 사진의 가림 제안을 비운다(제안이 민감한 줄을 놓친 경우를 재현).
   public var dropSuggestionsAtPosition: Int?
+  /// 이 위치 사진을 확인할 때 가림을 칠하지 않고 굽는다(가림이 사본에 칠해지지 않은 경우를 재현).
+  public var unpaintedMaskAtPosition: Int?
 
   public init(
-    delayPerItem: Duration = .zero, failFirstAttemptAtPosition: Int? = nil, dropSuggestionsAtPosition: Int? = nil
+    delayPerItem: Duration = .zero, failFirstAttemptAtPosition: Int? = nil, dropSuggestionsAtPosition: Int? = nil,
+    unpaintedMaskAtPosition: Int? = nil
   ) {
     self.delayPerItem = delayPerItem
     self.failFirstAttemptAtPosition = failFirstAttemptAtPosition
     self.dropSuggestionsAtPosition = dropSuggestionsAtPosition
+    self.unpaintedMaskAtPosition = unpaintedMaskAtPosition
   }
 }
 
@@ -84,6 +88,8 @@ public enum ProcessorError: Error, Equatable {
   case itemNotFound
   case wrongState
   case invalidFields
+  /// 확인할 사본의 픽셀에 칠할 가림이 칠해지지 않았다. 사본을 쓰지 않고 확인 전으로 둔다.
+  case maskNotPainted
   /// 저장한 품목 계획 파일이 있는데 풀 수 없거나 확인한 영수증(합계·통화)과 맞지 않는다. 파일은 그대로 둔다.
   case itemPlanInvalid
   /// 저장한 품목 재번역 기록 파일이 있는데 풀 수 없다(손상). 파일은 그대로 둔다(앱이 닫거나 새 요청이 덮는다).
@@ -95,5 +101,4 @@ public enum BoundaryViolation: Error, Equatable {
   case artifactMissing
   case artifactHashMismatch
   case disallowedPNGChunk(String)
-  case artifactEqualsOriginal
 }

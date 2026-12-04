@@ -116,12 +116,10 @@ public actor ReceiptProcessor {
     try Self.check(fields)
     let plan = try proposal(id).maskPlan(lineIDs: maskLineIDs, regions: regions)
     let original = store.photoURL(draftID, manifest.items[index].photoFileName)
-    let artifact = try Masking.flatten(original: original, plan: plan)
-    // 칠할 것이 있는데 사본이 원본과 같으면 가림이 구워지지 않은 것이다. 칠할 것이 없으면 이미 메타데이터 없는 PNG 원본
-    // (PDF 쪽)이 사본과 같을 수 있고, 그대로 보내도 사본 이상을 내보내지 않는다.
-    if !plan.drawn.isEmpty, (try? Data(contentsOf: original)) == artifact.pngData {
-      throw BoundaryViolation.artifactEqualsOriginal
-    }
+    let unpainted = hooks.unpaintedMaskAtPosition == manifest.items[index].position
+    let artifact = try Masking.flatten(original: original, plan: unpainted ? MaskPlan(black: []) : plan)
+    // 올릴 바이트 그대로 디코드해 칠할 가림이 칠해졌는지 본다. 해시를 여기서 고정하므로 경계는 같은 바이트만 보낸다.
+    guard MaskPaint.isPainted(artifact.pngData, plan: plan) else { throw ProcessorError.maskNotPainted }
     let fileName = id + ".png"
     let artifactURL = store.artifactURL(draftID, fileName)
     try store.writeProtected(artifact.pngData, to: artifactURL)
@@ -234,8 +232,8 @@ public actor ReceiptProcessor {
       plan: proposal.maskPlan(lineIDs: maskLineIDs, regions: regions))
   }
 
-  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 구워졌는지는 확인할 때
-  /// 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 칠해졌는지는 확인할 때
+  /// 픽셀로 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
   public func outboundReceipts() throws -> [OutboundReceipt] {
     try manifest.items.compactMap { item -> OutboundReceipt? in
       guard item.state == .confirmed, let receipt = item.confirmed else { return nil }

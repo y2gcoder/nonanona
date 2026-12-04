@@ -165,9 +165,9 @@ struct FileImportTests {
     #expect(outbound.map(\.artifactPNG) == pages)
   }
 
-  /// 칠할 것이 있는데 사본이 원본과 같으면(가림이 구워지지 않음) 확인을 거절해 아무것도 내보내지 않는다.
-  /// 온통 검은 쪽은 검게 칠해도 바뀌지 않아 그 경우를 만든다.
-  @Test func maskThatLeavesThePageUnchangedIsRefused() async throws {
+  /// 가림 판정은 바이트가 아니라 픽셀이다. 온통 검은 쪽은 검게 칠해도 사본이 쪽 그림과 같은 바이트지만, 가림 자리가 검정이라
+  /// 확인하고 내보낸다(예전 바이트 비교는 이 쪽을 거절했다).
+  @Test func maskOnAnAlreadyBlackPageIsAcceptedThoughTheCopyEqualsThePage() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: "black-\(UUID().uuidString).pdf")
     var box = CGRect(x: 0, y: 0, width: 595, height: 842)
     let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
@@ -183,10 +183,9 @@ struct FileImportTests {
     await processor.run()
     let item = try #require(await processor.snapshot().items.first)
     let proposal = try await processor.proposal(item.id)
-    await #expect(throws: BoundaryViolation.artifactEqualsOriginal) {
-      try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [PlainRecognizer.totalLine])
-    }
-    #expect(try await processor.outboundReceipts().isEmpty)
+    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [PlainRecognizer.totalLine])
+    let outbound = try await processor.outboundReceipts()
+    #expect(outbound.map(\.artifactPNG) == [try Data(contentsOf: store.photoURL(draft.id, draft.photoFileNames[0]))])
   }
 
   /// 공유 확장이 받은 첨부: 읽지 못한 PDF와 사진·PDF가 아닌 첨부는 알리고, 나머지는 복사본으로 넘긴다.

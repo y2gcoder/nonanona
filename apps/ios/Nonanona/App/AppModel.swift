@@ -124,6 +124,10 @@ final class AppModel {
   var login: LoginState = .hidden
   private(set) var join: JoinState = .idle
   var importFailed = false
+  /// 담지 못한 파일 안내(암호·깨진 PDF, 쪽 수 상한). 나머지 파일은 담겼다.
+  var importNotice: String?
+  /// PDF 쪽을 그리는 동안 true.
+  private(set) var importing = false
   /// 초안별 사진 처리 상태. 처리기가 디스크에 쓴 뒤 알려 준다.
   private(set) var processing: [String: ProcessingManifest] = [:]
   private var processors: [String: ReceiptProcessor] = [:]
@@ -244,6 +248,8 @@ final class AppModel {
   }
 
   func load() async {
+    // 지난번 가져오기가 도중에 끝나 남긴 PDF 쪽 그림(가리기 전 픽셀)을 지운다.
+    graph.drafts.removeLeftoverPages()
     drafts = graph.drafts.list()
     startProcessing()
     pendingInvite = graph.joinFlow.pendingInvite()
@@ -618,8 +624,13 @@ final class AppModel {
       guard let processor = processors[draftID] else { return }
       Task {
         guard let proposal = try? await processor.proposal(itemID) else { return }
-        _ = try? await processor.confirm(
-          itemID, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+        // 검토 화면이 보이는 값처럼 정규화한다(가게 이름 앞뒤 공백 등).
+        let f = proposal.fields
+        let shown = ReviewForm.validate(
+          date: f.date, amount: ReviewForm.amountText(minor: f.amountMinor, currency: f.currency),
+          currency: f.currency, merchant: f.merchant ?? "")
+        guard case .success(let fields) = shown else { return }
+        _ = try? await processor.confirm(itemID, fields: fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
       }
     }
   #endif
@@ -637,13 +648,23 @@ final class AppModel {
     selection = .invite
   }
 
-  func importPhotos(_ photos: [IncomingPhoto], source: DraftSource) {
-    do {
-      try graph.drafts.create(source: source, photos: photos)
-    } catch {
-      importFailed = true
+  /// 사진과 PDF를 받은 순서대로 초안에 담는다. PDF 쪽은 주 스레드 밖에서 한 장씩 그린다.
+  /// `finish`는 담기가 끝난 뒤(보안 범위 파일 접근을 닫을 때) 부른다.
+  func importFiles(_ files: [IncomingFile], source: DraftSource, finish: @escaping @Sendable () -> Void = {}) {
+    guard !files.isEmpty else { return finish() }
+    importing = true
+    let store = graph.drafts
+    Task {
+      do {
+        let outcome = try await Task.detached { try store.importFiles(files, source: source) }.value
+        importNotice = outcome.skippedNotice
+      } catch {
+        importFailed = true
+      }
+      finish()
+      importing = false
+      reloadDrafts()
     }
-    reloadDrafts()
   }
 
   func showLogin() { login = .choosing }

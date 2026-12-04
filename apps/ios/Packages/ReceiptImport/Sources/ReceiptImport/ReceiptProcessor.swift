@@ -114,7 +114,14 @@ public actor ReceiptProcessor {
   ) throws -> ConfirmedReceipt {
     let index = try indexOf(id, in: [.ready])
     try Self.check(fields)
-    let artifact = try flatten(index, proposal: proposal(id), maskLineIDs: maskLineIDs, regions: regions)
+    let plan = try proposal(id).maskPlan(lineIDs: maskLineIDs, regions: regions)
+    let original = store.photoURL(draftID, manifest.items[index].photoFileName)
+    let artifact = try Masking.flatten(original: original, plan: plan)
+    // 칠할 것이 있는데 사본이 원본과 같으면 가림이 구워지지 않은 것이다. 칠할 것이 없으면 이미 메타데이터 없는 PNG 원본
+    // (PDF 쪽)이 사본과 같을 수 있고, 그대로 보내도 사본 이상을 내보내지 않는다.
+    if !plan.drawn.isEmpty, (try? Data(contentsOf: original)) == artifact.pngData {
+      throw BoundaryViolation.artifactEqualsOriginal
+    }
     let fileName = id + ".png"
     let artifactURL = store.artifactURL(draftID, fileName)
     try store.writeProtected(artifact.pngData, to: artifactURL)
@@ -227,8 +234,8 @@ public actor ReceiptProcessor {
       plan: proposal.maskPlan(lineIDs: maskLineIDs, regions: regions))
   }
 
-  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고, 허용한 PNG 청크만 있고,
-  /// 원본과 다른 바이트인지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 구워졌는지는 확인할 때
+  /// 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
   public func outboundReceipts() throws -> [OutboundReceipt] {
     try manifest.items.compactMap { item -> OutboundReceipt? in
       guard item.state == .confirmed, let receipt = item.confirmed else { return nil }
@@ -240,9 +247,6 @@ public actor ReceiptProcessor {
       guard sha256Hex(data) == expected else { throw BoundaryViolation.artifactHashMismatch }
       if let chunk = try PNGChunks.names(data).first(where: { !PNGChunks.allowed.contains($0) }) {
         throw BoundaryViolation.disallowedPNGChunk(chunk)
-      }
-      if (try? Data(contentsOf: store.photoURL(draftID, item.photoFileName))) == data {
-        throw BoundaryViolation.artifactEqualsOriginal
       }
       // 검사한 바이트를 그대로 넘긴다. 검사 뒤에 파일을 다시 읽지 않는다.
       return OutboundReceipt(receipt: receipt, artifactPNG: data, artifactSHA256: expected)

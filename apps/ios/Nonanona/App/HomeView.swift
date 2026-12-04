@@ -1,10 +1,12 @@
 import PhotosUI
 import ReceiptImport
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HomeView: View {
   @Bindable var model: AppModel
   @State private var pickedItems: [PhotosPickerItem] = []
+  @State private var pickingPDF = false
 
   var body: some View {
     // 고른 행은 모델의 selection으로만 나타낸다. 넓은 창에서는 고른 행이 강조되고, 좁은 창에서는 그 화면이 위에 쌓인다.
@@ -51,13 +53,33 @@ struct HomeView: View {
     .accessibilityIdentifier("home-screen")
     .adaptiveContentMargins()
     .navigationTitle("노나노나")
-    .bottomBar {
-      PhotosPicker(
-        selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
-      ) {
-        Label("사진 고르기", systemImage: "photo.fill")
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      BottomBar {
+        if model.importing {
+          BottomBarNote(text: "PDF를 사진으로 바꾸는 중…")
+        } else {
+          // PDF는 쪽마다 사진 한 장이 되어 사진과 같은 초안에 담긴다.
+          Button("PDF 파일 고르기") { pickingPDF = true }
+            .buttonStyle(.textAction)
+            .accessibilityIdentifier("pick-pdfs")
+        }
+      } action: {
+        PhotosPicker(
+          selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
+        ) {
+          Label("사진 고르기", systemImage: "photo.fill")
+        }
+        .accessibilityIdentifier("pick-photos")
       }
-      .accessibilityIdentifier("pick-photos")
+    }
+    .fileImporter(
+      isPresented: $pickingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true
+    ) { result in
+      guard case .success(let urls) = result else { return }
+      let opened = urls.filter { $0.startAccessingSecurityScopedResource() }
+      model.importFiles(urls.map { .pdf($0) }, source: .picker) {
+        for url in opened { url.stopAccessingSecurityScopedResource() }
+      }
     }
     .onChange(of: pickedItems) { _, items in
       guard !items.isEmpty else { return }
@@ -66,6 +88,14 @@ struct HomeView: View {
     }
     .alert("사진을 초안에 담지 못했어요. 다시 시도해 주세요.", isPresented: $model.importFailed) {
       Button("확인", role: .cancel) {}
+    }
+    .alert(
+      "일부 파일을 담지 못했어요",
+      isPresented: Binding(get: { model.importNotice != nil }, set: { if !$0 { model.importNotice = nil } })
+    ) {
+      Button("확인", role: .cancel) {}
+    } message: {
+      Text(model.importNotice ?? "")
     }
   }
 
@@ -93,12 +123,12 @@ struct HomeView: View {
   }
 
   private func importPicked(_ items: [PhotosPickerItem]) async {
-    var photos: [IncomingPhoto] = []
+    var files: [IncomingFile] = []
     for item in items {
       guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
       let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "img"
-      photos.append(IncomingPhoto(fileExtension: ext, content: .data(data)))
+      files.append(.photo(IncomingPhoto(fileExtension: ext, content: .data(data))))
     }
-    model.importPhotos(photos, source: .picker)
+    model.importFiles(files, source: .picker)
   }
 }

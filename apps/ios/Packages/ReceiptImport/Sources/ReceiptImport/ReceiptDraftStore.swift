@@ -79,11 +79,30 @@ public struct ReceiptDraftStore: Sendable {
   }
 
   private var draftsDirectory: URL { root.appending(path: "drafts", directoryHint: .isDirectory) }
+  /// 가져오는 동안 그린 PDF 쪽(가리기 전 픽셀)을 두는 곳. 백업에서 뺀 초안 폴더 안에 둔다.
+  var incomingDirectory: URL { draftsDirectory.appending(path: ".incoming", directoryHint: .isDirectory) }
+
+  /// 영수증 원본(가리기 전 픽셀)을 쓰기 전에 부른다. 초안 폴더를 만들고 기기 백업에서 뺀다. 빼지 못하면 쓰지 않는다.
+  /// 이 값은 폴더에 붙어 있어, 처음 설치나 이전 판에서 올라와도 첫 쓰기 전에 다시 맞춘다.
+  func prepareDraftsDirectory() throws {
+    try FileManager.default.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var folder = draftsDirectory
+    try folder.setResourceValues(values)
+  }
+
+  /// 앱과 공유 확장이 시작할 때 부른다. 가져오는 도중 프로세스가 끝나 남은 PDF 쪽 그림을 지운다.
+  public func removeLeftoverPages() {
+    try? prepareDraftsDirectory()
+    TransientFolder.removeLeftovers(in: incomingDirectory)
+  }
 
   @discardableResult
   public func create(source: DraftSource, photos: [IncomingPhoto]) throws -> ReceiptDraft {
     guard (1...Self.maxPhotos).contains(photos.count) else { throw ReceiptDraftError.photoCount }
     let fileManager = FileManager.default
+    try prepareDraftsDirectory()
     let id = UUID().uuidString.lowercased()
     let staging = draftsDirectory.appending(path: ".\(id).partial", directoryHint: .isDirectory)
     try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -94,7 +113,9 @@ public struct ReceiptDraftStore: Sendable {
         let target = staging.appending(path: name)
         switch photo.content {
         case .data(let data): try writeProtected(data, to: target)
-        case .file(let url): try fileManager.copyItem(at: url, to: target)
+        case .file(let url):
+          if let writeFault, writeFault(target) { throw ReceiptStorageError.writeFailed }
+          try fileManager.copyItem(at: url, to: target)
         }
         names.append(name)
       }
@@ -103,11 +124,6 @@ public struct ReceiptDraftStore: Sendable {
       encoder.dateEncodingStrategy = .iso8601
       try encoder.encode(draft).write(to: staging.appending(path: Self.manifestName))
       try fileManager.moveItem(at: staging, to: draftsDirectory.appending(path: id, directoryHint: .isDirectory))
-      // 영수증 원본은 기기 백업에 넣지 않는다.
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      var draftsFolder = draftsDirectory
-      try? draftsFolder.setResourceValues(values)
       return draft
     } catch {
       try? fileManager.removeItem(at: staging)

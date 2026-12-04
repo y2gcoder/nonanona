@@ -26,8 +26,9 @@ final class ShareViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    // 지난번 확장이 담는 도중 끝나 남긴 복사본(PDF 원본일 수 있다)을 지운다.
+    // 지난번 확장이 담는 도중 끝나 남긴 복사본(PDF 원본일 수 있다)과 그리던 PDF 쪽을 지운다.
     TransientFolder.removeLeftovers(in: Self.copies)
+    (try? ReceiptDraftStore.inAppGroup(Self.appGroup))?.removeLeftoverPages()
     view.backgroundColor = .systemBackground
     let heading = UILabel()
     heading.text = "영수증 초안에 담기"

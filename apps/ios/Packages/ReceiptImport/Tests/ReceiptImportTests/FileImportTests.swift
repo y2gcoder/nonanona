@@ -20,8 +20,14 @@ struct FileImportTests {
 
   /// 가져오기가 쪽을 그려 두는 임시 폴더에 남은 것.
   private func leftovers(in store: ReceiptDraftStore) -> [String] {
-    (try? FileManager.default.contentsOfDirectory(atPath: store.root.appending(path: "incoming").path)) ?? []
+    (try? FileManager.default.contentsOfDirectory(atPath: store.incomingDirectory.path)) ?? []
   }
+
+  private static func isExcludedFromBackup(_ url: URL) -> Bool {
+    (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
+  }
+
+  private func isExcludedFromBackup(_ url: URL) -> Bool { Self.isExcludedFromBackup(url) }
 
   private func photo() throws -> IncomingFile {
     .photo(
@@ -220,20 +226,49 @@ struct FileImportTests {
     #expect(!FileManager.default.fileExists(atPath: try #require(copies).path), "돌아가기 전에 복사본을 지운다")
   }
 
-  /// 확장이 끝나기 전에 멈춰 남은 복사본은 다음에 지운다. 지금 쓰는 다른 가져오기의 폴더는 둔다.
+  /// 확장이 끝나기 전에 멈춰 남은 폴더(잠금이 풀림)는 다음에 지운다. 지금 쓰는 다른 가져오기의 폴더(잠금을 쥠)는 둔다.
   @Test func leftoversFromAStoppedRunAreRemovedNextTime() throws {
     let parent = FileManager.default.temporaryDirectory.appending(path: "transient-\(UUID().uuidString)")
-    let stale = parent.appending(path: "stale")
-    let fresh = parent.appending(path: "fresh")
-    for folder in [stale, fresh] {
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-    try Data("%PDF-1.7".utf8).write(to: stale.appending(path: "copy.pdf"))
-    try FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: stale.path)
+    let stopped = try TransientFolder.lease(in: parent)
+    try Data("%PDF-1.7".utf8).write(to: stopped.folder.appending(path: "copy.pdf"))
+    stopped.release()
+    let live = try TransientFolder.lease(in: parent)
+    defer { live.release() }
     struct Stop: Error {}
     #expect(throws: Stop.self) { try TransientFolder.using(in: parent) { _ in throw Stop() } }
-    let remaining = try FileManager.default.contentsOfDirectory(atPath: parent.path)
-    #expect(remaining == ["fresh"])
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: parent.path).sorted()
+    #expect(remaining == [live.folder.lastPathComponent, live.lock.lastPathComponent].sorted())
+  }
+
+  /// 스캔형 PDF 첫 쪽을 그린 뒤 프로세스가 강제로 끝난 경우. 가리기 전 쪽 그림은 백업에서 뺀 폴더에만 있고,
+  /// 다음 가져오기가 없어도 다음 시작(앱·공유 확장)에서 지운다.
+  @Test func pageLeftByAKilledImportIsNotBackedUpAndIsRemovedAtNextStart() throws {
+    let store = store()
+    let killed = try TransientFolder.lease(in: store.incomingDirectory)
+    try store.writeProtected(
+      try PDFPages(Self.pdfs.appending(path: "scanned-receipts.pdf")).png(page: 0),
+      to: killed.folder.appending(path: "page.png"))
+    killed.release()
+    #expect(leftovers(in: store).count == 2, "쪽 폴더와 잠금 파일이 남는다")
+    store.removeLeftoverPages()
+    #expect(leftovers(in: store).isEmpty)
+    #expect(isExcludedFromBackup(store.incomingDirectory.deletingLastPathComponent()))
+  }
+
+  /// 처음 설치한 기기의 첫 가져오기도 가리기 전 쪽 그림을 백업에서 뺀 폴더 안에만 쓴다(쓰는 순간에 이미 빠져 있다).
+  @Test func pagesAreWrittenOnlyWhereBackupIsExcluded() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "pdf-import-\(UUID().uuidString)")
+    let writes = Writes()
+    let store = ReceiptDraftStore(
+      root: root,
+      writeFault: { url in
+        writes.record(url, excluded: Self.isExcludedFromBackup(root.appending(path: "drafts")))
+        return false
+      })
+    _ = try store.importFiles([pdf("scanned-receipts.pdf")], source: .share)
+    let pages = writes.all.filter { $0.url.path.contains("/.incoming/") }
+    #expect(pages.count == 4)
+    #expect(pages.allSatisfy { $0.url.path.hasPrefix(root.appending(path: "drafts").path) && $0.excluded })
   }
 
   @Test func rotatedPageRendersUpright() throws {
@@ -415,4 +450,14 @@ private struct PlainRecognizer: ReceiptRecognizer {
         OCRLine(id: Self.totalLine, text: "合計 ¥1,200", x: 0.1, y: 0.2, width: 0.4, height: 0.02),
       ])
   }
+}
+
+/// 저장소가 파일을 쓴 순서와 그때 초안 폴더가 백업에서 빠져 있었는지.
+private final class Writes: @unchecked Sendable {
+  private let lock = NSLock()
+  private var records: [(url: URL, excluded: Bool)] = []
+
+  var all: [(url: URL, excluded: Bool)] { lock.withLock { records } }
+
+  func record(_ url: URL, excluded: Bool) { lock.withLock { records.append((url, excluded)) } }
 }

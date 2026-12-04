@@ -1,39 +1,72 @@
+import Darwin
 import Foundation
 
 /// 가져오기 동안만 두는 폴더(공유 확장이 받은 파일의 복사본, PDF 쪽 그림). 쓴 뒤 돌아가기 전에 지운다.
-/// 그 사이 프로세스가 끝나면 남으므로, 다음에 같은 곳에서 폴더를 만들 때 오래된 것을 지운다.
+/// 폴더마다 옆에 잠금 파일(`<이름>.lock`)을 쥐고 있고, 프로세스가 도중에 끝나면 운영체제가 잠금을 푼다.
+/// 잠금이 풀린 폴더가 남은 것이라, 앱과 공유 확장이 같은 곳에서 동시에 가져와도 지금 쓰는 폴더는 지우지 않는다.
 public enum TransientFolder {
-  /// 앱과 공유 확장이 같은 곳에서 동시에 가져올 수 있어, 이보다 오래된 폴더만 남은 것으로 본다.
-  static let leftoverAge: TimeInterval = 10 * 60
+  /// 폴더를 쓰는 동안 쥐는 잠금.
+  struct Lease {
+    let folder: URL
+    let lock: URL
+    let descriptor: Int32
+
+    /// 지우지 않고 잠금만 놓는다(프로세스가 끝난 것과 같다).
+    func release() { close(descriptor) }
+  }
 
   public static func using<T>(in parent: URL, _ body: (URL) throws -> T) throws -> T {
-    let folder = try make(in: parent)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    return try body(folder)
+    let lease = try lease(in: parent)
+    defer { remove(lease) }
+    return try body(lease.folder)
   }
 
   public static func using<T>(
     in parent: URL, isolation: isolated (any Actor)? = #isolation, _ body: (URL) async throws -> T
   ) async throws -> T {
-    let folder = try make(in: parent)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    return try await body(folder)
+    let lease = try lease(in: parent)
+    defer { remove(lease) }
+    return try await body(lease.folder)
   }
 
-  public static func removeLeftovers(in parent: URL, now: Date = Date()) {
-    let keys: Set<URLResourceKey> = [.creationDateKey]
-    let folders =
-      (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: Array(keys))) ?? []
-    for folder in folders {
-      let created = (try? folder.resourceValues(forKeys: keys).creationDate) ?? .distantPast
-      if now.timeIntervalSince(created) > leftoverAge { try? FileManager.default.removeItem(at: folder) }
+  /// 잠금이 풀린(쓰던 프로세스가 끝난) 폴더와 잠금 파일을 지운다. 앱과 공유 확장이 시작할 때, 새 폴더를 만들 때 부른다.
+  public static func removeLeftovers(in parent: URL) {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+    for name in Set(names.map { $0.hasSuffix(".lock") ? String($0.dropLast(5)) : $0 }) {
+      let lock = parent.appending(path: name + ".lock").path
+      let descriptor = open(lock, O_RDWR | O_EXLOCK | O_NONBLOCK)
+      // 잠금 파일이 없는 폴더는 지운다(폴더보다 잠금을 먼저 만든다). 다른 이유로 열지 못하면 누가 쓰는 중이다.
+      if descriptor < 0 && errno != ENOENT { continue }
+      try? FileManager.default.removeItem(at: parent.appending(path: name))
+      if descriptor >= 0 {
+        unlink(lock)
+        close(descriptor)
+      }
     }
   }
 
-  private static func make(in parent: URL) throws -> URL {
+  static func lease(in parent: URL) throws -> Lease {
     removeLeftovers(in: parent)
-    let folder = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    return folder
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    let name = UUID().uuidString
+    let lock = parent.appending(path: name + ".lock")
+    // 만들면서 잠근다. 만든 뒤 잠그면 그 사이 다른 프로세스가 남은 것으로 보고 지울 수 있다.
+    let descriptor = open(lock.path, O_CREAT | O_EXCL | O_RDWR | O_EXLOCK, 0o600)
+    guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    let folder = parent.appending(path: name, directoryHint: .isDirectory)
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    } catch {
+      unlink(lock.path)
+      close(descriptor)
+      throw error
+    }
+    return Lease(folder: folder, lock: lock, descriptor: descriptor)
+  }
+
+  private static func remove(_ lease: Lease) {
+    try? FileManager.default.removeItem(at: lease.folder)
+    unlink(lease.lock.path)
+    close(lease.descriptor)
   }
 }

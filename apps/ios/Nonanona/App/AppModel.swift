@@ -248,6 +248,8 @@ final class AppModel {
   }
 
   func load() async {
+    // 지난번 가져오기가 도중에 끝나 남긴 PDF 쪽 그림(가리기 전 픽셀)을 지운다.
+    graph.drafts.removeLeftoverPages()
     drafts = graph.drafts.list()
     startProcessing()
     pendingInvite = graph.joinFlow.pendingInvite()

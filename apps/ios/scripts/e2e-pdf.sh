@@ -105,6 +105,15 @@ check_no_share_copies() {
   [[ $left == 0 ]]
 }
 
+# 가리기 전 PDF 쪽 그림은 백업에서 뺀 초안 폴더 안(.incoming)에만 두고, 담기가 끝나면 지운다.
+check_incoming() {
+  local left excluded
+  left="$(find "$DRAFTS/.incoming" -type f 2> /dev/null | wc -l | tr -d ' ')"
+  excluded="$(xattr -l "$DRAFTS" | grep -c com_apple_backup_excludeItem || true)"
+  log "incoming pages left: $left, drafts excluded from backup: $excluded"
+  [[ $left == 0 && $excluded == 1 ]]
+}
+
 draft_sizes() {  # 초안별 사진 수(작은 것부터). 한 번에 만든 초안은 만든 시각(초 단위)이 같을 수 있어 순서로 비교하지 않는다.
   python3 -I -c '
 import json, pathlib, sys
@@ -128,6 +137,9 @@ log "share extension peak footprint (mixed 12): $(cat "$WORK/share-peak" 2> /dev
 expect_sizes "2 10"
 check_no_pdf_traces
 check_no_share_copies
+check_incoming
+# 가져오기 도중 강제로 끝난 것처럼 그리던 쪽(잠금 없음)을 남겨 두면, P2가 앱을 띄울 때 지운다.
+mkdir -p "$DRAFTS/.incoming/stopped" && cp "$FIXTURES/receipts/receipt-r01.png" "$DRAFTS/.incoming/stopped/page.png"
 
 run_test testP2_PagesAreReadAndConfirmedLikePhotos
 python3 -I - "$DRAFTS" <<'PY' | tee "$OUT/ios-pdf-artifacts.json" | tee -a "$OUT/ios-e2e-pdf.log"
@@ -141,7 +153,7 @@ def chunks(data):
         names.append(data[i + 4:i + 8]); i += 12 + n
     return names
 report = []
-for draft in sorted(pathlib.Path(sys.argv[1]).iterdir()):
+for draft in sorted(d for d in pathlib.Path(sys.argv[1]).iterdir() if not d.name.startswith(".")):
     m = json.loads((draft / "processing.json").read_text())
     for item in sorted(m["items"], key=lambda i: i["position"]):
         c = item["confirmed"]
@@ -155,6 +167,7 @@ print(json.dumps(report, ensure_ascii=False))
 sys.exit(0 if len(report) == 12 and all(r["chunksAllowed"] and r["differsFromOriginal"] for r in report) else 1)
 PY
 check_no_pdf_traces
+check_incoming
 
 sample_footprint NonanonaShare "$WORK/share-photos-peak" &
 SAMPLER=$!
@@ -170,6 +183,7 @@ run_test testP4_ImportLongPDFInApp
 started="$(attachment testP4_ImportLongPDFInApp import-started)"
 finished="$(attachment testP4_ImportLongPDFInApp import-finished)"
 expect_sizes "2 4 10 10 10 10 10"
+check_incoming
 # 시험이 끝나면 앱이 내려간다. 다시 띄워 새 초안 3개의 30쪽이 모두 읽힐 때까지 기다린다(앱은 모든 초안을 함께 읽는다).
 xcrun simctl launch "$UDID" "$APP_ID" > /dev/null
 python3 -I - "$DRAFTS" "$started" "$finished" "$WORK/app-peak" <<'PY' | tee "$OUT/ios-pdf-long.json" | tee -a "$OUT/ios-e2e-pdf.log"

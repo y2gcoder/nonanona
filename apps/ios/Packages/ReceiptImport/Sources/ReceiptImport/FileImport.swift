@@ -51,7 +51,8 @@ extension ReceiptDraftStore {
     // 사진(공유·고르기에서 최대 maxImportPages장)이 먼저 자리를 잡고, PDF는 받은 순서대로 남은 쪽 수 안에서 담는다.
     var remaining = Self.maxImportPages - files.filter { if case .photo = $0 { true } else { false } }.count
     guard remaining >= 0 else { throw ReceiptDraftError.photoCount }
-    return try TransientFolder.using(in: root.appending(path: "incoming", directoryHint: .isDirectory)) { folder in
+    try prepareDraftsDirectory()
+    return try TransientFolder.using(in: incomingDirectory) { folder in
       var photos: [IncomingPhoto] = []
       var skipped: [SkippedFile] = []
       for file in files {

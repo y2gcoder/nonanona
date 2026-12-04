@@ -49,6 +49,32 @@ mkdir "$work/head" "$work/base"
 git archive "$head" | tar -x -C "$work/head"
 git archive "$based" | tar -x -C "$work/base"
 
+# 시험 도구가 쓰는 곳도 사본 안이어야 한다. Swift 패키지와 Gradle 프로젝트까지의 폴더가 링크가 아닌 실제 폴더인지, Gradle
+# 프로젝트 안에 폴더 링크나 대상 없는 링크(build·.gradle 등 출력 위치가 될 수 있다)가 없는지 도구를 부르기 전에 확인한다.
+# Swift 빌드 출력은 작업 폴더 안의 지정 경로로 보낸다. 파일 링크와 Swift 소스·시험 안의 폴더 링크는 읽기만 하므로 그대로 둔다.
+package=apps/ios/Packages/ReceiptImport
+refuse() {
+  echo "시험 전에 멈춘다($1 사본): $2" >&2
+  exit 1
+}
+for name in head base; do
+  for dir in "$package" apps/android; do
+    path=$work/$name
+    IFS=/ read -ra parts <<<"$dir"
+    for part in "${parts[@]}"; do
+      path=$path/$part
+      [[ -d $path && ! -L $path ]] || refuse "$name" "${path#"$work/$name/"}가 실제 폴더가 아니다"
+    done
+  done
+  for entry in .build .swiftpm Package.resolved; do
+    [[ ! -L $work/$name/$package/$entry ]] || refuse "$name" "$package/$entry가 링크다"
+  done
+  find "$work/$name/apps/android" -type l -print0 >"$work/links"
+  while IFS= read -r -d '' link; do
+    [[ -e $link && ! -d $link ]] || refuse "$name" "${link#"$work/$name/"}가 폴더 링크이거나 대상 없는 링크다"
+  done <"$work/links"
+done
+
 # local.properties는 저장소에 없어 사본에 풀리지 않는다. Android Gradle 플러그인처럼 UTF-8 Java Properties로 읽고, 상대 경로를
 # 원래 apps/android 기준으로 풀어 정규 경로로 바꾼 SDK 위치(sdk.dir, android.dir)만 각 사본에 쓴다. 환경 변수는 그대로 두므로
 # 플러그인의 우선순위(sdk.dir, android.dir, ANDROID_HOME·ANDROID_SDK_ROOT)도 같다. 값은 출력하지 않는다.
@@ -92,8 +118,13 @@ public class SdkLocation {
   }
 }
 JAVA
-  mise -C "$root" exec -- java "$work/SdkLocation.java" "$root/apps/android" "$work/head" "$work/base" >/dev/null 2>"$work/sdk.err" ||
-    { echo "local.properties의 SDK 위치를 사본에 옮기지 못했다: $(grep -m1 -oE '[A-Za-z.]+(Exception|Error)' "$work/sdk.err")" >&2; exit 1; }
+  # Java·JVM 출력은 설정값이나 경로를 담을 수 있어 버린다. 실패는 고정 문구와 종료 상태로만 알린다.
+  sdk=0
+  mise -C "$root" exec -- java "$work/SdkLocation.java" "$root/apps/android" "$work/head" "$work/base" >/dev/null 2>&1 || sdk=$?
+  if ((sdk != 0)); then
+    echo "apps/android/local.properties의 SDK 위치를 읽거나 사본에 쓰지 못했다(종료 상태 $sdk). 설정값은 출력하지 않는다." >&2
+    exit 1
+  fi
 fi
 out=$(mktemp -d "${TMPDIR:-/tmp}/mask-growth-out.XXXXXX")
 
@@ -102,7 +133,7 @@ failed=()
 dump() {
   local name=$1 copy=$work/$1
   (cd "$copy/apps/ios" && MASK_COVERAGE_OUT="$out/ios-$name.json" swift test --package-path Packages/ReceiptImport \
-    --filter CommonMaskPolicyTests >"$out/ios-$name.log" 2>&1) || { [[ $name == base ]] || failed+=("ios"); }
+    --scratch-path "$work/$name-swift" --filter CommonMaskPolicyTests >"$out/ios-$name.log" 2>&1) || { [[ $name == base ]] || failed+=("ios"); }
   # `android:test` 태스크와 같은 명령을 사본에서 돌린다(Gradle 자리 포함). JDK는 저장소의 mise 설정으로 고른다.
   MASK_COVERAGE_OUT="$out/android-$name.json" mise -C "$root" exec -- bash -c \
     'cd "$1/apps/android" && ../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:testDebugUnitTest \

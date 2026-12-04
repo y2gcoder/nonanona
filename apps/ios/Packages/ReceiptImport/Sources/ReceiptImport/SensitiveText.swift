@@ -7,9 +7,9 @@ struct SensitiveText {
   )
   /// Android가 더 아는 라벨(#88). 기존 라벨·기존 값·가게 정보 번호와 겹치지 않을 때만 라벨이고(`AUTH AB12CARDNO`의 CARDNO는
   /// 기존 값의 일부다), 기존 라벨의 값 범위와 짝은 바꾸지 않는다. 붙여 쓴 영문 라벨은 정해진 꼬리만 받아 `APPROVED`·`MEMBERS`는
-  /// 라벨이 아니다.
+  /// 라벨이 아니다. 좁은 행에서 공백이 빠진 `APPROVALNO`와 O를 0으로 읽은 `AUTHN0`도 라벨이다.
   private static let addedLabels = expression(
-    #"(?<![A-Z])(?:TELEPHONE|CARDNO|(?:AUTH|APPR|MEMBER)(?:NO|CODE|CD|ID|NUM(?:BER)?))(?![A-Z])|番号|號碼"#)
+    #"(?<![A-Z])(?:TELEPHONE|CARDNO|(?:AUTH|APPR(?:OVAL)?|MEMBER)(?:N[O0]|CODE|CD|ID|NUM(?:BER)?))(?![A-Z])|番号|號碼"#)
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
   /// - 바로 뒤에 번호 값(숫자 2자리 이상이 든 영문·숫자)이 붙으면 라벨이다(`승인 4938`, `승인 46`, `예약: AB12`).
   /// - 줄이 그 낱말로 끝나면(`승인`, `결제 카드`) 값이 따로 읽힌 독립 라벨이다. `SensitiveLines`가 강한 라벨처럼 같은 행·다음 행에서

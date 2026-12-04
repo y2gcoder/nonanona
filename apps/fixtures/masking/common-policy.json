@@ -1940,6 +1940,33 @@
       "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "authno-glued-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 감소 반례. 라벨과 값 사이 구분자가 빠진 OCR. Android 숫자 보정이 NO0을 N00으로 바꿔도 라벨이다.",
+      "lines": [
+        {"text": "AUTHNO0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authno-misread-zero",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 감소 반례. NO의 O를 0으로 읽은 AUTHN0도 라벨이다.",
+      "lines": [
+        {"text": "AUTHN0: 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approvalno-glued",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 교차 검토 두 앱 차이. 좁은 행에서 공백이 빠진 APPROVAL No.도 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "APPROVALNO: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "standalone-number-word-slip-value",
       "reviews": ["issue:88"],
       "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",

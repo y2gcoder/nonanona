@@ -37,5 +37,11 @@ class MaskSpanTest {
         assertNull("가격·날짜 낱말 없음(섞인 줄이 아님)", NumberSpan.box(listOf(word("承認番号", 0.05, 0.2), word("0123456", 0.25, 0.4))))
         assertNull("번호 상자가 가격과 겹침", NumberSpan.box(listOf(word("0123", 0.05, 0.2), word("¥3,280", 0.1, 0.3), word("4567", 0.35, 0.45))))
         assertNull("낱말 없음", NumberSpan.box(emptyList()))
+        assertNull(
+            "괄호 낀 카드 라벨 낱말도 번호 낱말이라 번호 상자가 TOTAL과 겹친다",
+            NumberSpan.box(
+                listOf(word("カード番号(下4桁):************4938", 0.05, 0.3), word("TOTAL", 0.34, 0.4), word("18.00", 0.41, 0.46)),
+            ),
+        )
     }
 }

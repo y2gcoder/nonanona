@@ -457,6 +457,41 @@ struct ReceiptProcessorTests {
     #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == ids)
   }
 
+  /// 이 판 전에 확인돼 저장된 장은 사본 픽셀로 가림을 확인한 적이 없다. 그 사본이 칠해지지 않은 원본이어도 해시만 맞으면
+  /// 나갈 수 있었다. 검증 표시가 없으면 경계가 거절한다(Android와 같은 판정).
+  @Test func earlierConfirmedCopyWithoutPixelCheckDoesNotLeave() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    let receipt = try await processor.confirm(
+      id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    #expect(receipt.maskVerified)
+    #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == [id])
+
+    // 이전 판이 남긴 확인: 검증 표시가 없고, 사본은 가림을 굽지 않고 메타데이터만 뺀 원본이다(해시는 그 바이트에 맞다).
+    let unpainted = try Masking.flatten(
+      original: store.photoURL(draft.id, draft.photoFileNames[0]), plan: MaskPlan(black: [])
+    ).pngData
+    let fileName = try #require(receipt.artifactFileName)
+    try unpainted.write(to: store.artifactURL(draft.id, fileName))
+    let manifestURL = store.draftURL(draft.id).appending(path: "processing.json")
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+    var items = try #require(json["items"] as? [[String: Any]])
+    var confirmed = try #require(items[0]["confirmed"] as? [String: Any])
+    confirmed["maskVerified"] = nil
+    confirmed["artifactSHA256"] = sha256Hex(unpainted)
+    items[0]["confirmed"] = confirmed
+    json["items"] = items
+    try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
+
+    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    #expect(await reopened.snapshot().items.first?.state == .confirmed)
+    await #expect(throws: BoundaryViolation.maskUnverified) { try await reopened.outboundReceipts() }
+  }
+
   /// 가림을 칠하지 않은 사본은 원본과 메타데이터만 다르다(픽셀은 같다). 바이트로는 달라도 확인에서 거절한다.
   @Test func unpaintedCopyThatDiffersOnlyInMetadataIsRefused() async throws {
     let store = ReceiptDraftStore(root: tempRoot())

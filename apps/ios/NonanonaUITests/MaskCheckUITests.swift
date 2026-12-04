@@ -2,7 +2,8 @@ import XCTest
 
 /// 가림 적용 픽셀 검증(#129). 사진 앱에서 가상 영수증 3장 공유 → 2번 사진은 가림 제안을 비우고(가림 0곳), 3번 사진은 확인할 때
 /// 가림을 칠하지 않게 한 debug 훅으로 띄운다 → 검토 화면에서 1·2번은 확인되고 3번은 "가림이 사본에 칠해지지 않아…"로 막힌다
-/// → (스크립트: 확인한 사본 하나를 바꿔 경계 검사를 실패시킴) → 올리기 요청이 "올리지 못했어요"를 보인다 → (스크립트: 되돌림)
+/// → (스크립트: 1번을 픽셀 검증 표시 없이 칠하지 않은 사본을 둔 이전 판 확인으로 바꿈) → 올리기 요청이 "올리지 못했어요"를
+/// 보인다 → (스크립트: 되돌림)
 /// → 최종 확인 2장, 올림 2장. `scripts/e2e-mask-check.sh`가 단계 사이에 사본을 바꾸고 호스트에서 픽셀을 검사한다.
 @MainActor
 final class MaskCheckUITests: XCTestCase {
@@ -42,7 +43,7 @@ final class MaskCheckUITests: XCTestCase {
     snapshot("ios-mask-not-painted")
   }
 
-  /// 스크립트가 확인한 사본 하나를 바꿔 둔 상태: 올리기 요청이 실패를 삼키지 않고 알린다.
+  /// 스크립트가 1번을 이전 판 확인(픽셀 검증 표시 없음, 칠하지 않은 사본)으로 바꿔 둔 상태: 올리기 요청이 알리고 확인 창을 열지 않는다.
   func testM3_UploadRequestReportsABoundaryFailure() throws {
     openDraft()
     scrollTo(app.buttons["upload-start"]).tap()

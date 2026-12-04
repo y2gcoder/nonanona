@@ -115,7 +115,8 @@ object MaskPaint {
 
 /**
  * PNG를 한 행씩 푼다(사진 전체를 메모리에 펼치지 않는다). 8비트·비인터레이스의 회색·RGB·회색+알파·RGBA만 받는다.
- * 굽기가 쓰는 인코더(Android Skia, iOS ImageIO, 시험의 ImageIO)는 이 형식을 쓴다. 그 밖의 형식은 거짓이다.
+ * 굽기가 쓰는 인코더(Android Skia, iOS ImageIO, 시험의 ImageIO)는 이 형식을 쓴다. 그 밖의 형식(팔레트, 인터레이스, 16비트,
+ * 회색·RGB의 tRNS 투명색)은 거짓이다. tRNS를 무시하면 투명한 검정을 칠한 것으로 읽어 iOS 판정과 달라진다.
  */
 internal object PngRows {
     /** [start]가 거짓이면(볼 행이 없으면) 픽셀을 풀지 않고 참이다. [row]가 거짓이면 멈추고 거짓이다. */
@@ -144,6 +145,7 @@ internal object PngRows {
         h.readUnsignedByte()
         val interlace = h.readUnsignedByte()
         if (depth != 8 || interlace != 0) return false
+        if ((channels == 1 || channels == 3) && chunks.any { it.first == "tRNS" }) return false
         val idat = ByteArrayOutputStream()
         for ((name, range) in chunks) if (name == "IDAT") idat.write(png, range.first + 8, range.last - range.first + 1 - 12)
         val stride = width * channels

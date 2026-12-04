@@ -124,7 +124,7 @@ public actor ReceiptProcessor {
     let artifactURL = store.artifactURL(draftID, fileName)
     try store.writeProtected(artifact.pngData, to: artifactURL)
     let receipt = ConfirmedReceipt(
-      itemID: id, fields: fields, artifactFileName: fileName, artifactSHA256: artifact.sha256)
+      itemID: id, fields: fields, artifactFileName: fileName, artifactSHA256: artifact.sha256, maskVerified: true)
     var next = manifest
     next.items[index].state = .confirmed
     next.items[index].confirmed = receipt
@@ -145,7 +145,8 @@ public actor ReceiptProcessor {
   public func confirmManual(_ id: String, fields: AllowedReceiptFields) throws -> ConfirmedReceipt {
     let index = try indexOf(id, in: [.failed])
     try Self.check(fields)
-    let receipt = ConfirmedReceipt(itemID: id, fields: fields, artifactFileName: nil, artifactSHA256: nil)
+    let receipt = ConfirmedReceipt(
+      itemID: id, fields: fields, artifactFileName: nil, artifactSHA256: nil, maskVerified: false)
     var next = manifest
     next.items[index].state = .confirmed
     next.items[index].failure = nil
@@ -232,13 +233,14 @@ public actor ReceiptProcessor {
       plan: proposal.maskPlan(lineIDs: maskLineIDs, regions: regions))
   }
 
-  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 칠해졌는지는 확인할 때
-  /// 픽셀로 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고(`maskVerified`),
+  /// 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
   public func outboundReceipts() throws -> [OutboundReceipt] {
     try manifest.items.compactMap { item -> OutboundReceipt? in
       guard item.state == .confirmed, let receipt = item.confirmed else { return nil }
       // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
       guard let fileName = receipt.artifactFileName, let expected = receipt.artifactSHA256 else { return nil }
+      guard receipt.maskVerified else { throw BoundaryViolation.maskUnverified }
       guard let data = try? Data(contentsOf: store.artifactURL(draftID, fileName)) else {
         throw BoundaryViolation.artifactMissing
       }

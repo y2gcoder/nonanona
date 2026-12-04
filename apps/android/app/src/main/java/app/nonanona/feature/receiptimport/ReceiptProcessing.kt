@@ -50,12 +50,15 @@ data class AllowedReceiptFields(
 /**
  * 사용자가 확인한 영수증: 허용 필드와 가림을 구운 사본의 위치·해시. 원본과 OCR 전문은 들어가지 않는다.
  * 읽지 못한 사진에 값을 직접 입력해 확인하면 사본이 없다(artifactFileName == null). 이 경우 사진은 기기 밖으로 나가지 않는다.
+ * [maskVerified]는 해시로 고정한 그 사본의 픽셀에서 가림을 확인했다는 표시다(#129). 이 표시 없이 저장된 이전 판 확인분은
+ * 가림을 확인한 적이 없으므로 기기 밖으로 나가지 않는다.
  */
 data class ConfirmedReceipt(
     val itemId: String,
     val fields: AllowedReceiptFields,
     val artifactFileName: String?,
     val artifactSha256: String?,
+    val maskVerified: Boolean = false,
 ) {
     val isManualEntry: Boolean get() = artifactFileName == null
 
@@ -65,6 +68,7 @@ data class ConfirmedReceipt(
             .put("fields", fields.toJson())
             .put("artifactFileName", artifactFileName)
             .put("artifactSha256", artifactSha256)
+            .put("maskVerified", maskVerified)
 
     companion object {
         fun fromJson(o: JSONObject) =
@@ -73,6 +77,7 @@ data class ConfirmedReceipt(
                 AllowedReceiptFields.fromJson(o.getJSONObject("fields")),
                 if (o.isNull("artifactFileName")) null else o.getString("artifactFileName"),
                 if (o.isNull("artifactSha256")) null else o.getString("artifactSha256"),
+                o.optBoolean("maskVerified", false),
             )
     }
 }

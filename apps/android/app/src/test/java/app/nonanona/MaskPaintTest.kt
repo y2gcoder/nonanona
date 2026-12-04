@@ -12,6 +12,8 @@ import java.awt.RenderingHints
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
 import javax.imageio.ImageIO
 
 /** 가림이 사본 픽셀에 칠해졌는지 보는 규칙(#129). 굽기는 JVM 대역이고, 실제 Canvas 굽기는 에뮬레이터 E2E가 본다. */
@@ -99,6 +101,24 @@ class MaskPaintTest {
             }.dispose()
         assertTrue(MaskPaint.isPainted(png(image)) { _, _ -> listOf(band) })
         assertFalse(MaskPaint.isPainted(png(image)) { _, _ -> listOf(tilted) })
+    }
+
+    /** 회색·RGB의 tRNS는 한 색을 투명으로 만든다. 검정을 투명색으로 지정한 사본은 칠한 것이 아니다(iOS도 거절). */
+    @Test
+    fun transparentColorKeyCopiesAreRefused() {
+        val painted = JvmFlattener.flatten(photo()) { _, _ -> listOf(band) }
+        assertTrue(MaskPaint.isPainted(painted) { _, _ -> listOf(band) })
+        val body = byteArrayOf('t'.code.toByte(), 'R'.code.toByte(), 'N'.code.toByte(), 'S'.code.toByte(), 0, 0, 0, 0, 0, 0)
+        val crc = CRC32().apply { update(body) }.value.toInt()
+        val chunk =
+            ByteBuffer
+                .allocate(4 + body.size + 4)
+                .putInt(6)
+                .put(body)
+                .putInt(crc)
+                .array()
+        val keyed = painted.copyOfRange(0, 33) + chunk + painted.copyOfRange(33, painted.size)
+        assertFalse(MaskPaint.isPainted(keyed) { _, _ -> listOf(band) })
     }
 
     @Test

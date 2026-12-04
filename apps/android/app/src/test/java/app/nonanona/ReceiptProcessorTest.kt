@@ -14,6 +14,7 @@ import app.nonanona.feature.receiptimport.PngChunks
 import app.nonanona.feature.receiptimport.ProcessingFailure
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
+import app.nonanona.feature.receiptimport.ProposalBuilder
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptFlattener
 import app.nonanona.feature.receiptimport.ReceiptProcessor
@@ -734,6 +735,57 @@ class ReceiptProcessorTest {
                 store.artifactFile(draft.id, freeReceipt.artifactFileName!!).readBytes(),
             )
             assertEquals(listOf(masked, free), processor.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    /**
+     * 이 판 전에 확인돼 저장된 장은 사본 픽셀로 가림을 확인한 적이 없다. 그 사본이 칠해지지 않은 원본이어도 예전 경계는
+     * 원본과 같은 바이트만 막았고, 바이트 비교를 지운 뒤에는 그대로 나갈 수 있었다. 검증 표시가 없으면 경계가 거절한다.
+     */
+    @Test
+    fun earlierConfirmedCopyWithoutPixelCheckDoesNotLeave() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val proposal = processor.proposal(id)
+            val receipt = processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            assertTrue(receipt.maskVerified)
+            assertEquals(listOf(id), processor.outboundReceipts().map { it.receipt.itemId })
+
+            // 이전 판이 남긴 확인: 검증 표시가 없고, 사본은 가림을 굽지 않고 보조 청크만 뺀 원본이다(해시는 그 바이트에 맞다).
+            val unpainted = PngChunks.stripAncillary(store.photoFile(draft.id, draft.photos[0].name).readBytes())
+            store.artifactFile(draft.id, receipt.artifactFileName!!).writeBytes(unpainted)
+            val file = java.io.File(java.io.File(java.io.File(root, "drafts"), draft.id), "processing.json")
+            val json = org.json.JSONObject(file.readText())
+            json.getJSONArray("items").getJSONObject(0).getJSONObject("confirmed").apply {
+                remove("maskVerified")
+                put("artifactSha256", ProposalBuilder.sha256Hex(unpainted))
+            }
+            file.writeText(json.toString())
+
+            val reopened = processor(store, TruthRecognizer())
+            assertEquals(
+                ItemState.Confirmed,
+                reopened
+                    .snapshot()
+                    .items
+                    .single()
+                    .state,
+            )
+            try {
+                reopened.outboundReceipts()
+                fail("unverified earlier confirmation must not leave")
+            } catch (e: BoundaryViolation) {
+                assertEquals("mask_unverified", e.reason)
+            }
         }
 
     /**

@@ -209,7 +209,7 @@ class ReceiptProcessor(
             val fileName = "$id.png"
             val artifactFile = store.artifactFile(draftId, fileName)
             store.writeAtomic(artifactFile, artifact.pngBytes)
-            val receipt = ConfirmedReceipt(id, fields, fileName, artifact.sha256)
+            val receipt = ConfirmedReceipt(id, fields, fileName, artifact.sha256, maskVerified = true)
             try {
                 commit(item.copy(state = ItemState.Confirmed, confirmed = receipt))
             } catch (e: ReceiptStorageException) {
@@ -320,8 +320,8 @@ class ReceiptProcessor(
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고(가림이 칠해졌는지는 확인할 때
-     * 픽셀로 본다) 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고([ConfirmedReceipt.maskVerified]),
+     * 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
         mutex.withLock {
@@ -330,6 +330,7 @@ class ReceiptProcessor(
                 // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
                 val fileName = receipt.artifactFileName ?: return@mapNotNull null
                 val expected = receipt.artifactSha256 ?: return@mapNotNull null
+                if (!receipt.maskVerified) throw BoundaryViolation("mask_unverified")
                 val artifact = store.artifactFile(draftId, fileName)
                 if (!artifact.isFile) throw BoundaryViolation("artifact_missing")
                 val bytes = artifact.readBytes()

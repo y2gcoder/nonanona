@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ReceiptImport
 import SwiftUI
@@ -105,6 +106,19 @@ private func until(_ what: String, timeout: Duration = .seconds(60), _ condition
   }
 }
 
+/// PNG에서 IHDR·IDAT·IEND만 남긴다. 픽셀은 같고 메타데이터만 빠진, 가림을 굽지 않은 사본을 만든다.
+private func criticalChunks(_ png: Data) -> Data {
+  var out = Data(png.prefix(8))
+  var i = 8
+  while i + 8 <= png.count {
+    let length = png[i..<i + 4].reduce(0) { $0 << 8 | Int($1) }
+    let type = String(decoding: png[i + 4..<i + 8], as: UTF8.self)
+    if ["IHDR", "IDAT", "IEND"].contains(type) { out.append(png[i..<i + 12 + length]) }
+    i += 12 + length
+  }
+  return out
+}
+
 @MainActor
 struct AdaptiveStateTests {
   private let root = FileManager.default.temporaryDirectory.appending(path: "adaptive-\(UUID().uuidString)")
@@ -177,6 +191,43 @@ struct AdaptiveStateTests {
     try await until("올리기가") { model.uploads[draft.id] == .done(created: 1, replayed: 0) }
     #expect(trips.submissions == [TripID(value: "trip-SYNTHTRIPA01")])
     #expect(model.uploadConfirmation == nil)
+  }
+
+  /// 이 판 전에 확인돼 가림 검증 표시가 없는 장은, 사본이 칠해지지 않은 원본이어도 해시만 맞으면 나갈 수 있었다.
+  /// 이제 올리기 요청이 확인 창을 열지 않고 Android와 같은 "올리지 못했어요"를 보인다(#129).
+  @Test func uploadRequestRefusesAnEarlierConfirmationWithoutPixelCheck() async throws {
+    let (first, draft) = try model()
+    await first.load()
+    try await until("처리가") { first.processing[draft.id]?.processedCount == 2 }
+    let ready = try #require(first.processing[draft.id]?.items.first { $0.state == .ready })
+    first.debugConfirmWithSuggestions(draftID: draft.id, itemID: ready.id)
+    try await until("확인이") { first.confirmedCount(draftID: draft.id) == 1 }
+
+    // 이전 판이 남긴 확인: 검증 표시가 없고, 사본은 가림을 굽지 않고 보조 청크만 뺀 원본이다(해시는 그 바이트에 맞다).
+    let folder = root.appending(path: "receipt-import/drafts/\(draft.id)")
+    let original = criticalChunks(try Data(contentsOf: folder.appending(path: ready.photoFileName)))
+    let manifestURL = folder.appending(path: "processing.json")
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+    var items = try #require(json["items"] as? [[String: Any]])
+    let index = try #require(items.firstIndex { $0["id"] as? String == ready.id })
+    var confirmed = try #require(items[index]["confirmed"] as? [String: Any])
+    let fileName = try #require(confirmed["artifactFileName"] as? String)
+    try original.write(to: folder.appending(path: "confirmed/\(fileName)"))
+    confirmed["maskVerified"] = nil
+    confirmed["artifactSHA256"] = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+    items[index]["confirmed"] = confirmed
+    json["items"] = items
+    try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
+
+    let (model, _) = try model()
+    await model.load()
+    try await until("초안이") { model.confirmedCount(draftID: draft.id) == 1 }
+    model.handle(url: URL(string: "nonanona://invite/SYNTHTRIPA01")!)
+    await model.joinPendingInvite()
+    await model.requestUpload(draftID: draft.id)
+    #expect(model.uploadConfirmation == nil)
+    #expect(model.uploads[draft.id] == .failed(.unknown, uploadedBefore: 0))
+    #expect(trips.submissions.isEmpty)
   }
 
   /// 확인 창이 열린 사이 다른 초대로 올릴 곳이 바뀌면, 예전 확인으로는 아무것도 올리지 않는다.

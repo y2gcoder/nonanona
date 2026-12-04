@@ -13,13 +13,35 @@ public enum ProcessingFailure: String, Error, Codable, Equatable, Sendable {
 
 /// 사용자가 확인한 영수증: 허용 필드와 가림을 구운 사본의 위치·해시. 원본과 OCR 전문은 들어가지 않는다.
 /// 읽지 못한 사진에 값을 직접 입력해 확인하면 사본이 없다(`artifactFileName == nil`). 이 경우 사진은 기기 밖으로 나가지 않는다.
+/// `maskVerified`는 해시로 고정한 그 사본의 픽셀에서 가림을 확인했다는 표시다(#129). 이 표시 없이 저장된 이전 판 확인분은
+/// 가림을 확인한 적이 없으므로 기기 밖으로 나가지 않는다.
 public struct ConfirmedReceipt: Codable, Equatable, Sendable {
   public let itemID: String
   public let fields: AllowedReceiptFields
   public let artifactFileName: String?
   public let artifactSHA256: String?
+  public let maskVerified: Bool
 
   public var isManualEntry: Bool { artifactFileName == nil }
+
+  init(
+    itemID: String, fields: AllowedReceiptFields, artifactFileName: String?, artifactSHA256: String?, maskVerified: Bool
+  ) {
+    self.itemID = itemID
+    self.fields = fields
+    self.artifactFileName = artifactFileName
+    self.artifactSHA256 = artifactSHA256
+    self.maskVerified = maskVerified
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    itemID = try c.decode(String.self, forKey: .itemID)
+    fields = try c.decode(AllowedReceiptFields.self, forKey: .fields)
+    artifactFileName = try c.decodeIfPresent(String.self, forKey: .artifactFileName)
+    artifactSHA256 = try c.decodeIfPresent(String.self, forKey: .artifactSHA256)
+    maskVerified = try c.decodeIfPresent(Bool.self, forKey: .maskVerified) ?? false
+  }
 }
 
 /// 기기 밖으로 보낼 수 있는 한 건: 확인한 영수증과, 경계 검사를 통과한 가림 사본 바이트·해시.
@@ -100,5 +122,7 @@ public enum ProcessorError: Error, Equatable {
 public enum BoundaryViolation: Error, Equatable {
   case artifactMissing
   case artifactHashMismatch
+  /// 확인할 때 사본 픽셀로 가림을 확인하지 않은 이전 판 확인분.
+  case maskUnverified
   case disallowedPNGChunk(String)
 }

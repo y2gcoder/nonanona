@@ -1997,6 +1997,65 @@
         {"text": "端末 01 番号 4938", "box": [40, 600, 300, 620]}
       ],
       "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "existing-labels-far-value-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "기존 라벨 둘의 값 소속과 안내는 새 라벨 규칙과 무관하게 그대로다. 오른쪽 라벨의 거리 밖 값도 기존처럼 가리고 승인번호 라벨의 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [20, 600, 270, 620]},
+        {"text": "회원번호 7281", "box": [275, 600, 345, 620]},
+        {"text": "739138", "box": [506, 600, 571, 620]}
+      ],
+      "expect": {"masked": {"value": [508, 603, 569, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "existing-labels-far-value-reversed-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "같은 배치를 OCR 배열 역순으로 준다.",
+      "lines": [
+        {"text": "739138", "box": [506, 600, 571, 620]},
+        {"text": "회원번호 7281", "box": [275, 600, 345, 620]},
+        {"text": "승인번호 거래 정보 참고", "box": [20, 600, 270, 620]}
+      ],
+      "expect": {"masked": {"value": [508, 603, 569, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approval-then-new-cardno-in-one-box-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "한 상자의 서로 다른 라벨. 카드번호 값은 가리고, 값이 없는 승인번호 라벨의 확인 안내는 남는다.",
+      "lines": [
+        {"text": "승인번호 CARDNO AB12", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "new-number-suffix-joins-existing-label",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "정상 대조. 공백으로 이은 번호 접미사(会員 番号)는 한 라벨이라 값 하나로 짝이 된다.",
+      "lines": [
+        {"text": "会員 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-beside-new-label-keeps-margin-off",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "새 라벨 줄의 가림 여백이 옆의 가게 번호 상자(공백 낀 端末 番号)에 닿아도 그 상자는 보존 상자로 되돌린다.",
+      "lines": [
+        {"text": "TELEPHONE 4402", "box": [40, 600, 200, 620]},
+        {"text": "端末 番号 0312", "box": [201, 600, 330, 620]}
+      ],
+      "expect": {"masked": {"value": [42, 603, 198, 617]}, "visible": {"store": [203, 603, 328, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-many-spaces-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "같은 상자에서 가게 정보 낱말과 番号 사이가 공백뿐이면 공백 수와 상관없이 가게 정보다.",
+      "lines": [
+        {"text": "POS      番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
     }
   ]
 }

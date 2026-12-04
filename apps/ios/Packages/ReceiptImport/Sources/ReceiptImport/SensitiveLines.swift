@@ -8,13 +8,28 @@ struct SensitiveLines {
   let tilt: Double
   let isTilted: Bool
 
+  /// 기존 라벨만으로 고른 가림과 안내를 그대로 두고, 새 라벨(#88)을 더해 고른 가림과 안내를 합친다. 새 라벨은 기존 라벨끼리의
+  /// 값 소속과 안내를 바꾸지 않고 가림과 안내를 더하기만 한다.
   init(_ ocr: OCRResult) {
-    let rows = ocr.lines.map { Row(line: $0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight)) }
+    let existing = Self.select(ocr, addedLabels: false)
+    let extended = Self.select(ocr, addedLabels: true)
+    ids = existing.ids.union(extended.ids)
+    unmatchedLabel = existing.unmatchedLabel || extended.unmatchedLabel
+    tilt = existing.tilt
+    isTilted = existing.isTilted
+  }
+
+  private static func select(_ ocr: OCRResult, addedLabels: Bool) -> (
+    ids: Set<Int>, unmatchedLabel: Bool, tilt: Double, isTilted: Bool
+  ) {
+    let rows = ocr.lines.map {
+      Row(line: $0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight), addedLabels: addedLabels)
+    }
     let angles = rows.filter { $0.span >= 3 * $0.height }.map(\.angle).sorted()
     let absolute = angles.map(abs).sorted()
-    tilt = absolute.isEmpty ? 0 : absolute[absolute.count * 3 / 4]
+    let tilt = absolute.isEmpty ? 0 : absolute[absolute.count * 3 / 4]
     // 일정하게 회전한 행은 가림 다각형도 함께 회전한다. 행 사이 각도가 벌어지는 경우만 불확실하다.
-    isTilted = angles.count >= 5 && angles[angles.count * 4 / 5] - angles[angles.count / 5] > 4
+    let isTilted = angles.count >= 5 && angles[angles.count * 4 / 5] - angles[angles.count / 5] > 4
     let commercialRows = rows.filter { $0.text.protectsCommercialRow }
     var selected = Set(
       rows.filter { row in
@@ -29,9 +44,8 @@ struct SensitiveLines {
       selected.insert(label.line.id)
       let neighbors = rows.filter { $0.line.id != label.line.id }
       let row = neighbors.filter { label.sameRow(as: $0) }
-      // 같은 행의 다른 라벨은 이 라벨의 값이 닿는 범위의 경계다. 값은 시작점이 그 값의 중심보다 앞서고 그 값에 닿는 라벨 중 가장 가까운
-      // 라벨의 것이다(상자가 겹쳐도 같다). 닿지 않는 라벨은 값을 가져가지 못한다. 가격·날짜 상자는 경계가 아니다(값 뒤 조각을 계속 묶고,
-      // 가격 자체는 묶지 않는다).
+      // 같은 행의 다른 라벨은 이 라벨의 값이 닿는 범위의 경계다. 값은 시작점이 그 값의 중심보다 앞서는 라벨 중 가장 가까운 라벨의
+      // 것이다(상자가 겹쳐도 같다). 가격·날짜 상자는 경계가 아니다(값 뒤 조각을 계속 묶고, 가격 자체는 묶지 않는다).
       let walls = row.filter { $0.text.hasLabel || $0.text.isWeakStandaloneLabel }
       // 다른 필드명(수량·결제 금액 등)도 값의 소유자다. 그 필드의 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
       let fields = row.filter { $0.text.isFieldName }
@@ -39,8 +53,7 @@ struct SensitiveLines {
       func owner(_ candidate: Row) -> Int? {
         let mid = (candidate.left.x + candidate.right.x) / 2
         let owners =
-          [(label.left.x, 0)]
-          + walls.filter { $0.line.id != candidate.line.id && $0.isNear(candidate) }.map { ($0.left.x, 1) }
+          [(label.left.x, 0)] + walls.filter { $0.line.id != candidate.line.id }.map { ($0.left.x, 1) }
           + fields.filter { $0.line.id != candidate.line.id }.map { ($0.left.x, 2) }
         return owners.filter { $0.0 < mid }.max { $0.0 < $1.0 }?.1
       }
@@ -142,10 +155,10 @@ struct SensitiveLines {
       if looseDigit || trailing.contains(where: { !selected.contains($0.line.id) }) { hasUnpairedLabel = true }
     }
     if !skipped.subtracting(selected).isEmpty { hasUnpairedLabel = true }
-    ids = selected
-    unmatchedLabel =
+    let unmatchedLabel =
       hasUnpairedLabel
       || rows.contains { selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveCorners == nil }
+    return (selected, unmatchedLabel, tilt, isTilted)
   }
 
   private struct Row {
@@ -155,7 +168,7 @@ struct SensitiveLines {
     let height: Double
     let text: SensitiveText
 
-    init(line: OCRLine, width: Double, height imageHeight: Double) {
+    init(line: OCRLine, width: Double, height imageHeight: Double, addedLabels: Bool) {
       self.line = line
       let quad = line.maskCorners.map { CGPoint(x: $0.x * width, y: $0.y * imageHeight) }
       left = Self.midpoint(quad[0], quad[3])
@@ -164,7 +177,7 @@ struct SensitiveLines {
         1,
         (hypot(quad[0].x - quad[3].x, quad[0].y - quad[3].y)
           + hypot(quad[1].x - quad[2].x, quad[1].y - quad[2].y)) / 2)
-      text = SensitiveText(line.text)
+      text = SensitiveText(line.text, addedLabels: addedLabels)
     }
 
     var span: Double { max(1, right.x - left.x) }

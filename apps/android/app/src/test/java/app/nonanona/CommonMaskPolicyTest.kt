@@ -162,5 +162,8 @@ class CommonMaskPolicyTest {
             "card-sequence-three-digit-value-keeps-review:missing.unpairedLabel",
             "terminal-number-with-space-stays-visible:visible.line",
             "registration-number-with-ideographic-space-stays-visible:visible.line",
+            "approval-then-new-cardno-in-one-box-keeps-review:missing.unpairedLabel",
+            "store-number-beside-new-label-keeps-margin-off:visible.store",
+            "store-number-many-spaces-stays-visible:visible.line",
         )
 }

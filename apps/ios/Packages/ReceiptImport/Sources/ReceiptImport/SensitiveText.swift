@@ -2,11 +2,14 @@ import Foundation
 
 /// 가림 전용 문자 판정. 품목 추출의 OCR 전문과 문자열은 바꾸지 않는다.
 struct SensitiveText {
-  /// Android `SensitiveText.label`과 같은 라벨이다. 붙여 쓴 영문 라벨은 정해진 꼬리(`AUTHCODE`, `APPRNO`, `MEMBERNO`)만 받아
-  /// 승인 상태 낱말(`APPROVED`)이나 상호(`MEMBERS`)는 라벨이 아니다. 단독 `番号`는 가게 정보(レジ·登録·端末·POS 번호, 사이 공백 포함)를 뺀다.
   private static let labels = expression(
-    #"(?<![A-Z])(?:TEL(?:EPHONE)?|phone|card(?:NO)?|reservation|booking|PIN|approval|authori[sz]ation|member(?:ship)?|(?:AUTH|APPR|MEMBER)(?:NO|CODE|CD|ID|NUM(?:BER)?)?)(?![A-Z])|電話|カ[ー一\-]ド|会員|承認|予約\s*(?:番号|ID|コード|No)|お客様\s*番号|會員\s*(?:號碼|编号)|(?<!(?:レジ|登録|端末|POS)\s{0,4})番号|號碼|카드\s*번호|승인\s*번호|회원\s*번호|예약\s*번호|전화(?:\s*번호)?|연락처"#
+    #"(?<![A-Z])(?:TEL|phone|card|reservation|booking|PIN|approval|authori[sz]ation|member(?:ship)?|AUTH|APPR)(?![A-Z])|電話|カ[ー一\-]ド|会員|承認|予約\s*(?:番号|ID|コード|No)|お客様\s*番号|會員\s*(?:號碼|编号)|카드\s*번호|승인\s*번호|회원\s*번호|예약\s*번호|전화(?:\s*번호)?|연락처"#
   )
+  /// Android가 더 아는 라벨(#88). 기존 라벨·기존 값·가게 정보 번호와 겹치지 않을 때만 라벨이고(`AUTH AB12CARDNO`의 CARDNO는
+  /// 기존 값의 일부다), 기존 라벨의 값 범위와 짝은 바꾸지 않는다. 붙여 쓴 영문 라벨은 정해진 꼬리만 받아 `APPROVED`·`MEMBERS`는
+  /// 라벨이 아니다.
+  private static let addedLabels = expression(
+    #"(?<![A-Z])(?:TELEPHONE|CARDNO|(?:AUTH|APPR|MEMBER)(?:NO|CODE|CD|ID|NUM(?:BER)?))(?![A-Z])|番号|號碼"#)
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
   /// - 바로 뒤에 번호 값(숫자 2자리 이상이 든 영문·숫자)이 붙으면 라벨이다(`승인 4938`, `승인 46`, `예약: AB12`).
   /// - 줄이 그 낱말로 끝나면(`승인`, `결제 카드`) 값이 따로 읽힌 독립 라벨이다. `SensitiveLines`가 강한 라벨처럼 같은 행·다음 행에서
@@ -14,7 +17,9 @@ struct SensitiveText {
   /// - 문구 속 낱말(`예약 확정`, `가상카드 일시불`, `예약 2명`)은 라벨이 아니다.
   /// 사업자(등록)·등록·가맹점 번호는 가게 정보라 띄어쓰기와 상관없이 뺀다.
   private static let weakLabels = expression(#"카드|승인|회원|예약|번호"#)
-  private static let storeNumber = expression(#"(?:사업자\s*(?:등록\s*)?|등록\s*|가맹점\s*)번호"#)
+  /// 가게 정보 번호(사업자·등록·가맹점 번호, レジ·登録·端末·POS 番号). 사이 공백 수와 상관없다. 라벨에서 빼고 가림 여백에서 되돌린다.
+  private static let storeNumberPattern = #"(?:사업자\s*(?:등록\s*)?|등록\s*|가맹점\s*)번호|(?:レジ|登録|端末|POS)\s*番号"#
+  private static let storeNumber = expression(storeNumberPattern)
   private static let weakEnding = expression(#"^\s*[:：.#\-]?\s*$"#)
   private static let weakValue = expression(
     #"^\s*[:：.#\-]?\s*(?:번호\s*[:：.#\-]?\s*)?([A-Z0-9*●•#×][A-Z0-9*●•#×\-‐–−|_]*)"#)
@@ -46,9 +51,8 @@ struct SensitiveText {
   let isWeakStandaloneLabel: Bool
   let labelRanges: [NSRange]
   let valueRanges: [NSRange]
-  /// 줄의 라벨마다 뒤 값이 짝의 근거다. 붙었거나 공백만 사이에 둔 라벨(`承認番号`, `会員 番号`)은 한 라벨로 보고 그 묶음의 값을 쓴다.
-  /// 근거는 Android `hasPayload`의 값 조건과 같다: 약한 라벨의 값, 숫자 3자리 이상, 가림 기호가 든 카드 표기, 영문·숫자 4자 이상에
-  /// 숫자 2자리 이상. `カードシーケンス番号 00`은 番号 값이 짧고, `カードシーケンス番号 123`은 앞 `カード`에 값이 없어 확인을 안내한다.
+  /// 라벨 뒤 값이 짝의 근거다. 기존 라벨은 그중 하나라도 값이 있으면 짝이다(main과 같다). 추가 라벨은 각자 Android `hasPayload`의
+  /// 값 조건(숫자 3자리 이상, 가림 기호가 든 카드 표기, 영문·숫자 4자 이상에 숫자 2자리 이상)을 채운 값이 있어야 한다.
   let hasPayload: Bool
   private let strongNumberRanges: [NSRange]
   private let bookingRanges: [NSRange]
@@ -56,7 +60,8 @@ struct SensitiveText {
   let isProtected: Bool
   let protectsCommercialRow: Bool
 
-  init(_ original: String) {
+  /// `addedLabels`가 false면 기존 라벨만 본다(`SensitiveLines`가 기존 선택과 안내를 그대로 얻는다).
+  init(_ original: String, addedLabels: Bool = true) {
     let normalized = Self.normalize(original)
     text = normalized
     let units = normalized as NSString
@@ -79,7 +84,33 @@ struct SensitiveText {
       return value.filter(\.isNumber).count >= 2
         && !boundaries.contains { NSIntersectionRange($0, shifted).length > 0 }
     }
-    let labelRanges = (strongLabels + weakLabels).sorted { $0.location < $1.location }
+    let existingLabels = (strongLabels + weakLabels).sorted { $0.location < $1.location }
+    func value(after label: NSRange, before nextLabel: Int) -> NSRange? {
+      let start = NSMaxRange(label)
+      let end = boundaries.lazy.map(\.location).filter { $0 >= start }.min().map { min($0, nextLabel) } ?? nextLabel
+      guard start < end else { return nil }
+      let tail = units.substring(with: NSRange(location: start, length: end - start))
+      let tailRange = NSRange(location: 0, length: tail.utf16.count)
+      let prefix = Self.qualifiers.firstMatch(in: tail, range: tailRange)?.range.length ?? 0
+      let value = String(tail.dropFirst(prefix))
+      guard let hit = Self.labelledValue.firstMatch(in: value, range: NSRange(location: 0, length: value.utf16.count)),
+        (value as NSString).substring(with: hit.range).contains(where: \.isNumber)
+      else { return nil }
+      return NSRange(location: start + prefix, length: hit.range.length)
+    }
+    let existingValues = existingLabels.enumerated().map { index, label in
+      value(after: label, before: index + 1 < existingLabels.count ? existingLabels[index + 1].location : range.length)
+    }
+    let claimed = existingLabels + existingValues.compactMap { $0 } + stores
+    let added =
+      addedLabels
+      ? Self.addedLabels.matches(in: normalized, range: range).map(\.range).filter { label in
+        !claimed.contains { NSIntersectionRange($0, label).length > 0 }
+      } : []
+    let labelRanges = (existingLabels + added).sorted { $0.location < $1.location }
+    let addedValues = added.map { label in
+      value(after: label, before: labelRanges.first { $0.location > label.location }?.location ?? range.length)
+    }
     isWeakStandaloneLabel =
       labelRanges.isEmpty
       && weakWords.last.map { last in
@@ -106,36 +137,10 @@ struct SensitiveText {
     strongNumberRanges = (cards + bareNumbers).filter { number in
       (!businessField || !labelRanges.isEmpty) && !boundaries.contains { NSIntersectionRange($0, number).length > 0 }
     }
-    let values = labelRanges.enumerated().map { index, label -> NSRange? in
-      let start = NSMaxRange(label)
-      let nextLabel = index + 1 < labelRanges.count ? labelRanges[index + 1].location : range.length
-      let end = boundaries.lazy.map(\.location).filter { $0 >= start }.min().map { min($0, nextLabel) } ?? nextLabel
-      guard start < end else { return nil }
-      let tail = units.substring(with: NSRange(location: start, length: end - start))
-      let tailRange = NSRange(location: 0, length: tail.utf16.count)
-      let prefix = Self.qualifiers.firstMatch(in: tail, range: tailRange)?.range.length ?? 0
-      let value = String(tail.dropFirst(prefix))
-      guard let hit = Self.labelledValue.firstMatch(in: value, range: NSRange(location: 0, length: value.utf16.count)),
-        (value as NSString).substring(with: hit.range).contains(where: \.isNumber)
-      else { return nil }
-      return NSRange(location: start + prefix, length: hit.range.length)
-    }
-    valueRanges = values.compactMap { $0 }
-    var everyRunPaired = true
-    var runPaired = false
-    for (index, (label, value)) in zip(labelRanges, values).enumerated() {
-      if index > 0 {
-        let gap = NSMaxRange(labelRanges[index - 1])
-        let between =
-          label.location > gap ? units.substring(with: NSRange(location: gap, length: label.location - gap)) : ""
-        if !between.allSatisfy(\.isWhitespace) {
-          everyRunPaired = everyRunPaired && runPaired
-          runPaired = false
-        }
-      }
-      if let value, weakLabels.contains(label) || Self.isPayload(units.substring(with: value)) { runPaired = true }
-    }
-    hasPayload = !labelRanges.isEmpty && everyRunPaired && runPaired
+    valueRanges = (existingValues + addedValues).compactMap { $0 }
+    hasPayload =
+      !labelRanges.isEmpty && (existingLabels.isEmpty || existingValues.contains { $0 != nil })
+      && addedValues.allSatisfy { value in value.map { Self.isPayload(units.substring(with: $0)) } ?? false }
   }
 
   private static func isPayload(_ value: String) -> Bool {
@@ -154,9 +159,9 @@ struct SensitiveText {
       && Self.fieldNames.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
   }
 
-  private static let storeInfo = expression(#"(?:사업자\s*(?:등록\s*)?|등록\s*|가맹점\s*)번호|레지"#)
+  private static let storeInfo = expression(storeNumberPattern + "|레지")
 
-  /// 한국어 가게 정보(가맹점·사업자·등록 번호, 레지). 가림 여백이 닿지 않게 지킨다(ADR-0005·0013).
+  /// 가게 정보(가맹점·사업자·등록 번호, 레지, レジ·登録·端末·POS 番号). 가림 여백이 닿지 않게 지킨다(ADR-0005·0013).
   var isStoreInfo: Bool {
     !hasLabel && Self.storeInfo.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
   }

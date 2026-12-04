@@ -1,0 +1,118 @@
+import XCTest
+
+/// 가림 적용 픽셀 검증(#129). 사진 앱에서 가상 영수증 3장 공유 → 2번 사진은 가림 제안을 비우고(가림 0곳), 3번 사진은 확인할 때
+/// 가림을 칠하지 않게 한 debug 훅으로 띄운다 → 검토 화면에서 1·2번은 확인되고 3번은 "가림이 사본에 칠해지지 않아…"로 막힌다
+/// → (스크립트: 확인한 사본 하나를 바꿔 경계 검사를 실패시킴) → 올리기 요청이 "올리지 못했어요"를 보인다 → (스크립트: 되돌림)
+/// → 최종 확인 2장, 올림 2장. `scripts/e2e-mask-check.sh`가 단계 사이에 사본을 바꾸고 호스트에서 픽셀을 검사한다.
+@MainActor
+final class MaskCheckUITests: XCTestCase {
+  private let app = XCUIApplication()
+
+  override func setUp() async throws {
+    continueAfterFailure = false
+  }
+
+  func testM1_ShareThreePhotos() throws {
+    shareFromPhotos(matchingEach: ["METADATA r01,", "METADATA r02,", "METADATA r03,"])
+  }
+
+  func testM2_ReviewRefusesTheUnpaintedMask() throws {
+    app.launchEnvironment = ["NONANONA_DROP_SUGGESTIONS_POSITION": "2", "NONANONA_UNPAINTED_MASK_POSITION": "3"]
+    app.launch()
+    joinRoom()
+
+    let row = app.buttons["draft-row"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    let summary = app.staticTexts["processing-summary"]
+    waitFor(timeout: 120) { summary.exists && summary.label == "읽음 3/3" }
+
+    scrollTo(app.buttons["item-1-open"]).tap()
+    XCTAssertTrue(app.navigationBars["사진 1"].waitForExistence(timeout: 10))
+    confirmNext()
+    XCTAssertTrue(app.navigationBars["사진 2"].waitForExistence(timeout: 15), "1번은 확인되고 2번이 열린다")
+    XCTAssertEqual(scrollTo(app.staticTexts["mask-count"]).label, "가림 0곳")
+    confirmNext()
+    XCTAssertTrue(app.navigationBars["사진 3"].waitForExistence(timeout: 15), "가림 0곳인 2번도 확인된다")
+    confirmNext()
+    let error = app.staticTexts["review-confirm-error"]
+    XCTAssertTrue(error.waitForExistence(timeout: 15))
+    XCTAssertTrue(error.label.hasPrefix("가림이 사본에 칠해지지 않아 확인하지 않았어요."), error.label)
+    XCTAssertTrue(app.navigationBars["사진 3"].exists, "다음 사진으로 가지 않는다")
+    snapshot("ios-mask-not-painted")
+  }
+
+  /// 스크립트가 확인한 사본 하나를 바꿔 둔 상태: 올리기 요청이 실패를 삼키지 않고 알린다.
+  func testM3_UploadRequestReportsABoundaryFailure() throws {
+    openDraft()
+    scrollTo(app.buttons["upload-start"]).tap()
+    let status = app.staticTexts["upload-status"]
+    waitFor(timeout: 15) { status.exists && status.label == "올리지 못했어요. 다시 시도해 주세요." }
+    XCTAssertFalse(app.buttons.matching(identifier: "upload-final").firstMatch.exists, "최종 확인 창을 열지 않는다")
+    snapshot("ios-mask-upload-request-failed")
+  }
+
+  /// 스크립트가 사본을 되돌린 상태: 최종 확인은 확인한 2장이고, 2장이 올라간다.
+  func testM4_UploadsTheTwoConfirmedReceipts() throws {
+    openDraft()
+    scrollTo(app.buttons["upload-start"]).tap()
+    let title = app.staticTexts["‘가상 도쿄 여행’에 영수증 2장을 올릴까요?"]
+    let final = app.buttons.matching(identifier: "upload-final").firstMatch
+    XCTAssertTrue(final.waitForExistence(timeout: 10))
+    XCTAssertTrue(title.exists)
+    snapshot("ios-mask-upload-confirmation")
+    final.tap()
+    let status = app.staticTexts["upload-status"]
+    waitFor(timeout: 30) { status.exists && status.label == "올림 2장(이미 올린 0장 포함)" }
+    snapshot("ios-mask-uploaded")
+  }
+
+  /// 테스트 구현체의 여행방은 앱을 다시 열면 비므로 실행마다 같은 초대로 참여한다.
+  private func joinRoom() {
+    openLink("nonanona://invite/SYNTHINVITE01")
+    app.buttons["invite-primary"].tap()
+    let apple = app.buttons["login-apple"]
+    if apple.waitForExistence(timeout: 5) { apple.tap() }
+    XCTAssertTrue(app.staticTexts["참여함"].waitForExistence(timeout: 15))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+  }
+
+  private func openDraft() {
+    app.launchEnvironment = [:]
+    app.launch()
+    joinRoom()
+    let row = app.buttons["draft-row"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    XCTAssertTrue(app.staticTexts["processing-summary"].waitForExistence(timeout: 10))
+  }
+
+  private func confirmNext() {
+    let confirm = app.buttons["review-confirm-next"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+    waitFor(timeout: 10) { confirm.isEnabled }
+    confirm.tap()
+  }
+
+  /// 목록의 행은 화면 밖이면 접근성 트리에 없다. 보일 때까지 넘긴다.
+  @discardableResult
+  private func scrollTo(_ element: XCUIElement) -> XCUIElement {
+    for direction in [true, false] {
+      for _ in 0..<6 {
+        if element.exists && element.isHittable { return element }
+        let list = app.collectionViews.firstMatch
+        direction ? list.swipeUp(velocity: .slow) : list.swipeDown(velocity: .slow)
+      }
+    }
+    return element
+  }
+
+  private func waitFor(timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if condition() { return }
+      Thread.sleep(forTimeInterval: 0.3)
+    }
+    XCTFail("condition not met in \(timeout)s")
+  }
+}

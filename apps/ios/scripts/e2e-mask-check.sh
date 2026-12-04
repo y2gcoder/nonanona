@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# iOS 시뮬레이터 E2E(가림 적용 픽셀 검증 #129, 테스트 구현체): 사진 앱에서 가상 영수증 3장 공유 → Vision OCR
+#   → 검토 화면에서 정상 가림·가림 0곳 확인, 가림을 칠하지 않게 한 장은 확인에서 막히고 알림(사본 없음)
+#   → 호스트에서 정상 사본의 민감 글자 픽셀 검정·가림 0곳 사본 픽셀이 원본과 같은지 검사
+#   → 확인한 사본 하나를 바꿔 올리기 요청이 "올리지 못했어요"를 보이는지 → 되돌려 최종 확인 2장·올림 2장.
+# 사용: apps/ios/scripts/e2e-mask-check.sh <simulator-udid> [증거 폴더]
+set -euo pipefail
+UDID="$1"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+FIXTURES="$HERE/../fixtures/receipts"
+OUT="${2:-$(mktemp -d)}"
+WORK="${WORK:-$(mktemp -d)}"
+mkdir -p "$WORK" "$OUT/screens"
+APP_ID=app.nonanona
+GROUP=group.app.nonanona
+log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/ios-e2e-mask-check.log"; }
+: > "$OUT/ios-e2e-mask-check.log"
+cd "$HERE"
+
+log "build-for-testing (Debug, test backend)"
+xcodebuild build-for-testing -project Nonanona.xcodeproj -scheme Nonanona \
+  -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$WORK/dd" NONANONA_BACKEND=test > "$WORK/build.log" 2>&1
+xcrun simctl uninstall "$UDID" "$APP_ID" || true
+xcrun simctl install "$UDID" "$WORK/dd/Build/Products/Debug-iphonesimulator/Nonanona.app"
+xcrun simctl addmedia "$UDID" "$FIXTURES"/receipt-r0[123].png
+for _ in $(seq 1 30); do
+  xcrun simctl spawn "$UDID" pluginkit -mA -p com.apple.share-services 2>/dev/null | grep -q "$APP_ID.share" && break
+  sleep 1
+done
+
+run_test() {
+  log "test $1"
+  rm -rf "$WORK/$1.xcresult" "$WORK/attachments/$1" && mkdir -p "$WORK/attachments/$1"
+  xcodebuild test-without-building -project Nonanona.xcodeproj -scheme Nonanona \
+    -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$WORK/dd" \
+    -resultBundlePath "$WORK/$1.xcresult" -only-testing:"NonanonaUITests/MaskCheckUITests/$1" \
+    > "$WORK/$1.log" 2>&1 || { grep -E "error:|Test Case" "$WORK/$1.log" | tail -20; exit 1; }
+  grep -E "Test Case .*(passed|failed)" "$WORK/$1.log" | tee -a "$OUT/ios-e2e-mask-check.log"
+  xcrun xcresulttool export attachments --path "$WORK/$1.xcresult" --output-path "$WORK/attachments/$1" > /dev/null
+}
+
+draft_dir() { ls -d "$(xcrun simctl get_app_container "$UDID" "$APP_ID" "$GROUP")"/receipt-import/drafts/*/ | head -1; }
+
+run_test testM1_ShareThreePhotos
+run_test testM2_ReviewRefusesTheUnpaintedMask
+DIR="$(draft_dir)"
+MASKED="$(python3 -I - "$DIR" "$HERE/../fixtures" "$WORK" <<'PY' | tee -a "$OUT/ios-e2e-mask-check.log" | tail -1
+import json, pathlib, sys
+d, fixtures, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+sys.path.insert(0, str(fixtures))
+import check_artifact as c
+items = sorted(json.load(open(d / "processing.json"))["items"], key=lambda i: i["position"])
+states = [i["state"] for i in items]
+print(json.dumps({"states": states, "artifacts": sorted(p.name for p in (d / "confirmed").iterdir())}))
+assert states == ["confirmed", "confirmed", "ready"], states
+assert not (d / "confirmed" / f"{items[2]['id']}.png").exists(), "unpainted copy is not written"
+for item, label in ((items[0], "masked"), (items[1], "no masks")):
+    (work / f"{label}-original.png").write_bytes((d / item["photoFileName"]).read_bytes())
+    (work / f"{label}-artifact.png").write_bytes((d / "confirmed" / item["confirmed"]["artifactFileName"]).read_bytes())
+w, h, src = c.decode((work / "no masks-original.png").read_bytes())
+aw, ah, art = c.decode((work / "no masks-artifact.png").read_bytes())
+changed = sum(src(x, y) != art(x, y) for y in range(h) for x in range(w))
+print(json.dumps({"no_masks_size": [w, h, aw, ah], "no_masks_pixels_changed": changed}))
+assert (w, h) == (aw, ah) and changed == 0
+print(d / "confirmed" / items[0]["confirmed"]["artifactFileName"])
+PY
+)"
+python3 -I "$HERE/../fixtures/check_artifact.py" "$WORK/masked-original.png" "$WORK/masked-artifact.png" \
+  | tee "$OUT/ios-mask-artifact-check.json" | tee -a "$OUT/ios-e2e-mask-check.log"
+
+log "append one byte to a confirmed copy (hash mismatch at the boundary)"
+cp "$MASKED" "$WORK/masked-backup.png"
+printf 'x' >> "$MASKED"
+run_test testM3_UploadRequestReportsABoundaryFailure
+cp "$WORK/masked-backup.png" "$MASKED"
+log "restored the confirmed copy"
+run_test testM4_UploadsTheTwoConfirmedReceipts
+
+python3 -I - "$WORK/attachments" "$OUT/screens" <<'PY'
+import json, pathlib, subprocess, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for manifest in src.glob("*/manifest.json"):
+    for test in json.loads(manifest.read_text()):
+        for a in test.get("attachments", []):
+            f = manifest.parent / a["exportedFileName"]
+            name = a.get("suggestedHumanReadableName", f.stem).split("_0_")[0]
+            if f.suffix == ".png":
+                subprocess.run(["sips", "-Z", "1000", str(f), "--out", str(dst / f"{name}.png")], check=True, capture_output=True)
+PY
+log "PASS"

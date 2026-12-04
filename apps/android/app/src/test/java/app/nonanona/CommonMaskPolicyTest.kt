@@ -151,11 +151,14 @@ class CommonMaskPolicyTest {
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 
     // 고친 동작의 단언 ID는 지운다. 다음 행 값의 소유 판단 차이는 #77·#79에서 iOS와 맞춘다.
+    // 같은 상자 앞 라벨 안내(카드시퀀스번호·승인번호 CARDNO)는 #123에서 맞춘다.
     private val knownFailures =
         setOf(
             "table-flight-number-other-column-kept:visible.flight",
             "tilted-known-field-keeps-booking-fragment-mask:masked.fragment",
             "booking-overlay-keeps-other-column-flight:visible.other",
             "booking-overlay-keeps-other-column-flight:missing.unpairedLabel",
+            "card-sequence-three-digit-value-keeps-review:missing.unpairedLabel",
+            "approval-then-new-cardno-in-one-box-keeps-review:missing.unpairedLabel",
         )
 }

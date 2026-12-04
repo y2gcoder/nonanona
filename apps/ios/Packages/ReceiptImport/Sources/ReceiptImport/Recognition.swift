@@ -13,14 +13,16 @@ public struct OCRLine: Codable, Equatable, Sendable {
   public let height: Double
   /// Vision이 읽은 글자 영역의 네 모서리. 옛 초안에는 없다.
   let corners: [CGPoint]?
-  /// 가격이나 날짜와 한 상자로 읽힌 번호의 글자 범위.
+  /// 가격이나 날짜와 한 상자로 읽힌 번호의 글자 범위(기존 라벨 판정, main과 같다).
   let sensitiveCorners: [CGPoint]?
+  /// 새 라벨(#88)이 그 밖에 더한 값의 글자 범위(값마다 하나). 나누지 못했으면 없다. `sensitiveQuads`가 둘을 합친다.
+  let addedSensitiveCorners: [[CGPoint]]?
   /// Vision이 준 줄 신뢰도(0~1). 언어 선택(`OCRLanguageChoice`)에 쓴다. 옛 초안에는 없다.
   let confidence: Double?
 
   public init(
     id: Int, text: String, x: Double, y: Double, width: Double, height: Double, corners: [CGPoint]? = nil,
-    sensitiveCorners: [CGPoint]? = nil, confidence: Double? = nil
+    sensitiveCorners: [CGPoint]? = nil, addedSensitiveCorners: [[CGPoint]]? = nil, confidence: Double? = nil
   ) {
     self.id = id
     self.text = text
@@ -30,6 +32,7 @@ public struct OCRLine: Codable, Equatable, Sendable {
     self.height = height
     self.corners = corners
     self.sensitiveCorners = sensitiveCorners
+    self.addedSensitiveCorners = addedSensitiveCorners
     self.confidence = confidence
   }
 }
@@ -161,18 +164,23 @@ public struct VisionReceiptRecognizer: ReceiptRecognizer {
             .map { CGPoint(x: $0.x, y: 1 - $0.y) }
         }
         let text = candidate.string
-        let matches = SensitiveText(text)
-        var sensitiveCorners: [CGPoint]?
-        if matches.isMixed, let range = matches.maskRange.flatMap({ SensitiveText.originalRange($0, in: text) }),
-          let box = try? candidate.boundingBox(for: range), box.boundingBox.width < b.width * 0.94
-        {
-          sensitiveCorners = corners(box)
+        func glyphs(_ range: NSRange) -> [CGPoint]? {
+          guard let range = SensitiveText.originalRange(range, in: text),
+            let box = try? candidate.boundingBox(for: range), box.boundingBox.width < b.width * 0.94
+          else { return nil }
+          return corners(box)
         }
+        let existing = SensitiveText(text, addedLabels: false)
+        let extended = SensitiveText(text)
+        let sensitiveCorners = existing.isMixed ? existing.maskRange.flatMap(glyphs) : nil
+        let added = extended.isMixed ? extended.addedRanges(beyond: existing).map(glyphs) : []
         lines.append(
           OCRLine(
             id: 0, text: text, x: b.minX, y: 1 - b.maxY, width: b.width,
             height: b.height, corners: corners(observation),
-            sensitiveCorners: sensitiveCorners, confidence: Double(candidate.confidence)))
+            sensitiveCorners: sensitiveCorners,
+            addedSensitiveCorners: added.isEmpty || added.contains { $0 == nil } ? nil : added.compactMap { $0 },
+            confidence: Double(candidate.confidence)))
       }
       tiles.append(OCRTile(top: top, height: tile.height, lines: lines))
       if bottom == height { break }
@@ -181,7 +189,8 @@ public struct VisionReceiptRecognizer: ReceiptRecognizer {
     return OCRTile.merge(tiles, imageHeight: height).enumerated().map { id, line in
       OCRLine(
         id: id, text: line.text, x: line.x, y: line.y, width: line.width, height: line.height, corners: line.corners,
-        sensitiveCorners: line.sensitiveCorners, confidence: line.confidence)
+        sensitiveCorners: line.sensitiveCorners, addedSensitiveCorners: line.addedSensitiveCorners,
+        confidence: line.confidence)
     }
   }
 

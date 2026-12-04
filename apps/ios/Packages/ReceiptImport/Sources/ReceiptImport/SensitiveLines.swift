@@ -157,7 +157,9 @@ struct SensitiveLines {
     if !skipped.subtracting(selected).isEmpty { hasUnpairedLabel = true }
     let unmatchedLabel =
       hasUnpairedLabel
-      || rows.contains { selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveCorners == nil }
+      || rows.contains {
+        selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveQuads(addedLabels: addedLabels) == nil
+      }
     return (selected, unmatchedLabel, tilt, isTilted)
   }
 
@@ -214,5 +216,19 @@ extension OCRLine {
       CGPoint(x: x, y: y), CGPoint(x: x + width, y: y),
       CGPoint(x: x + width, y: y + height), CGPoint(x: x, y: y + height),
     ]
+  }
+
+  /// 혼합 줄에서 가릴 글자 상자들. nil이면 줄 전체를 가린다. 기존 라벨 판정이 줄 전체를 요구했거나 새 라벨 값을 글자 범위로
+  /// 나누지 못했으면 줄 전체다. `addedLabels`가 false면 기존 라벨 판정의 상자만 본다(main과 같다).
+  func sensitiveQuads(addedLabels: Bool) -> [[CGPoint]]? {
+    let existing = sensitiveCorners.map { [$0] }
+    guard addedLabels else { return existing }
+    let text = SensitiveText(self.text, addedLabels: false)
+    let added = SensitiveText(self.text).addedRanges(beyond: text)
+    guard !added.isEmpty else { return existing }
+    guard let addedSensitiveCorners, addedSensitiveCorners.count == added.count,
+      existing != nil || !text.isMixed
+    else { return nil }
+    return (existing ?? []) + addedSensitiveCorners
   }
 }

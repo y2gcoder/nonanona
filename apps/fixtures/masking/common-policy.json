@@ -2056,6 +2056,15 @@
         {"text": "POS      番号 0312", "box": [40, 600, 300, 620]}
       ],
       "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "new-label-mixed-line-without-number-box-masks-line",
+      "reviews": ["issue:88", "review:codex-pr112-3"],
+      "note": "새 라벨 값과 금액이 한 상자로 읽혔는데 번호 글자 상자를 얻지 못하면(numberBox 없음) 기존 혼합 줄 규칙대로 줄 전체를 가리고 안내한다.",
+      "lines": [
+        {"text": "TELEPHONE 4402 ¥3,280", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
     }
   ]
 }

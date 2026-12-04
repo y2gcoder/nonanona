@@ -98,22 +98,21 @@ enum Masking {
               height: ceil((line.y + line.height) * height + pad) - floor(line.y * height - pad))))
         continue
       }
-      let partial = line.sensitiveCorners != nil
-      let q = (line.sensitiveCorners ?? line.maskCorners).map { CGPoint(x: $0.x * width, y: $0.y * height) }
-      let textHeight = (hypot(q[3].x - q[0].x, q[3].y - q[0].y) + hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2
-      let side = partial ? 2 : max(9, textHeight * 0.42)
-      let vertical = partial ? 3 : max(8, textHeight * 0.30)
-      black.append([
-        expanded(q[0], awayFrom: q[1], by: side, and: q[3], by: vertical),
-        expanded(q[1], awayFrom: q[0], by: side, and: q[2], by: vertical),
-        expanded(q[2], awayFrom: q[3], by: side, and: q[1], by: vertical),
-        expanded(q[3], awayFrom: q[2], by: side, and: q[0], by: vertical),
-      ])
+      let partial = line.sensitiveQuads(addedLabels: true)
       // 반드시 덮을 상자: 번호(숫자·가림 기호)가 든 줄. 숫자 없는 라벨 줄(승인, 결제 카드)은 여백과 같이 되돌림 대상이다.
-      if SensitiveText.normalize(line.text).contains(where: { $0.isNumber || "*●•#×".contains($0) }) {
-        cover.append(q)
-      } else {
-        black.append(q)
+      let numbered = SensitiveText.normalize(line.text).contains(where: { $0.isNumber || "*●•#×".contains($0) })
+      for quad in partial ?? [line.maskCorners] {
+        let q = quad.map { CGPoint(x: $0.x * width, y: $0.y * height) }
+        let textHeight = (hypot(q[3].x - q[0].x, q[3].y - q[0].y) + hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2
+        let side = partial != nil ? 2 : max(9, textHeight * 0.42)
+        let vertical = partial != nil ? 3 : max(8, textHeight * 0.30)
+        black.append([
+          expanded(q[0], awayFrom: q[1], by: side, and: q[3], by: vertical),
+          expanded(q[1], awayFrom: q[0], by: side, and: q[2], by: vertical),
+          expanded(q[2], awayFrom: q[3], by: side, and: q[1], by: vertical),
+          expanded(q[3], awayFrom: q[2], by: side, and: q[0], by: vertical),
+        ])
+        if numbered { cover.append(q) } else { black.append(q) }
       }
     }
     let restore = keptNeighbors(ocr: ocr, selected: selected).map { id in

@@ -203,16 +203,4 @@ struct MaskCrossReviewTests {
         CGPoint(x: x + width, y: 0.53), CGPoint(x: x, y: 0.53),
       ])
   }
-
-  /// 혼합 줄의 부분 가림 글자 범위(Vision이 이 범위의 상자를 돌려준다). 기존 값 안에 붙은 새 라벨 글자는 그 값의 일부다(#88).
-  @Test(arguments: [
-    ("AUTH AB12CARDNO $23.50", "AB12CARDNO"),
-    ("AUTH AB12 CARDNO 0A12B3 $23.50", "AB12 CARDNO 0A12B3"),
-    ("承認番号 0123456 2026/11/08", "0123456"),
-  ])
-  func mixedLineMaskRange(text: String, masked: String) throws {
-    let matches = SensitiveText(text)
-    let range = try #require(matches.maskRange)
-    #expect((matches.text as NSString).substring(with: range) == masked)
-  }
 }

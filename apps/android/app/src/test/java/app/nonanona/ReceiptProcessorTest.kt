@@ -761,46 +761,41 @@ class ReceiptProcessorTest {
         file.writeText(json.toString())
     }
 
+    /** 처리기를 다시 열고(앱을 다시 연 것처럼) 이전 판 확인분 정리가 끝나게 돌린다. */
+    private suspend fun reopen(store: ReceiptDraftStore) = processor(store, TruthRecognizer()).also { it.run() }
+
     /**
-     * 이 판 전에 정상으로 가려 확인한 장은 사본 픽셀 검증 표시가 없다. 그 장 때문에 새로 확인한 장까지 묶음이 막히지 않도록
-     * 처리기를 열 때 확인 전으로 되돌리고(사본은 버리고, 확인한 값은 검토 입력으로 남기고, 가림은 제안대로) 다시 확인받는다.
-     * 다시 확인하면 새 픽셀 검증을 지나 묶음 전체가 나간다.
+     * OCR 제안이 놓친 번호를 수동 띠로 가려 확인한 이전 판 확인분(#129, ADR-0019). 사본이 원본 위에 가림을 칠했으므로 되돌리지 않고
+     * 같은 사본·해시·요청 키로 나간다. 되돌려 다시 열면 띠가 사라져 가림 0곳으로 돌아오던 문제를 막는다.
      */
     @Test
-    fun earlierConfirmationReturnsForReviewAndTheBatchLeavesAfterReconfirming() =
+    fun earlierConfirmationWithAHandDrawnBandLeavesUnchanged() =
         runBlocking {
             val root = tmp.newFolder()
             val store = ReceiptDraftStore(root)
-            val draft = store.create(DraftSource.Share, listOf(fixture(0), fixture(1)))
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
             val processor = processor(store, TruthRecognizer())
             processor.run()
-            val (earlier, fresh) = processor.snapshot().items.map { it.id }
-            val proposal = processor.proposal(earlier)
-            val edited = proposal.fields.copy(merchant = "가상 고친 가게")
-            val old = processor.confirm(earlier, edited, proposal.suggestedMaskLineIds.toSet())
-            val painted = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
-            storeAsEarlierConfirmation(root, store, draft.id, old, painted)
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val band = MaskRegion.of("band-1", topPercent = 70, heightPercent = 10)
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet(), listOf(band))
+            val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
 
-            val reopened = processor(store, TruthRecognizer())
-            val returned = reopened.snapshot().items.first { it.id == earlier }
-            assertEquals(ItemState.Ready, returned.state)
-            assertTrue(returned.needsReconfirm)
-            assertEquals(1, reopened.snapshot().reconfirmCount)
-            assertFalse("이전 사본은 버린다", store.artifactFile(draft.id, old.artifactFileName!!).exists())
-            val review = reopened.review(earlier)!!
-            assertEquals("가상 고친 가게", review.merchant)
-            val resolved = review.resolved(reopened.proposal(earlier))
-            assertTrue("가림 0곳으로 넘어가지 않고 제안한 가림을 다시 고른다", resolved.maskLineIds.isNotEmpty())
-            assertEquals(proposal.suggestedMaskLineIds.toSet(), resolved.maskLineIds)
-
-            val freshProposal = reopened.proposal(fresh)
-            reopened.confirm(fresh, freshProposal.fields, freshProposal.suggestedMaskLineIds.toSet())
-            assertEquals("되돌린 장이 묶음을 막지 않는다", listOf(fresh), reopened.outboundReceipts().map { it.receipt.itemId })
-
-            val again = reopened.confirm(earlier, edited, resolved.maskLineIds)
-            assertTrue(again.maskVerified)
-            // 같은 가림 선택(제안 그대로)으로 다시 확인하면 사본이 이전과 같아, 이미 올렸어도 같은 요청 키라 서버가 재전송으로 본다(ADR-0019).
-            assertEquals("같은 사본 해시", old.artifactSha256, again.artifactSha256)
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Confirmed, item.state)
+            assertFalse(item.needsReconfirm)
+            assertTrue(item.confirmed!!.differsFromOriginal)
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals("같은 해시", old.artifactSha256, out.artifactSha256)
+            assertEquals(old.fields, out.receipt.fields)
             val room =
                 app.nonanona.feature.trip
                     .TripId("trip-synthetic")
@@ -809,26 +804,13 @@ class ReceiptProcessorTest {
                 app.nonanona.feature.trip.ReceiptExpenseUpload
                     .requestId(room, old.artifactSha256!!),
                 app.nonanona.feature.trip.ReceiptExpenseUpload
-                    .requestId(room, reopened.outboundReceipts().first().artifactSha256),
+                    .requestId(room, out.artifactSha256),
             )
-            assertFalse(
-                reopened
-                    .snapshot()
-                    .items
-                    .first { it.id == earlier }
-                    .needsReconfirm,
-            )
-            assertEquals(0, reopened.snapshot().reconfirmCount)
-            assertEquals(listOf(earlier, fresh), reopened.outboundReceipts().map { it.receipt.itemId })
-            assertEquals(listOf(earlier, fresh), processor(store, TruthRecognizer()).outboundReceipts().map { it.receipt.itemId })
         }
 
-    /**
-     * 이 판 전에 확인돼 저장된 사본이 칠해지지 않은 원본이어도(바이트 비교를 지운 뒤 그대로 나갈 수 있던 경우), 같은 경로로
-     * 확인 전으로 돌아가고 그 사본은 지워져 나가지 않는다.
-     */
+    /** 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음). */
     @Test
-    fun earlierUnpaintedConfirmationReturnsForReviewAndNeverLeaves() =
+    fun earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() =
         runBlocking {
             val root = tmp.newFolder()
             val store = ReceiptDraftStore(root)
@@ -842,22 +824,73 @@ class ReceiptProcessorTest {
                     .single()
                     .id
             val proposal = processor.proposal(id)
-            val old = processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
-            val unpainted = PngChunks.stripAncillary(store.photoFile(draft.id, draft.photos[0].name).readBytes())
-            storeAsEarlierConfirmation(root, store, draft.id, old, unpainted)
+            assertTrue(proposal.fields.merchant != null)
+            val old = processor.confirm(id, proposal.fields.copy(merchant = null), proposal.suggestedMaskLineIds.toSet())
+            storeAsEarlierConfirmation(root, store, draft.id, old, store.artifactFile(draft.id, old.artifactFileName!!).readBytes())
 
-            val reopened = processor(store, TruthRecognizer())
-            val item = reopened.snapshot().items.single()
-            assertEquals(ItemState.Ready, item.state)
-            assertTrue(item.needsReconfirm)
-            assertFalse(store.artifactFile(draft.id, old.artifactFileName!!).exists())
-            assertTrue(reopened.outboundReceipts().isEmpty())
+            val out = reopen(store).outboundReceipts().single()
+            assertEquals(null, out.receipt.fields.merchant)
+            assertEquals(old.fields, out.receipt.fields)
+            assertEquals(old.artifactSha256, out.artifactSha256)
+        }
 
-            val resolved = reopened.review(id)!!.resolved(reopened.proposal(id))
-            val again = reopened.confirm(id, proposal.fields, resolved.maskLineIds)
-            val bytes = reopened.outboundReceipts().single().artifactPng
-            assertEquals(again.artifactSha256, ProposalBuilder.sha256Hex(bytes))
-            assertFalse(bytes.contentEquals(unpainted))
+    /**
+     * 사본 픽셀이 원본과 같은 이전 판 확인분은 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 나가지 않는다. 그 장만 확인 전으로 돌아가고
+     * (사본 삭제, 확인한 값은 빈 가게 이름까지 그대로 검토 입력에, 저장돼 있지 않은 가림 선택은 비움) 다른 장은 나간다.
+     * 고치지 않고 다시 확인하면 같은 사본이라 같은 요청 키다.
+     */
+    @Test
+    fun earlierConfirmationWithoutPaintReturnsForReviewKeepingValues() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0), fixture(1)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val (bare, masked) = processor.snapshot().items.map { it.id }
+            val bareFields = processor.proposal(bare).fields.copy(merchant = null)
+            val bareOld = processor.confirm(bare, bareFields, emptySet())
+            val maskedProposal = processor.proposal(masked)
+            val maskedOld = processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
+            val unpainted = JvmFlattener.flatten(store.photoFile(draft.id, draft.photos[0].name)) { _, _ -> emptyList() }
+            storeAsEarlierConfirmation(root, store, draft.id, bareOld, unpainted)
+            storeAsEarlierConfirmation(
+                root,
+                store,
+                draft.id,
+                maskedOld,
+                store.artifactFile(draft.id, maskedOld.artifactFileName!!).readBytes(),
+            )
+
+            val reopened = reopen(store)
+            val returned = reopened.snapshot().items.first { it.id == bare }
+            assertEquals(ItemState.Ready, returned.state)
+            assertTrue(returned.needsReconfirm)
+            assertEquals(1, reopened.snapshot().reconfirmCount)
+            assertFalse("사본은 버린다", store.artifactFile(draft.id, bareOld.artifactFileName!!).exists())
+            assertEquals("다른 장은 나간다", listOf(masked), reopened.outboundReceipts().map { it.receipt.itemId })
+
+            val review = reopened.review(bare)!!
+            assertEquals("", review.merchant)
+            assertEquals(emptyList<Int>(), review.maskLineIds)
+            val resolved = review.resolved(reopened.proposal(bare))
+            val fields =
+                (
+                    ReviewForm.validate(
+                        resolved.date,
+                        resolved.amount,
+                        resolved.currency,
+                        resolved.merchant,
+                    ) as Validation.Valid
+                ).fields
+            assertEquals("확인한 값 그대로(빈 가게 이름 포함)", bareFields, fields)
+            assertTrue(resolved.maskLineIds.isEmpty())
+
+            val again = reopened.confirm(bare, fields, resolved.maskLineIds)
+            assertTrue(again.maskVerified)
+            assertEquals("고치지 않고 다시 확인하면 같은 사본·요청 키", ProposalBuilder.sha256Hex(unpainted), again.artifactSha256)
+            assertEquals(0, reopened.snapshot().reconfirmCount)
+            assertEquals(listOf(bare, masked), reopened.outboundReceipts().map { it.receipt.itemId })
         }
 
     /**

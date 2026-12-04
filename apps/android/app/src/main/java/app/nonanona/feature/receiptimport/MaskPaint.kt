@@ -56,18 +56,18 @@ object MaskPaint {
         png: ByteArray,
         shapes: (width: Int, height: Int) -> List<MaskShape>,
     ): Boolean {
-        var polygons: List<Polygon> = emptyList()
-        var rowState = ByteArray(0)
-        return PngRows.read(png, { width, height ->
-            polygons = shapes(width, height).map(::polygon)
-            rowState = ByteArray(width)
-            polygons.any { it.paint }
-        }) { y, isBlack ->
+        val (width, height) = PngRows.size(png) ?: return false
+        val polygons = shapes(width, height).map(::polygon)
+        if (polygons.none { it.paint }) return true
+        val rows = PngRows.open(png) ?: return false
+        val rowState = ByteArray(width)
+        for (y in 0 until height) {
+            if (!rows.next()) return false
             rowState.fill(UNTOUCHED)
             val cy = y + 0.5
             for (p in polygons) {
                 if (y < p.top || y > p.bottom) continue
-                for (x in maxOf(0, p.left)..minOf(rowState.size - 1, p.right)) {
+                for (x in maxOf(0, p.left)..minOf(width - 1, p.right)) {
                     val d = p.depth(x + 0.5, cy)
                     rowState[x] =
                         when {
@@ -77,8 +77,28 @@ object MaskPaint {
                         }
                 }
             }
-            rowState.indices.all { x -> rowState[x] != BLACK || isBlack(x) }
+            if (!rowState.indices.all { x -> rowState[x] != BLACK || rows.isBlack(x) }) return false
         }
+        return true
+    }
+
+    /**
+     * 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 원본에 가림을 칠했는지 본다. [reference]는 같은 원본을 가림 없이 구운 PNG다.
+     * 크기가 같고, 원본에서 검정이 아니던 픽셀이 사본에서 불투명 검정이 된 곳이 하나라도 있으면 참이다. 크기가 다르거나 풀지 못하면 거짓이다.
+     */
+    fun paintsOver(
+        reference: ByteArray,
+        copy: ByteArray,
+    ): Boolean {
+        val size = PngRows.size(copy) ?: return false
+        if (PngRows.size(reference) != size) return false
+        val before = PngRows.open(reference) ?: return false
+        val after = PngRows.open(copy) ?: return false
+        repeat(size.second) {
+            if (!before.next() || !after.next()) return false
+            for (x in 0 until size.first) if (after.isBlack(x) && !before.isBlack(x)) return true
+        }
+        return false
     }
 
     private fun polygon(shape: MaskShape): Polygon =
@@ -116,105 +136,112 @@ object MaskPaint {
 /**
  * PNG를 한 행씩 푼다(사진 전체를 메모리에 펼치지 않는다). 8비트·비인터레이스의 회색·RGB·회색+알파·RGBA만 받는다.
  * 굽기가 쓰는 인코더(Android Skia, iOS ImageIO, 시험의 ImageIO)는 이 형식을 쓴다. 그 밖의 형식(팔레트, 인터레이스, 16비트,
- * 회색·RGB의 tRNS 투명색)은 거짓이다. tRNS를 무시하면 투명한 검정을 칠한 것으로 읽어 iOS 판정과 달라진다.
+ * 회색·RGB의 tRNS 투명색)은 열지 않는다. tRNS를 무시하면 투명한 검정을 칠한 것으로 읽어 iOS 판정과 달라진다.
  */
-internal object PngRows {
-    /** [start]가 거짓이면(볼 행이 없으면) 픽셀을 풀지 않고 참이다. [row]가 거짓이면 멈추고 거짓이다. */
-    fun read(
-        png: ByteArray,
-        start: (width: Int, height: Int) -> Boolean,
-        row: (y: Int, isBlack: (x: Int) -> Boolean) -> Boolean,
-    ): Boolean {
-        val chunks = runCatching { PngChunks.chunks(png) }.getOrNull() ?: return false
-        val header = chunks.firstOrNull { it.first == "IHDR" }?.second ?: return false
-        val h = DataInputStream(ByteArrayInputStream(png, header.first + 8, 13))
-        val width = h.readInt()
-        val height = h.readInt()
-        if (width <= 0 || height <= 0) return false
-        if (!start(width, height)) return true
-        val depth = h.readUnsignedByte()
-        val channels =
-            when (h.readUnsignedByte()) {
-                0 -> 1
-                2 -> 3
-                4 -> 2
-                6 -> 4
-                else -> return false
-            }
-        h.readUnsignedByte()
-        h.readUnsignedByte()
-        val interlace = h.readUnsignedByte()
-        if (depth != 8 || interlace != 0) return false
-        if ((channels == 1 || channels == 3) && chunks.any { it.first == "tRNS" }) return false
-        val idat = ByteArrayOutputStream()
-        for ((name, range) in chunks) if (name == "IDAT") idat.write(png, range.first + 8, range.last - range.first + 1 - 12)
-        val stride = width * channels
-        var previous = ByteArray(stride)
-        var current = ByteArray(stride)
-        val black: (Int) -> Boolean = { x ->
-            val i = x * channels
-            when (channels) {
-                1 -> current[i] == ZERO
-                2 -> current[i] == ZERO && current[i + 1] == OPAQUE
-                3 -> current[i] == ZERO && current[i + 1] == ZERO && current[i + 2] == ZERO
-                else -> current[i] == ZERO && current[i + 1] == ZERO && current[i + 2] == ZERO && current[i + 3] == OPAQUE
-            }
-        }
+internal class PngRows private constructor(
+    width: Int,
+    private val channels: Int,
+    private val input: DataInputStream,
+) {
+    private var previous = ByteArray(width * channels)
+    private var current = ByteArray(width * channels)
+
+    /** 다음 행을 푼다. 데이터가 모자라거나 깨졌으면 거짓이다. */
+    fun next(): Boolean {
+        previous = current.also { current = previous }
         return runCatching {
-            DataInputStream(InflaterInputStream(ByteArrayInputStream(idat.toByteArray()))).use { input ->
-                for (y in 0 until height) {
-                    val filter = input.readUnsignedByte()
-                    input.readFully(current)
-                    unfilter(filter, current, previous, channels)
-                    if (!row(y, black)) return@use false
-                    previous = current.also { current = previous }
-                }
-                true
-            }
-        }.getOrDefault(false)
+            val filter = input.readUnsignedByte()
+            input.readFully(current)
+            unfilter(filter, current, previous, channels)
+        }.isSuccess
     }
 
-    private const val ZERO: Byte = 0
-    private const val OPAQUE: Byte = -1
-
-    private fun unfilter(
-        filter: Int,
-        row: ByteArray,
-        above: ByteArray,
-        bpp: Int,
-    ) {
-        for (i in row.indices) {
-            val a = if (i >= bpp) row[i - bpp].toInt() and 255 else 0
-            val b = above[i].toInt() and 255
-            val c = if (i >= bpp) above[i - bpp].toInt() and 255 else 0
-            val add =
-                when (filter) {
-                    0 -> 0
-                    1 -> a
-                    2 -> b
-                    3 -> (a + b) / 2
-                    4 -> paeth(a, b, c)
-                    else -> throw IllegalArgumentException("filter $filter")
-                }
-            row[i] = ((row[i].toInt() and 255) + add).toByte()
+    /** 지금 행의 [x] 픽셀이 불투명 검정인지. */
+    fun isBlack(x: Int): Boolean {
+        val i = x * channels
+        return when (channels) {
+            1 -> current[i] == ZERO
+            2 -> current[i] == ZERO && current[i + 1] == OPAQUE
+            3 -> current[i] == ZERO && current[i + 1] == ZERO && current[i + 2] == ZERO
+            else -> current[i] == ZERO && current[i + 1] == ZERO && current[i + 2] == ZERO && current[i + 3] == OPAQUE
         }
     }
 
-    private fun paeth(
-        a: Int,
-        b: Int,
-        c: Int,
-    ): Int {
-        val p = a + b - c
-        val pa = abs(p - a)
-        val pb = abs(p - b)
-        val pc = abs(p - c)
-        return if (pa <= pb && pa <= pc) {
-            a
-        } else if (pb <= pc) {
-            b
-        } else {
-            c
+    companion object {
+        /** IHDR의 너비·높이. 풀 수 있는 형식인지는 보지 않는다. */
+        fun size(png: ByteArray): Pair<Int, Int>? {
+            val header = runCatching { PngChunks.chunks(png) }.getOrNull()?.firstOrNull { it.first == "IHDR" }?.second ?: return null
+            val h = DataInputStream(ByteArrayInputStream(png, header.first + 8, 13))
+            return (h.readInt() to h.readInt()).takeIf { it.first > 0 && it.second > 0 }
+        }
+
+        fun open(png: ByteArray): PngRows? {
+            val chunks = runCatching { PngChunks.chunks(png) }.getOrNull() ?: return null
+            val header = chunks.firstOrNull { it.first == "IHDR" }?.second ?: return null
+            val h = DataInputStream(ByteArrayInputStream(png, header.first + 8, 13))
+            val width = h.readInt()
+            h.readInt()
+            val depth = h.readUnsignedByte()
+            val channels =
+                when (h.readUnsignedByte()) {
+                    0 -> 1
+                    2 -> 3
+                    4 -> 2
+                    6 -> 4
+                    else -> return null
+                }
+            h.readUnsignedByte()
+            h.readUnsignedByte()
+            val interlace = h.readUnsignedByte()
+            if (width <= 0 || depth != 8 || interlace != 0) return null
+            if ((channels == 1 || channels == 3) && chunks.any { it.first == "tRNS" }) return null
+            val idat = ByteArrayOutputStream()
+            for ((name, range) in chunks) if (name == "IDAT") idat.write(png, range.first + 8, range.last - range.first + 1 - 12)
+            return PngRows(width, channels, DataInputStream(InflaterInputStream(ByteArrayInputStream(idat.toByteArray()))))
+        }
+
+        private const val ZERO: Byte = 0
+        private const val OPAQUE: Byte = -1
+
+        private fun unfilter(
+            filter: Int,
+            row: ByteArray,
+            above: ByteArray,
+            bpp: Int,
+        ) {
+            for (i in row.indices) {
+                val a = if (i >= bpp) row[i - bpp].toInt() and 255 else 0
+                val b = above[i].toInt() and 255
+                val c = if (i >= bpp) above[i - bpp].toInt() and 255 else 0
+                val add =
+                    when (filter) {
+                        0 -> 0
+                        1 -> a
+                        2 -> b
+                        3 -> (a + b) / 2
+                        4 -> paeth(a, b, c)
+                        else -> throw IllegalArgumentException("filter $filter")
+                    }
+                row[i] = ((row[i].toInt() and 255) + add).toByte()
+            }
+        }
+
+        private fun paeth(
+            a: Int,
+            b: Int,
+            c: Int,
+        ): Int {
+            val p = a + b - c
+            val pa = abs(p - a)
+            val pb = abs(p - b)
+            val pc = abs(p - c)
+            return if (pa <= pb && pa <= pc) {
+                a
+            } else if (pb <= pc) {
+                b
+            } else {
+                c
+            }
         }
     }
 }

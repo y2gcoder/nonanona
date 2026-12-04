@@ -13,8 +13,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 초안 하나의 사진들을 기기 안에서 읽는다. 동시에 최대 [limit]장(기본 2)만 처리하고,
- * 상태 변화는 디스크에 먼저 쓴 뒤 [onChange]로 알린다. 만들 때 처리 도중 끝난 사진을 대기열로 되돌리고,
- * 사본 픽셀 검증 없이 저장된 이전 판 확인분은 확인 전으로 되돌린다(#129).
+ * 상태 변화는 디스크에 먼저 쓴 뒤 [onChange]로 알린다. 만들 때 처리 도중 끝난 사진을 대기열로 되돌린다.
  * native-batch-import 실험의 BatchEngine을 초안 저장소와 코루틴에 맞게 옮겼다.
  */
 class ReceiptProcessor(
@@ -51,37 +50,80 @@ class ReceiptProcessor(
                     },
             )
         val recovered = loaded.items.count { it.state == ItemState.Processing }
-        // 가림이 사본 픽셀에 칠해졌는지 확인한 적 없는 사본은 버리고 다시 확인받는다. 확인한 값은 검토 입력으로 남기고,
-        // 가림 선택은 저장돼 있지 않아 비워 둔다(null이면 검토 화면이 제안한 가림을 다시 고른다).
-        val unverified =
-            loaded.items.filter { item ->
-                item.state == ItemState.Confirmed && item.confirmed?.let { !it.isManualEntry && !it.maskVerified } == true
-            }
-        for (item in unverified) {
-            val fields = item.confirmed!!.fields
-            val review =
-                ReviewDraft(
-                    date = fields.date,
-                    amount = ReviewForm.amountText(fields.amountMinor, fields.currency),
-                    currency = fields.currency,
-                    merchant = fields.merchant,
-                )
-            store.writeAtomic(store.reviewFile(draft.id, item.id), review.toJson().toByteArray())
-        }
         manifest =
             loaded.copy(
-                items =
-                    loaded.items.map {
-                        when {
-                            it.state == ItemState.Processing -> it.copy(state = ItemState.Queued)
-                            it in unverified -> it.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
-                            else -> it
-                        }
-                    },
+                items = loaded.items.map { if (it.state == ItemState.Processing) it.copy(state = ItemState.Queued) else it },
                 recoveredCount = loaded.recoveredCount + recovered,
             )
         store.saveProcessing(manifest)
-        for (item in unverified) store.artifactFile(draft.id, item.confirmed!!.artifactFileName!!).delete()
+    }
+
+    private var earlierSettled = false
+
+    /**
+     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 같은 원본을 가림 없이 구운 것과
+     * 비교해 가림을 칠한 픽셀이 있으면 그대로 두고 [ConfirmedReceipt.differsFromOriginal]을 남긴다(사용자의 가림·값·사본·해시·요청 키가
+     * 그대로다). 칠한 곳이 없으면 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
+     * 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. [mutex] 안에서 부른다.
+     */
+    private suspend fun settleEarlierConfirmations() {
+        if (earlierSettled) return
+        val earlier =
+            manifest.items.filter {
+                it.state == ItemState.Confirmed &&
+                    it.confirmed?.let { c -> !c.isManualEntry && !c.maskEvident } == true
+            }
+        if (earlier.isNotEmpty()) {
+            val painted =
+                runInterruptible(dispatcher) {
+                    earlier.associate { item ->
+                        val c = item.confirmed!!
+                        val file = store.artifactFile(draftId, c.artifactFileName!!)
+                        val copy = file.takeIf { it.isFile }?.readBytes()
+                        item.id to (
+                            copy != null && ProposalBuilder.sha256Hex(copy) == c.artifactSha256 &&
+                                runCatching {
+                                    val photo = store.photoFile(draftId, item.photoFileName)
+                                    MaskPaint.paintsOver(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
+                                }.getOrDefault(false)
+                        )
+                    }
+                }
+            for (item in earlier.filterNot { painted.getValue(it.id) }) {
+                val fields = item.confirmed!!.fields
+                val review =
+                    ReviewDraft(
+                        date = fields.date,
+                        amount = ReviewForm.amountText(fields.amountMinor, fields.currency),
+                        currency = fields.currency,
+                        merchant = fields.merchant ?: "",
+                        maskLineIds = emptyList(),
+                    )
+                store.writeAtomic(store.reviewFile(draftId, item.id), review.toJson().toByteArray())
+            }
+            val next =
+                manifest.copy(
+                    items =
+                        manifest.items.map { item ->
+                            when (painted[item.id]) {
+                                true -> item.copy(confirmed = item.confirmed!!.copy(differsFromOriginal = true))
+                                false -> item.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
+                                null -> item
+                            }
+                        },
+                )
+            store.saveProcessing(next)
+            manifest = next
+            onChange(manifest)
+            for (item in earlier.filterNot {
+                painted.getValue(
+                    it.id,
+                )
+            }) {
+                store.artifactFile(draftId, item.confirmed!!.artifactFileName!!).delete()
+            }
+        }
+        earlierSettled = true
     }
 
     suspend fun snapshot(): ProcessingManifest = mutex.withLock { manifest }
@@ -125,6 +167,7 @@ class ReceiptProcessor(
     suspend fun run() {
         if (!running.compareAndSet(false, true)) return
         try {
+            mutex.withLock { settleEarlierConfirmations() }
             coroutineScope { repeat(limit) { launch { work() } } }
         } finally {
             running.set(false)
@@ -346,18 +389,18 @@ class ReceiptProcessor(
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고([ConfirmedReceipt.maskVerified],
-     * 표시 없는 이전 판 확인분은 만들 때 되돌리지만 여기서도 거절한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다.
-     * 하나라도 어긋나면 아무것도 돌려주지 않는다.
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 근거가 있고([ConfirmedReceipt.maskEvident], 이전 판 확인분은
+     * 먼저 정리한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
         mutex.withLock {
+            settleEarlierConfirmations()
             manifest.items.mapNotNull { item ->
                 val receipt = item.confirmed?.takeIf { item.state == ItemState.Confirmed } ?: return@mapNotNull null
                 // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
                 val fileName = receipt.artifactFileName ?: return@mapNotNull null
                 val expected = receipt.artifactSha256 ?: return@mapNotNull null
-                if (!receipt.maskVerified) throw BoundaryViolation("mask_unverified")
+                if (!receipt.maskEvident) throw BoundaryViolation("mask_unverified")
                 val artifact = store.artifactFile(draftId, fileName)
                 if (!artifact.isFile) throw BoundaryViolation("artifact_missing")
                 val bytes = artifact.readBytes()

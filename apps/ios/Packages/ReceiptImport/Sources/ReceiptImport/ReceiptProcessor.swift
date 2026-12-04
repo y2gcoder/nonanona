@@ -42,26 +42,53 @@ public actor ReceiptProcessor {
       recovered += 1
     }
     manifest.recoveredCount += recovered
-    // 가림이 사본 픽셀에 칠해졌는지 확인한 적 없는 이전 판 확인분은 사본을 버리고 다시 확인받는다(#129). 확인한 값은 검토 입력으로
-    // 남기고, 가림 선택은 저장돼 있지 않아 비워 둔다(nil이면 검토 화면이 제안한 가림을 다시 고른다).
+    try store.saveProcessing(manifest)
+    self.manifest = manifest
+  }
+
+  private var earlierSettled = false
+
+  /// 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 같은 원본을 가림 없이 구운 것과
+  /// 비교해 가림을 칠한 픽셀이 있으면 그대로 두고 `differsFromOriginal`을 남긴다(사용자의 가림·값·사본·해시·요청 키가 그대로다).
+  /// 칠한 곳이 없으면 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은 검토 입력으로
+  /// 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다.
+  private func settleEarlierConfirmations() {
+    guard !earlierSettled else { return }
+    var next = manifest
     var discarded: [URL] = []
-    for index in manifest.items.indices {
-      guard manifest.items[index].state == .confirmed, let receipt = manifest.items[index].confirmed,
-        let fileName = receipt.artifactFileName, !receipt.maskVerified
+    for index in next.items.indices {
+      guard next.items[index].state == .confirmed, let receipt = next.items[index].confirmed,
+        let fileName = receipt.artifactFileName, !receipt.maskEvident
       else { continue }
+      let url = store.artifactURL(draftID, fileName)
+      let painted: Bool = {
+        guard let copy = try? Data(contentsOf: url), sha256Hex(copy) == receipt.artifactSHA256,
+          let reference = try? Masking.flatten(
+            original: store.photoURL(draftID, next.items[index].photoFileName), plan: MaskPlan(black: []))
+        else { return false }
+        return MaskPaint.paintsOver(reference: reference.pngData, copy: copy)
+      }()
+      if painted {
+        next.items[index].confirmed?.differsFromOriginal = true
+        continue
+      }
       let fields = receipt.fields
       let review = ReviewDraft(
         date: fields.date, amount: ReviewForm.amountText(minor: fields.amountMinor, currency: fields.currency),
-        currency: fields.currency, merchant: fields.merchant)
-      try store.writeProtected(JSONEncoder().encode(review), to: store.reviewURL(draft.id, manifest.items[index].id))
-      manifest.items[index].state = .ready
-      manifest.items[index].confirmed = nil
-      manifest.items[index].needsReconfirm = true
-      discarded.append(store.artifactURL(draft.id, fileName))
+        currency: fields.currency, merchant: fields.merchant ?? "", maskLineIDs: [])
+      do {
+        try store.writeProtected(JSONEncoder().encode(review), to: store.reviewURL(draftID, next.items[index].id))
+      } catch { continue }
+      next.items[index].state = .ready
+      next.items[index].confirmed = nil
+      next.items[index].needsReconfirm = true
+      discarded.append(url)
     }
-    try store.saveProcessing(manifest)
-    for url in discarded { try? FileManager.default.removeItem(at: url) }
-    self.manifest = manifest
+    if next != manifest {
+      guard (try? commit(next)) != nil else { return }
+      for url in discarded { try? FileManager.default.removeItem(at: url) }
+    }
+    earlierSettled = true
   }
 
   public func snapshot() -> ProcessingManifest { manifest }
@@ -71,6 +98,7 @@ public actor ReceiptProcessor {
     guard !running else { return }
     running = true
     defer { running = false }
+    settleEarlierConfirmations()
     await withTaskGroup(of: Void.self) { group in
       var active = 0
       while true {
@@ -252,15 +280,15 @@ public actor ReceiptProcessor {
       plan: proposal.maskPlan(lineIDs: maskLineIDs, regions: regions))
   }
 
-  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고(`maskVerified`, 표시 없는
-  /// 이전 판 확인분은 만들 때 되돌리지만 여기서도 거절한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다.
-  /// 하나라도 어긋나면 아무것도 돌려주지 않는다.
+  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 근거가 있고(`maskEvident`, 이전 판 확인분은 먼저 정리한다),
+  /// 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
   public func outboundReceipts() throws -> [OutboundReceipt] {
-    try manifest.items.compactMap { item -> OutboundReceipt? in
+    settleEarlierConfirmations()
+    return try manifest.items.compactMap { item -> OutboundReceipt? in
       guard item.state == .confirmed, let receipt = item.confirmed else { return nil }
       // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
       guard let fileName = receipt.artifactFileName, let expected = receipt.artifactSHA256 else { return nil }
-      guard receipt.maskVerified else { throw BoundaryViolation.maskUnverified }
+      guard receipt.maskEvident else { throw BoundaryViolation.maskUnverified }
       guard let data = try? Data(contentsOf: store.artifactURL(draftID, fileName)) else {
         throw BoundaryViolation.artifactMissing
       }

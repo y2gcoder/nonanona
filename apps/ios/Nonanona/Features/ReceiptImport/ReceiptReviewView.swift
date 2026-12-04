@@ -141,6 +141,13 @@ struct ReceiptReviewView: View {
           .accessibilityIdentifier("review-progress")
       }
       Text(item.reviewGuidance).textRole(.supporting).foregroundStyle(Palette.content)
+      if item.state == .ready, item.needsReconfirm {
+        // 사본이 원본과 같아 되돌린 이전 판 확인분(#129): 전에 고른 가림이 남지 않았으니 다시 고르게 알린다.
+        Text("전에 가린 곳이 사본에 적용되지 않았을 수 있어요. 가림을 다시 확인해 주세요.")
+          .textRole(.supporting)
+          .foregroundStyle(Palette.attention)
+          .accessibilityIdentifier("review-mask-reconfirm")
+      }
       if item.state == .ready, let proposal = content.proposal, proposal.needsMaskReview != false {
         Text("가림이 충분한지 확실하지 않아요. 번호가 보이지 않는지 확인해 주세요.")
           .textRole(.supporting)

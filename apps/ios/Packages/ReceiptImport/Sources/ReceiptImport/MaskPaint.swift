@@ -47,13 +47,11 @@ enum MaskPaint {
 
   private enum State { case untouched, black, unsure }
 
-  /// 칠할 도형이 없으면 픽셀을 풀지 않고 참이다(가림 0곳인 장은 원본과 같은 픽셀이어도 된다).
-  /// 칠할 것이 있는데 PNG를 풀지 못하면 거짓이다.
-  static func isPainted(_ png: Data, plan: MaskPlan) -> Bool {
-    if plan.black.isEmpty && plan.cover.isEmpty { return true }
+  /// PNG를 sRGB RGBA(위쪽 행부터) 버퍼로 푼다.
+  private static func rgba(_ png: Data) -> (width: Int, height: Int, bytes: [UInt8])? {
     guard let source = CGImageSourceCreateWithData(png as CFData, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { return false }
+    else { return nil }
     let width = image.width
     let height = image.height
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -66,7 +64,29 @@ enum MaskPaint {
       ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
       return true
     }
-    guard drawn else { return false }
+    return drawn ? (width, height, bytes) : nil
+  }
+
+  private static func isBlack(_ bytes: [UInt8], _ i: Int) -> Bool {
+    bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 0 && bytes[i + 3] == 255
+  }
+
+  /// 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 원본에 가림을 칠했는지 본다. `reference`는 같은 원본을 가림 없이 구운 PNG다.
+  /// 크기가 같고, 원본에서 검정이 아니던 픽셀이 사본에서 불투명 검정이 된 곳이 하나라도 있으면 참이다. 크기가 다르거나 풀지 못하면 거짓이다.
+  static func paintsOver(reference: Data, copy: Data) -> Bool {
+    guard let before = rgba(reference), let after = rgba(copy), before.width == after.width,
+      before.height == after.height
+    else { return false }
+    return stride(from: 0, to: after.bytes.count, by: 4).contains {
+      isBlack(after.bytes, $0) && !isBlack(before.bytes, $0)
+    }
+  }
+
+  /// 칠할 도형이 없으면 픽셀을 풀지 않고 참이다(가림 0곳인 장은 원본과 같은 픽셀이어도 된다).
+  /// 칠할 것이 있는데 PNG를 풀지 못하면 거짓이다.
+  static func isPainted(_ png: Data, plan: MaskPlan) -> Bool {
+    if plan.black.isEmpty && plan.cover.isEmpty { return true }
+    guard let (width, height, bytes) = rgba(png) else { return false }
     let polygons =
       plan.black.map { Polygon($0, width: width, height: height, paint: true) }
       + plan.restore.map { Polygon($0, width: width, height: height, paint: false) }
@@ -90,7 +110,7 @@ enum MaskPaint {
       }
       for x in row.indices where row[x] == .black {
         let i = (y * width + x) * 4
-        guard bytes[i] == 0, bytes[i + 1] == 0, bytes[i + 2] == 0, bytes[i + 3] == 255 else { return false }
+        guard isBlack(bytes, i) else { return false }
       }
     }
     return true

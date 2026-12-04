@@ -90,7 +90,7 @@ struct DraftView: View {
                 .accessibilityIdentifier("processing-recovered")
             }
             if processing.reconfirmCount > 0 {
-              Text("가림 검사가 바뀌어 다시 확인할 사진 \(processing.reconfirmCount)장")
+              Text("가림이 사본에 적용되지 않았을 수 있어 다시 확인할 사진 \(processing.reconfirmCount)장")
                 .textRole(.supporting)
                 .accessibilityIdentifier("processing-reconfirm")
             }

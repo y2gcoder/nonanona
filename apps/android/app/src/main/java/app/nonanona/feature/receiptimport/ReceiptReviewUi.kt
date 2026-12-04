@@ -249,6 +249,17 @@ private fun Header(
             )
         }
         Text(item.guidance(), style = TextRoles.supporting)
+        // 사본이 원본과 같아 되돌린 이전 판 확인분(#129): 전에 고른 가림이 남지 않았으니 다시 고르게 알린다.
+        if (item.state == ItemState.Ready && item.needsReconfirm) {
+            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+                Text(
+                    stringResource(R.string.review_mask_reconfirm),
+                    style = TextRoles.supporting,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(Spacing.m).testTag("mask_reconfirm_notice"),
+                )
+            }
+        }
         // 자동 가림이 불확실한 사진(MaskCheck): 안내 한 줄. 확인을 막지 않고, 가린 사본 미리보기는 펼쳐 연다(AppViewModel).
         if (item.state == ItemState.Ready && content.proposal?.maskCheck?.needsReview == true) {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {

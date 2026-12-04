@@ -475,79 +475,107 @@ struct ReceiptProcessorTests {
     try JSONSerialization.data(withJSONObject: json).write(to: url)
   }
 
-  /// 이 판 전에 정상으로 가려 확인한 장은 사본 픽셀 검증 표시가 없다. 그 장 때문에 새로 확인한 장까지 묶음이 막히지 않도록
-  /// 처리기를 열 때 확인 전으로 되돌리고(사본은 버리고, 확인한 값은 검토 입력으로 남기고, 가림은 제안대로) 다시 확인받는다.
-  /// 다시 확인하면 새 픽셀 검증을 지나 묶음 전체가 나간다(Android와 같은 판정).
-  @Test func earlierConfirmationReturnsForReviewAndTheBatchLeavesAfterReconfirming() async throws {
-    let store = ReceiptDraftStore(root: tempRoot())
-    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+  /// 처리기를 다시 열고(앱을 다시 연 것처럼) 이전 판 확인분 정리가 끝나게 돌린다.
+  private func reopen(_ store: ReceiptDraftStore, _ draft: ReceiptDraft) async throws -> ReceiptProcessor {
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
-    let ids = await processor.snapshot().items.map(\.id)
-    let (earlier, fresh) = (ids[0], ids[1])
-    let proposal = try await processor.proposal(earlier)
-    let f = proposal.fields
-    let edited = AllowedReceiptFields(
-      date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: "가상 고친 가게")
-    let old = try await processor.confirm(earlier, fields: edited, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
-    let painted = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
-    try storeAsEarlierConfirmation(store, draft.id, old, copy: painted)
-
-    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
-    let returned = try #require(await reopened.snapshot().items.first { $0.id == earlier })
-    #expect(returned.state == .ready && returned.needsReconfirm)
-    #expect(await reopened.snapshot().reconfirmCount == 1)
-    #expect(
-      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path),
-      "이전 사본은 버린다")
-    let review = try #require(try await reopened.review(earlier))
-    #expect(review.merchant == "가상 고친 가게")
-    let resolved = review.resolved(with: try await reopened.proposal(earlier))
-    #expect(!resolved.maskLineIDs.isEmpty, "가림 0곳으로 넘어가지 않고 제안한 가림을 다시 고른다")
-    #expect(resolved.maskLineIDs == Set(proposal.suggestedMaskLineIDs))
-
-    let freshProposal = try await reopened.proposal(fresh)
-    try await reopened.confirm(
-      fresh, fields: freshProposal.fields, maskLineIDs: Set(freshProposal.suggestedMaskLineIDs))
-    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [fresh], "되돌린 장이 묶음을 막지 않는다")
-
-    let again = try await reopened.confirm(earlier, fields: edited, maskLineIDs: resolved.maskLineIDs)
-    #expect(again.maskVerified)
-    // 같은 가림 선택(제안 그대로)으로 다시 확인하면 사본이 이전과 같다. 요청 키는 (여행방, 사본 해시)라 그대로다(ADR-0019).
-    #expect(again.artifactSHA256 == old.artifactSHA256, "같은 사본 해시")
-    #expect(await reopened.snapshot().reconfirmCount == 0)
-    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [earlier, fresh])
-    let later = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
-    #expect(try await later.outboundReceipts().map(\.receipt.itemID) == [earlier, fresh])
+    return processor
   }
 
-  /// 이 판 전에 확인돼 저장된 사본이 칠해지지 않은 원본이어도(바이트 비교를 지운 뒤 그대로 나갈 수 있던 경우), 같은 경로로
-  /// 확인 전으로 돌아가고 그 사본은 지워져 나가지 않는다.
-  @Test func earlierUnpaintedConfirmationReturnsForReviewAndNeverLeaves() async throws {
+  /// OCR 제안이 놓친 번호를 수동 띠로 가려 확인한 이전 판 확인분(#129, ADR-0019). 사본이 원본 위에 가림을 칠했으므로 되돌리지 않고
+  /// 같은 사본·해시로 나간다. 되돌려 다시 열면 띠가 사라져 가림 0곳으로 돌아오던 문제를 막는다.
+  @Test func earlierConfirmationWithAHandDrawnBandLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let band = MaskRegion(id: "band-1", topPercent: 70, heightPercent: 10)
+    let old = try await processor.confirm(
+      id, fields: try await processor.proposal(id).fields, maskLineIDs: [], regions: [band])
+    let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .confirmed && !item.needsReconfirm)
+    #expect(item.confirmed?.differsFromOriginal == true)
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == old.artifactSHA256, "같은 해시라 같은 요청 키")
+    #expect(out.receipt.fields == old.fields)
+  }
+
+  /// 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음).
+  @Test func earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() async throws {
     let store = ReceiptDraftStore(root: tempRoot())
     let draft = try store.create(source: .share, photos: [try photo(truths[0])])
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
     let id = try #require(await processor.snapshot().items.first?.id)
     let proposal = try await processor.proposal(id)
-    let old = try await processor.confirm(id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    #expect(proposal.fields.merchant != nil)
+    let f = proposal.fields
+    let old = try await processor.confirm(
+      id, fields: AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil),
+      maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    try storeAsEarlierConfirmation(
+      store, draft.id, old, copy: try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName))))
+
+    let out = try #require(try await reopen(store, draft).outboundReceipts().first)
+    #expect(out.receipt.fields.merchant == nil)
+    #expect(out.receipt.fields == old.fields)
+    #expect(out.artifactSHA256 == old.artifactSHA256)
+  }
+
+  /// 사본 픽셀이 원본과 같은 이전 판 확인분은 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 나가지 않는다. 그 장만 확인 전으로 돌아가고
+  /// (사본 삭제, 확인한 값은 빈 가게 이름까지 그대로 검토 입력에, 저장돼 있지 않은 가림 선택은 비움) 다른 장은 나간다.
+  /// 고치지 않고 다시 확인하면 같은 사본이라 같은 요청 키다.
+  @Test func earlierConfirmationWithoutPaintReturnsForReviewKeepingValues() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let ids = await processor.snapshot().items.map(\.id)
+    let (bare, masked) = (ids[0], ids[1])
+    let f = try await processor.proposal(bare).fields
+    let bareFields = AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil)
+    let bareOld = try await processor.confirm(bare, fields: bareFields, maskLineIDs: [])
+    let maskedProposal = try await processor.proposal(masked)
+    let maskedOld = try await processor.confirm(
+      masked, fields: maskedProposal.fields, maskLineIDs: Set(maskedProposal.suggestedMaskLineIDs))
     let unpainted = try Masking.flatten(
       original: store.photoURL(draft.id, draft.photoFileNames[0]), plan: MaskPlan(black: [])
     ).pngData
-    try storeAsEarlierConfirmation(store, draft.id, old, copy: unpainted)
+    try storeAsEarlierConfirmation(store, draft.id, bareOld, copy: unpainted)
+    try storeAsEarlierConfirmation(
+      store, draft.id, maskedOld,
+      copy: try Data(contentsOf: store.artifactURL(draft.id, try #require(maskedOld.artifactFileName))))
 
-    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
-    let item = try #require(await reopened.snapshot().items.first)
-    #expect(item.state == .ready && item.needsReconfirm)
+    let reopened = try await reopen(store, draft)
+    let returned = try #require(await reopened.snapshot().items.first { $0.id == bare })
+    #expect(returned.state == .ready && returned.needsReconfirm)
+    #expect(await reopened.snapshot().reconfirmCount == 1)
     #expect(
-      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
-    #expect(try await reopened.outboundReceipts().isEmpty)
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(bareOld.artifactFileName)).path),
+      "사본은 버린다")
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [masked], "다른 장은 나간다")
 
-    let resolved = try #require(try await reopened.review(id)).resolved(with: try await reopened.proposal(id))
-    let again = try await reopened.confirm(id, fields: proposal.fields, maskLineIDs: resolved.maskLineIDs)
-    let bytes = try #require(try await reopened.outboundReceipts().first?.artifactPNG)
-    #expect(sha256Hex(bytes) == again.artifactSHA256)
-    #expect(bytes != unpainted)
+    let review = try #require(try await reopened.review(bare))
+    #expect(review.merchant == "")
+    #expect(review.maskLineIDs == [])
+    let resolved = review.resolved(with: try await reopened.proposal(bare))
+    let fields = try ReviewForm.validate(
+      date: resolved.date, amount: resolved.amount, currency: resolved.currency, merchant: resolved.merchant
+    ).get()
+    #expect(fields == bareFields, "확인한 값 그대로(빈 가게 이름 포함)")
+    #expect(resolved.maskLineIDs.isEmpty)
+
+    let again = try await reopened.confirm(bare, fields: fields, maskLineIDs: resolved.maskLineIDs)
+    #expect(again.maskVerified)
+    #expect(again.artifactSHA256 == sha256Hex(unpainted), "고치지 않고 다시 확인하면 같은 사본·요청 키")
+    #expect(await reopened.snapshot().reconfirmCount == 0)
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [bare, masked])
   }
 
   /// 가림을 칠하지 않은 사본은 원본과 메타데이터만 다르다(픽셀은 같다). 바이트로는 달라도 확인에서 거절한다.

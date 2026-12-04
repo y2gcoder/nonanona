@@ -2,8 +2,8 @@ import XCTest
 
 /// 가림 적용 픽셀 검증(#129). 사진 앱에서 가상 영수증 3장 공유 → 2번 사진은 가림 제안을 비우고(가림 0곳), 3번 사진은 확인할 때
 /// 가림을 칠하지 않게 한 debug 훅으로 띄운다 → 검토 화면에서 1·2번은 확인되고 3번은 "가림이 사본에 칠해지지 않아…"로 막힌다
-/// → (스크립트: 1번을 픽셀 검증 표시가 없는 이전 판 확인으로 바꿈) → 앱을 다시 열면 1번이 확인 전으로 돌아가
-/// "다시 확인할 사진 1장"이 보이고, 제안한 가림 그대로 다시 확인하면 알림이 사라진다 → 최종 확인 2장, 올림 2장. `scripts/e2e-mask-check.sh`가 단계 사이에 사본을 바꾸고 호스트에서 픽셀을 검사한다.
+/// → (스크립트: 1·2번을 픽셀 검증 표시가 없는 이전 판 확인으로 바꿈) → 앱을 다시 열면 가림을 칠한 1번은 확인된 채이고,
+/// 원본과 픽셀이 같은 2번만 확인 전으로 돌아가 "다시 확인할 사진 1장"이 보인다. 다시 확인하면 알림이 사라진다 → 최종 확인 2장, 올림 2장. `scripts/e2e-mask-check.sh`가 단계 사이에 사본을 바꾸고 호스트에서 픽셀을 검사한다.
 @MainActor
 final class MaskCheckUITests: XCTestCase {
   private let app = XCUIApplication()
@@ -42,20 +42,23 @@ final class MaskCheckUITests: XCTestCase {
     snapshot("ios-mask-not-painted")
   }
 
-  /// 스크립트가 1번을 이전 판 확인(픽셀 검증 표시 없음)으로 바꿔 둔 상태: 1번은 확인 전으로 돌아와 알리고, 다시 확인할 수 있다.
+  /// 스크립트가 1·2번을 이전 판 확인(픽셀 검증 표시 없음)으로 바꿔 둔 상태: 칠한 사본인 1번은 그대로 확인돼 있고, 원본과 같은 2번만
+  /// 확인 전으로 돌아와 알린다. 검토 화면도 가림을 다시 확인하라고 안내하고, 다시 확인할 수 있다.
   func testM3_ReconfirmsTheEarlierConfirmation() throws {
     openDraft()
     let notice = app.staticTexts["processing-reconfirm"]
     XCTAssertTrue(notice.waitForExistence(timeout: 10))
-    XCTAssertEqual(notice.label, "가림 검사가 바뀌어 다시 확인할 사진 1장")
+    XCTAssertEqual(notice.label, "가림이 사본에 적용되지 않았을 수 있어 다시 확인할 사진 1장")
     XCTAssertEqual(app.staticTexts["review-summary"].label, "확인 1/3")
     snapshot("ios-mask-reconfirm-notice")
 
-    scrollTo(app.buttons["item-1-open"]).tap()
-    XCTAssertTrue(app.navigationBars["사진 1"].waitForExistence(timeout: 10))
-    XCTAssertNotEqual(scrollTo(app.staticTexts["mask-count"]).label, "가림 0곳", "제안한 가림을 다시 고른다")
+    scrollTo(app.buttons["item-2-open"]).tap()
+    XCTAssertTrue(app.navigationBars["사진 2"].waitForExistence(timeout: 10))
+    let hint = scrollTo(app.staticTexts["review-mask-reconfirm"])
+    XCTAssertEqual(hint.label, "전에 가린 곳이 사본에 적용되지 않았을 수 있어요. 가림을 다시 확인해 주세요.")
+    snapshot("ios-mask-reconfirm-review")
     confirmNext()
-    XCTAssertTrue(app.navigationBars["사진 3"].waitForExistence(timeout: 15), "1번이 다시 확인된다")
+    XCTAssertTrue(app.navigationBars["사진 3"].waitForExistence(timeout: 15), "2번이 다시 확인된다")
     app.navigationBars.buttons.element(boundBy: 0).tap()
     let summary = app.staticTexts["review-summary"]
     XCTAssertTrue(scrollTo(summary).exists)
@@ -63,7 +66,7 @@ final class MaskCheckUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["processing-reconfirm"].exists, "다시 확인하면 알림이 사라진다")
   }
 
-  /// 1번을 다시 확인한 상태: 최종 확인은 확인한 2장이고, 2장이 올라간다.
+  /// 2번을 다시 확인한 상태: 최종 확인은 확인한 2장이고, 2장이 올라간다.
   func testM4_UploadsTheTwoConfirmedReceipts() throws {
     openDraft()
     scrollTo(app.buttons["upload-start"]).tap()

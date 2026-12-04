@@ -13,25 +13,31 @@ public enum ProcessingFailure: String, Error, Codable, Equatable, Sendable {
 
 /// 사용자가 확인한 영수증: 허용 필드와 가림을 구운 사본의 위치·해시. 원본과 OCR 전문은 들어가지 않는다.
 /// 읽지 못한 사진에 값을 직접 입력해 확인하면 사본이 없다(`artifactFileName == nil`). 이 경우 사진은 기기 밖으로 나가지 않는다.
-/// `maskVerified`는 해시로 고정한 그 사본의 픽셀에서 가림을 확인했다는 표시다(#129). 이 표시 없이 저장된 이전 판 확인분은
-/// 가림을 확인한 적이 없으므로 기기 밖으로 나가지 않는다.
+/// `maskVerified`는 확인할 때 해시로 고정한 그 사본의 픽셀에서 칠할 가림을 확인했다는 표시다(#129). 이 표시 없이 저장된 이전 판
+/// 확인분은 사본이 원본 위에 가림을 칠했는지 픽셀로 한 번 비교해, 칠했으면 `differsFromOriginal`을 남긴다(ADR-0019).
+/// 둘 다 없으면 기기 밖으로 나가지 않는다.
 public struct ConfirmedReceipt: Codable, Equatable, Sendable {
   public let itemID: String
   public let fields: AllowedReceiptFields
   public let artifactFileName: String?
   public let artifactSHA256: String?
   public let maskVerified: Bool
+  public internal(set) var differsFromOriginal: Bool
 
   public var isManualEntry: Bool { artifactFileName == nil }
+  /// 기기 밖으로 보내도 되는 가림 근거가 있는지.
+  public var maskEvident: Bool { maskVerified || differsFromOriginal }
 
   init(
-    itemID: String, fields: AllowedReceiptFields, artifactFileName: String?, artifactSHA256: String?, maskVerified: Bool
+    itemID: String, fields: AllowedReceiptFields, artifactFileName: String?, artifactSHA256: String?,
+    maskVerified: Bool, differsFromOriginal: Bool = false
   ) {
     self.itemID = itemID
     self.fields = fields
     self.artifactFileName = artifactFileName
     self.artifactSHA256 = artifactSHA256
     self.maskVerified = maskVerified
+    self.differsFromOriginal = differsFromOriginal
   }
 
   public init(from decoder: Decoder) throws {
@@ -41,6 +47,7 @@ public struct ConfirmedReceipt: Codable, Equatable, Sendable {
     artifactFileName = try c.decodeIfPresent(String.self, forKey: .artifactFileName)
     artifactSHA256 = try c.decodeIfPresent(String.self, forKey: .artifactSHA256)
     maskVerified = try c.decodeIfPresent(Bool.self, forKey: .maskVerified) ?? false
+    differsFromOriginal = try c.decodeIfPresent(Bool.self, forKey: .differsFromOriginal) ?? false
   }
 }
 
@@ -73,7 +80,7 @@ public struct ProcessingItem: Codable, Equatable, Identifiable, Sendable {
   public internal(set) var attempts: Int
   public internal(set) var failure: ProcessingFailure?
   public internal(set) var confirmed: ConfirmedReceipt?
-  /// 사본 픽셀 검증 없이 저장된 이전 판 확인분을 확인 전으로 되돌린 사진(#129). 다시 확인하면 지운다.
+  /// 사본 픽셀이 원본과 같은 이전 판 확인분을 확인 전으로 되돌린 사진(#129). 다시 확인하면 지운다.
   public internal(set) var needsReconfirm: Bool
 
   init(
@@ -111,7 +118,7 @@ public struct ProcessingManifest: Codable, Equatable, Sendable {
   public internal(set) var recoveredCount: Int
 
   public var processedCount: Int { items.filter { [.ready, .failed, .confirmed].contains($0.state) }.count }
-  /// 가림 검증 방식이 바뀌어 다시 확인해야 하는 사진 수.
+  /// 이전 판 확인분 중 가림이 사본에 적용되지 않았을 수 있어 다시 확인해야 하는 사진 수.
   public var reconfirmCount: Int { items.filter(\.needsReconfirm).count }
   public var hasPendingWork: Bool { items.contains { $0.state == .queued || $0.state == .processing } }
 }

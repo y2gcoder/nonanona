@@ -2,8 +2,8 @@
 # iOS 시뮬레이터 E2E(가림 적용 픽셀 검증 #129, 테스트 구현체): 사진 앱에서 가상 영수증 3장 공유 → Vision OCR
 #   → 검토 화면에서 정상 가림·가림 0곳 확인, 가림을 칠하지 않게 한 장은 확인에서 막히고 알림(사본 없음)
 #   → 호스트에서 정상 사본의 민감 글자 픽셀 검정·가림 0곳 사본 픽셀이 원본과 같은지 검사
-#   → 1번을 이전 판(main)이 남긴 확인(픽셀 검증 표시 없음, 정상 가림 사본)으로 바꾸고 앱을 다시 열면 확인 전으로 돌아가
-#     사본이 지워지고 "다시 확인할 사진 1장"이 보이는지 → 다시 확인 → 최종 확인 2장·올림 2장.
+#   → 1·2번을 이전 판(main)이 남긴 확인(픽셀 검증 표시 없음)으로 바꾸고 앱을 다시 열면 가림을 칠한 1번은 같은 사본 그대로
+#     확인돼 있고, 원본과 픽셀이 같은 2번만 확인 전으로 돌아가 "다시 확인할 사진 1장"이 보이는지 → 2번 다시 확인 → 최종 확인 2장·올림 2장.
 # 사용: apps/ios/scripts/e2e-mask-check.sh <simulator-udid> [증거 폴더]
 set -euo pipefail
 UDID="$1"
@@ -69,29 +69,33 @@ PY
 python3 -I "$HERE/../fixtures/check_artifact.py" "$WORK/masked-original.png" "$WORK/masked-artifact.png" \
   | tee "$OUT/ios-mask-artifact-check.json" | tee -a "$OUT/ios-e2e-mask-check.log"
 
-log "photo 1 -> earlier-version confirmation: no maskVerified, copy = the painted copy"
-python3 -I - "$DIR" <<'PY' | tee -a "$OUT/ios-e2e-mask-check.log"
+log "photos 1-2 -> earlier-version confirmations: no maskVerified (1 painted copy, 2 copy with the original pixels)"
+PAINTED_SHA="$(python3 -I - "$DIR" <<'PY' | tee -a "$OUT/ios-e2e-mask-check.log" | tail -1
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
 m = json.loads((d / "processing.json").read_text())
-item = min(m["items"], key=lambda i: i["position"])
-assert item["confirmed"].pop("maskVerified") is True, "confirm records the pixel check"
-item.pop("needsReconfirm", None)
+items = sorted(m["items"], key=lambda i: i["position"])
+for item in items[:2]:
+    assert item["confirmed"].pop("maskVerified") is True, "confirm records the pixel check"
+    item.pop("needsReconfirm", None)
 (d / "processing.json").write_text(json.dumps(m))
-print(json.dumps({"planted": item["id"], "copy": item["confirmed"]["artifactFileName"]}))
+print(json.dumps({"planted": [i["id"] for i in items[:2]]}))
+print(items[0]["confirmed"]["artifactSHA256"])
 PY
+)"
 run_test testM3_ReconfirmsTheEarlierConfirmation
-python3 -I - "$DIR" <<'PY' | tee -a "$OUT/ios-e2e-mask-check.log"
+python3 -I - "$DIR" "$PAINTED_SHA" <<'PY' | tee -a "$OUT/ios-e2e-mask-check.log"
 import hashlib, json, pathlib, sys
-d = pathlib.Path(sys.argv[1])
+d, painted_sha = pathlib.Path(sys.argv[1]), sys.argv[2]
 items = sorted(json.loads((d / "processing.json").read_text())["items"], key=lambda i: i["position"])
-c = items[0]["confirmed"]
-copy = (d / "confirmed" / c["artifactFileName"]).read_bytes()
-print(json.dumps({"states": [i["state"] for i in items], "photo1_maskVerified": c["maskVerified"],
-                  "photo1_copy_matches_hash": hashlib.sha256(copy).hexdigest() == c["artifactSHA256"],
-                  "needsReconfirm": [i.get("needsReconfirm") for i in items]}))
-assert [i["state"] for i in items] == ["confirmed", "confirmed", "ready"] and c["maskVerified"] is True
-assert not any(i.get("needsReconfirm") for i in items)
+kept, again = items[0]["confirmed"], items[1]["confirmed"]
+copy = (d / "confirmed" / kept["artifactFileName"]).read_bytes()
+print(json.dumps({"states": [i["state"] for i in items], "photo1_differsFromOriginal": kept.get("differsFromOriginal"),
+                  "photo1_same_copy": hashlib.sha256(copy).hexdigest() == kept["artifactSHA256"] == painted_sha,
+                  "photo2_maskVerified": again["maskVerified"], "needsReconfirm": [i.get("needsReconfirm") for i in items]}))
+assert [i["state"] for i in items] == ["confirmed", "confirmed", "ready"]
+assert kept.get("differsFromOriginal") is True and hashlib.sha256(copy).hexdigest() == kept["artifactSHA256"] == painted_sha
+assert again["maskVerified"] is True and not any(i.get("needsReconfirm") for i in items)
 PY
 run_test testM4_UploadsTheTwoConfirmedReceipts
 

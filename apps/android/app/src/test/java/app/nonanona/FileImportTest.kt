@@ -2,8 +2,10 @@ package app.nonanona
 
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.ImageScale
+import app.nonanona.feature.receiptimport.ImportOutcome
 import app.nonanona.feature.receiptimport.IncomingFile
 import app.nonanona.feature.receiptimport.IncomingPhoto
+import app.nonanona.feature.receiptimport.MAX_IMPORT_PAGES
 import app.nonanona.feature.receiptimport.PdfDocument
 import app.nonanona.feature.receiptimport.PdfFailure
 import app.nonanona.feature.receiptimport.PdfOpenException
@@ -13,7 +15,6 @@ import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.SkippedFile
 import app.nonanona.feature.receiptimport.importFiles
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +53,8 @@ class FileImportTest {
 
     private fun ReceiptDraft.contents() = photos.map { String(it.readBytes()) }
 
+    private fun ReceiptDraftStore.saved(vararg files: IncomingFile) = importFiles(DraftSource.Share, files.toList()) as ImportOutcome.Saved
+
     @Test
     fun pagesAndPhotosFillDraftsOfTenInOrderAndSkippedPdfsDoNotStopOthers() {
         val store = ReceiptDraftStore(tmp.newFolder("root"))
@@ -60,16 +63,13 @@ class FileImportTest {
         val sixteen = FakePdf(16, "c")
 
         val outcome =
-            store.importFiles(
-                DraftSource.Share,
-                listOf(
-                    photo("photo".toByteArray()),
-                    IncomingFile.Pdf { throw PdfOpenException(PdfFailure.Locked) },
-                    pdf(twelve),
-                    IncomingFile.Pdf { throw PdfOpenException(PdfFailure.Unreadable) },
-                    pdf(two),
-                    pdf(sixteen),
-                ),
+            store.saved(
+                photo("photo".toByteArray()),
+                IncomingFile.Pdf { throw PdfOpenException(PdfFailure.Locked) },
+                pdf(twelve),
+                IncomingFile.Pdf { throw PdfOpenException(PdfFailure.Unreadable) },
+                pdf(two),
+                pdf(sixteen),
             )
 
         assertEquals(listOf(SkippedFile.Locked, SkippedFile.Unreadable, SkippedFile.TooManyPages), outcome.skipped)
@@ -78,7 +78,6 @@ class FileImportTest {
             outcome.drafts.map { it.contents() },
         )
         assertEquals(15, outcome.photoCount)
-        assertFalse(outcome.storageFailed)
         assertEquals("a PDF over the limit is not cut to fit", 0, sixteen.rendered)
         assertTrue(twelve.closed && two.closed && sixteen.closed)
         assertEquals(listOf("photo-01.jpg") + (2..10).map { "photo-%02d.png".format(it) }, outcome.drafts[0].photos.map { it.name })
@@ -89,10 +88,10 @@ class FileImportTest {
     fun thirtyPagesFitAndAThirtyOnePagePdfIsSkippedWhole() {
         val store = ReceiptDraftStore(tmp.newFolder("root"))
         val thirty = FakePdf(30, "a")
-        assertEquals(listOf(10, 10, 10), store.importFiles(DraftSource.Share, listOf(pdf(thirty))).drafts.map { it.photos.size })
+        assertEquals(listOf(10, 10, 10), store.saved(pdf(thirty)).drafts.map { it.photos.size })
 
         val long = FakePdf(31, "b")
-        val outcome = store.importFiles(DraftSource.Share, listOf(pdf(long), pdf(FakePdf(3, "c"))))
+        val outcome = store.saved(pdf(long), pdf(FakePdf(3, "c")))
 
         assertEquals(listOf(SkippedFile.TooManyPages), outcome.skipped)
         assertEquals(listOf(listOf("c1", "c2", "c3")), outcome.drafts.map { it.contents() })
@@ -104,7 +103,7 @@ class FileImportTest {
         val store = ReceiptDraftStore(tmp.newFolder("root"))
         val photos = (1..10).map { photo("p$it".toByteArray()) }
 
-        val outcome = store.importFiles(DraftSource.Share, listOf(pdf(FakePdf(21, "a"))) + photos)
+        val outcome = store.saved(pdf(FakePdf(21, "a")), *photos.toTypedArray())
 
         assertEquals(listOf(SkippedFile.TooManyPages), outcome.skipped)
         assertEquals(listOf((1..10).map { "p$it" }), outcome.drafts.map { it.contents() })
@@ -117,7 +116,8 @@ class FileImportTest {
         val good = FakePdf(5, "a")
         val broken = FakePdf(12, "b", failAt = 10)
 
-        val outcome = store.importFiles(DraftSource.Picker, listOf(pdf(good), pdf(broken), photo("photo".toByteArray())))
+        val files = listOf(pdf(good), pdf(broken), photo("photo".toByteArray()))
+        val outcome = store.importFiles(DraftSource.Picker, files) as ImportOutcome.Saved
 
         assertEquals(listOf(SkippedFile.Unreadable), outcome.skipped)
         assertEquals(listOf(listOf("a1", "a2", "a3", "a4", "a5", "photo")), outcome.drafts.map { it.contents() })
@@ -135,8 +135,7 @@ class FileImportTest {
 
         val outcome = store.importFiles(DraftSource.Share, listOf(pdf(pdfDraft), IncomingFile.Pdf { FailingPdf(failing) }))
 
-        assertTrue(outcome.storageFailed)
-        assertTrue(outcome.drafts.isEmpty())
+        assertEquals(ImportOutcome.StorageFailed, outcome)
         assertTrue(store.list().isEmpty())
         assertTrue(root.resolve("drafts").list()!!.isEmpty())
     }
@@ -157,11 +156,47 @@ class FileImportTest {
         val store = ReceiptDraftStore(tmp.newFolder("root"))
         val empty = FakePdf(0, "a")
 
-        val outcome = store.importFiles(DraftSource.Share, listOf(pdf(empty)))
+        val outcome = store.saved(pdf(empty))
 
         assertEquals(listOf(SkippedFile.Unreadable), outcome.skipped)
         assertTrue(outcome.drafts.isEmpty())
         assertTrue(empty.closed)
+    }
+
+    @Test
+    fun photosAndPagesSharedTogetherFillDraftsOfTenUpToThirty() {
+        val store = ReceiptDraftStore(tmp.newFolder("root"))
+
+        fun photos(n: Int) = (1..n).map { photo("p$it".toByteArray()) }.toTypedArray()
+
+        assertEquals(listOf(10, 2), store.saved(*photos(1), pdf(FakePdf(11, "a"))).drafts.map { it.photos.size })
+        assertEquals(listOf(10, 3), store.saved(*photos(11), pdf(FakePdf(2, "a"))).drafts.map { it.photos.size })
+        assertEquals(listOf(10, 10, 10), store.saved(*photos(1), pdf(FakePdf(29, "a"))).drafts.map { it.photos.size })
+        val over = store.saved(*photos(1), pdf(FakePdf(30, "a")))
+        assertEquals(listOf(1), over.drafts.map { it.photos.size })
+        assertEquals(listOf(SkippedFile.TooManyPages), over.skipped)
+        val photosOnly = store.saved(*photos(MAX_IMPORT_PAGES)).drafts.map { it.photos.size }
+        assertEquals("photos alone up to the limit are split, not refused", listOf(10, 10, 10), photosOnly)
+    }
+
+    @Test
+    fun morePhotosThanTheLimitAreRefusedWholeNotCut() {
+        val store = ReceiptDraftStore(tmp.newFolder("root"))
+        val photos = (1..MAX_IMPORT_PAGES + 1).map { photo("p$it".toByteArray()) }
+
+        assertEquals(ImportOutcome.TooManyPhotos, store.importFiles(DraftSource.Share, photos))
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun filesThatAreNeitherPhotoNorPdfAreSkippedAndReported() {
+        val store = ReceiptDraftStore(tmp.newFolder("root"))
+
+        val outcome = store.saved(IncomingFile.Unsupported, photo("p".toByteArray()), IncomingFile.Unsupported)
+
+        assertEquals(listOf(SkippedFile.Unsupported, SkippedFile.Unsupported), outcome.skipped)
+        assertEquals(listOf(listOf("p")), outcome.drafts.map { it.contents() })
+        assertTrue(store.saved(IncomingFile.Unsupported).drafts.isEmpty())
     }
 
     @Test

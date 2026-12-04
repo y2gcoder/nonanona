@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
 import app.nonanona.feature.receiptimport.DraftSource
+import app.nonanona.feature.receiptimport.ImportOutcome
 import app.nonanona.feature.receiptimport.IncomingFile
 import app.nonanona.feature.receiptimport.MlKitReceiptRecognizer
 import app.nonanona.feature.receiptimport.OcrProposal
@@ -108,7 +109,7 @@ class PdfImportInstrumentation : Instrumentation() {
             store.importFiles(
                 DraftSource.Share,
                 names.map { name -> IncomingFile.Pdf { pdf(fixtures, name, scratch) } },
-            )
+            ) as ImportOutcome.Saved
         check(
             outcome.drafts.map {
                 it.photos.size
@@ -116,7 +117,7 @@ class PdfImportInstrumentation : Instrumentation() {
             "pages of both readable PDFs fill one draft: ${outcome.drafts.map { it.photos.size }}",
         )
         check(
-            outcome.skipped == listOf(SkippedFile.Locked, SkippedFile.Unreadable) && !outcome.storageFailed,
+            outcome.skipped == listOf(SkippedFile.Locked, SkippedFile.Unreadable),
             "locked and broken PDFs reported, others kept: ${outcome.skipped}",
         )
         val stored = File(work, "store").walkTopDown().filter { it.isFile }.toList()

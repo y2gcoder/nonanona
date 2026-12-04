@@ -91,7 +91,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
             when (notice) {
                 is Notice.DraftSaved -> importNotice(resources, notice)
                 Notice.DraftFailed -> resources.getString(R.string.notice_draft_failed)
-                Notice.TooManyPhotos -> resources.getString(R.string.notice_too_many)
+                Notice.TooManyPhotos -> resources.getString(R.string.notice_too_many, MAX_IMPORT_PAGES)
             }
         // 알림을 지우면 이 효과의 키가 바뀌어 취소되므로, 다 보인 뒤에 지운다(먼저 지우면 스낵바가 한 프레임 만에 닫혔다).
         snackbarHostState.showSnackbar(message)
@@ -449,11 +449,13 @@ private fun importNotice(
     val locked = count(SkippedFile.Locked)
     val unreadable = count(SkippedFile.Unreadable)
     val tooMany = count(SkippedFile.TooManyPages)
+    val unsupported = count(SkippedFile.Unsupported)
     val skipped =
         listOfNotNull(
             resources.getQuantityString(R.plurals.notice_pdf_locked, locked, locked).takeIf { locked > 0 },
             resources.getQuantityString(R.plurals.notice_pdf_unreadable, unreadable, unreadable).takeIf { unreadable > 0 },
             resources.getQuantityString(R.plurals.notice_pdf_too_many_pages, tooMany, tooMany, MAX_IMPORT_PAGES).takeIf { tooMany > 0 },
+            resources.getQuantityString(R.plurals.notice_unsupported_files, unsupported, unsupported).takeIf { unsupported > 0 },
         )
     if (skipped.isEmpty()) return saved.orEmpty()
     return (listOfNotNull(saved?.let { "$it." }) + skipped).joinToString(" ")

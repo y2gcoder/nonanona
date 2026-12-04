@@ -96,9 +96,11 @@ const val PDF_MIME_TYPE = "application/pdf"
 fun ContentResolver.incomingFile(
     uri: Uri,
     scratch: File,
-): IncomingFile =
-    if (getType(uri) == PDF_MIME_TYPE) {
-        IncomingFile.Pdf { PdfPages.open({ openInputStream(uri) ?: throw IOException("cannot open shared pdf") }, scratch) }
-    } else {
-        IncomingFile.Photo(incomingPhoto(uri))
+): IncomingFile {
+    val type = mimeType(uri)
+    return when {
+        type == PDF_MIME_TYPE -> IncomingFile.Pdf { PdfPages.open({ openShared(uri) }, scratch) }
+        type?.startsWith("image/") == true -> IncomingFile.Photo(incomingPhoto(uri))
+        else -> IncomingFile.Unsupported
     }
+}

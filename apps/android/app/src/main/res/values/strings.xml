@@ -31,7 +31,10 @@
     <plurals name="notice_pdf_too_many_pages">
         <item quantity="other">PDF %1$d개는 쪽이 너무 많아 담지 못했어요(%2$d쪽까지).</item>
     </plurals>
-    <string name="notice_too_many">사진은 한 번에 10장까지 담을 수 있어요.</string>
+    <string name="notice_too_many">사진은 한 번에 %d장까지 담을 수 있어요.</string>
+    <plurals name="notice_unsupported_files">
+        <item quantity="other">사진이나 PDF가 아닌 파일 %d개는 담지 못했어요.</item>
+    </plurals>
     <string name="draft_title">초안</string>
     <string name="draft_body">로그인하지 않아도 이 기기에 보관돼요. 사진은 이 기기 안에서만 읽어요.</string>
     <string name="draft_photo_title">사진 %1$d</string>

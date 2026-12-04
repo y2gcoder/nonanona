@@ -15,7 +15,7 @@ import app.nonanona.feature.receiptimport.AllowedReceiptFields
 import app.nonanona.feature.receiptimport.BoundaryViolation
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.FieldProblem
-import app.nonanona.feature.receiptimport.IncomingFile
+import app.nonanona.feature.receiptimport.ImportOutcome
 import app.nonanona.feature.receiptimport.ItemAllocation
 import app.nonanona.feature.receiptimport.ItemAllocationResult
 import app.nonanona.feature.receiptimport.ItemAllocator
@@ -34,7 +34,6 @@ import app.nonanona.feature.receiptimport.ProcessingManifest
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
 import app.nonanona.feature.receiptimport.ReceiptDraft
-import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ResolvedReview
 import app.nonanona.feature.receiptimport.ReviewDraft
@@ -432,31 +431,20 @@ class AppViewModel(
         viewModelScope.launch {
             loading.join()
             val outcome =
-                io {
-                    val files = uris.map { graph.contentResolver.incomingFile(it, graph.pdfScratch) }
-                    val photos = files.count { it is IncomingFile.Photo }
-                    files.takeIf { photos <= ReceiptDraftStore.MAX_PHOTOS }?.let { graph.drafts.importFiles(source, it) }
+                io { graph.drafts.importFiles(source, uris.map { graph.contentResolver.incomingFile(it, graph.pdfScratch) }) }
+            val notice =
+                when (outcome) {
+                    is ImportOutcome.Saved -> Notice.DraftSaved(outcome.photoCount, outcome.skipped)
+                    ImportOutcome.TooManyPhotos -> Notice.TooManyPhotos
+                    ImportOutcome.StorageFailed -> Notice.DraftFailed
                 }
-            if (outcome == null) {
-                mutableState.update { it.copy(notice = Notice.TooManyPhotos) }
+            if (outcome !is ImportOutcome.Saved || outcome.drafts.isEmpty()) {
+                mutableState.update { it.copy(notice = notice) }
                 return@launch
             }
             val drafts =
                 draftProcessors.refresh { drafts ->
-                    mutableState.update {
-                        it.copy(
-                            drafts = drafts,
-                            notice =
-                                if (outcome.storageFailed) {
-                                    Notice.DraftFailed
-                                } else {
-                                    Notice.DraftSaved(
-                                        outcome.photoCount,
-                                        outcome.skipped,
-                                    )
-                                },
-                        )
-                    }
+                    mutableState.update { it.copy(drafts = drafts, notice = notice) }
                 }
             startProcessing(drafts)
             if (source == DraftSource.Share) showOnly(Route.Home)

@@ -372,19 +372,26 @@ object ProposalBuilder {
      * 뒤 문구와 상관없이 번호다.
      */
     private fun labelledValue(text: String) =
-        numberLabel.findAll(text).any { label ->
+        freeLabel.findAll(text).any { label ->
             val rest = text.substring(label.range.last + 1)
             val run = leadingRun.find(rest)?.groups?.get(1) ?: return@any false
             digit.containsMatchIn(run.value) &&
                 (rest.substring(0, run.range.first).any { it in ":：" } || !branchAfter.containsMatchIn(rest.substring(run.range.last + 1)))
         }
 
-    /** 가게명에서 통화 표시 값이 직접 딸리는 완전한 번호 라벨(`承認番号 ¥4,938`, `승인번호: KRW4938`). 구분자(`/`, `(`) 뒤 독립 가격은 아니다. */
-    private val pricedLabel = Regex("(?:$ASSIGNED)$WS*[:：]?$WS*$")
+    /** 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone`)는 앞 낱말의 일부다. */
+    private const val FREE_LABEL = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:$NUMBER)"
+    private val freeLabel = Regex(FREE_LABEL)
+
+    /**
+     * 가게명에서 통화 표시 값을 직접 소유하는 라벨. 완전한 번호 라벨은 콜론이 없어도(`承認番号 ¥4,938`), 그 밖의 번호 라벨은 콜론으로 배정할 때만
+     * (`承認：¥4,938`, `AUTH CODE: ¥4,938`) 본다. 구분자(`/`, `(`) 뒤 독립 가격과 콜론 없는 낱말 라벨 뒤 가격(`Sample Member ¥1,200`)은 아니다.
+     */
+    private val pricedLabel = Regex("(?:(?:$ASSIGNED)$WS*[:：]?|$FREE_LABEL$WS*[:：])$WS*$")
 
     /**
      * 같은 원문 [raw]에서 [label]에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 콜론 없는
-     * 완전한 번호 라벨 뒤 값([pricedLabel], `承認番号 ¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
+     * 완전한 번호 라벨 뒤 값(`承認番号 ¥4,938`)과 다른 번호 라벨의 콜론 배정([pricedLabel], `承認：¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
      */
     private fun pricedAssignment(
         text: String,

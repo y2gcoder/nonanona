@@ -520,7 +520,7 @@ enum ProposalBuilder {
   private static func labelledValue(_ text: String) -> Bool {
     let units = text as NSString
     let labels =
-      (try? NSRegularExpression(pattern: numberLabel))?
+      (try? NSRegularExpression(pattern: freeLabel))?
       .matches(in: text, range: NSRange(location: 0, length: units.length)) ?? []
     return labels.contains { label in
       let rest = units.substring(from: NSMaxRange(label.range))
@@ -536,12 +536,17 @@ enum ProposalBuilder {
     }
   }
 
-  /// 가게명에서 통화 표시 값이 직접 딸리는 완전한 번호 라벨(`承認番号 ¥4,938`, `승인번호: KRW4938`). 구분자(`/`, `(`) 뒤 독립 가격은
-  /// 아니다.
-  static let pricedLabel = "(?:\(assignedName))\(whitespace)*[:：]?\(whitespace)*$"
+  /// 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone`)는 앞 낱말의 일부다.
+  static let freeLabel = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:\(numberLabel))"
+
+  /// 가게명에서 통화 표시 값을 직접 소유하는 라벨. 완전한 번호 라벨은 콜론이 없어도(`承認番号 ¥4,938`), 그 밖의 번호 라벨은 콜론으로
+  /// 배정할 때만(`承認：¥4,938`, `AUTH CODE: ¥4,938`) 본다. 구분자(`/`, `(`) 뒤 독립 가격과 콜론 없는 낱말 라벨 뒤 가격(`Sample Member
+  /// ¥1,200`)은 아니다.
+  static let pricedLabel =
+    "(?:(?:\(assignedName))\(whitespace)*[:：]?|\(freeLabel)\(whitespace)*[:：])\(whitespace)*$"
 
   /// 같은 원문 `raw`에서 `label`에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 콜론 없는
-  /// 완전한 번호 라벨 뒤 값(`pricedLabel`, `承認番号 ¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
+  /// 완전한 번호 라벨 뒤 값(`承認番号 ¥4,938`)과 다른 번호 라벨의 콜론 배정(`pricedLabel`, `承認：¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
   private static func pricedAssignment(_ text: String, raw: String, label: String = assignedLabel) -> [NSRange] {
     let units = text as NSString
     let tokens =

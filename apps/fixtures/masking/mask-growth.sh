@@ -1,9 +1,9 @@
 #!/bin/bash
 # 공통 가림 표 전체에서 두 앱의 가림·안내가 기준 커밋보다 줄지 않았는지 확인한다.
 #   apps/fixtures/masking/mask-growth.sh [기준 커밋, 기본 origin/main]
-# 커밋한 HEAD를 임시 폴더에 풀어 그 안에서만 돌린다. 저장소의 인덱스와 작업 파일은 읽기만 한다. mise는 저장소의 설정으로만
-# 부르므로(`mise -C`) 임시 사본의 설정을 신뢰하거나 추적하는 기록이 남지 않는다.
-# HEAD의 공통 가림 시험·표로 HEAD 소스와 기준 커밋의 가림 소스를 차례로 돌린다. iOS 시험 대상은 한꺼번에 컴파일되므로,
+# 커밋한 HEAD와, 그 트리에서 가림 소스·iOS 시험만 기준 커밋 것으로 바꾼 트리를 각각 임시 폴더에 풀어 그 안에서만 돌린다.
+# 저장소의 인덱스와 작업 파일은 읽기만 한다. mise는 저장소의 설정으로만 부르므로(`mise -C`) 임시 사본의 설정을 신뢰하거나
+# 추적하는 기록이 남지 않는다. 두 단계 모두 HEAD의 공통 가림 시험·표를 쓴다. iOS 시험 대상은 한꺼번에 컴파일되므로,
 # 기준 단계에서는 공통 가림 시험 밖의 iOS 시험도 기준 커밋 것을 쓴다.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -26,66 +26,81 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/mask-growth.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-copy=$work/repo
-mkdir "$copy"
-git archive "$head" | tar -x -C "$copy"
 
-# 기준 단계에서 바꿀 파일을 HEAD 단계 전에 모두 꺼낸다. Git 명령이 실패하면(기준 트리·객체 누락 등) 그 종료 상태로 멈춘다.
-# 변경 종류로 구별한다: A는 HEAD에만 있어 기준 단계에서 지우고, D·M·T는 기준 커밋의 파일을 쓴다.
-git diff -z --no-renames --name-status "$base" "$head" -- "${sources[@]}" "$tests" ":(exclude)$common" >"$work/changes" ||
-  exit
-mkdir "$work/base"
-while IFS= read -r -d '' change && IFS= read -r -d '' file; do
-  case $change in
-    A) ;;
-    D | M | T)
-      mkdir -p "$work/base/$(dirname "$file")"
-      git show "$base:$file" >"$work/base/$file" || exit
-      ;;
-    *)
-      echo "예상하지 못한 변경 종류 $change: $file" >&2
-      exit 1
-      ;;
-  esac
-done <"$work/changes"
+# 기준 단계의 트리를 Git 안에서 만든다: HEAD 트리에서 가림 소스·iOS 시험(공통 가림 시험 제외)을 기준 커밋의 항목으로 바꾼다.
+# 파일·링크·디렉터리 유형이 Git 항목 그대로 옮겨지고, 두 사본은 빈 폴더에 archive로만 풀린다(사본 밖을 쓰지 않는다).
+# Git 명령이 실패하면(기준 트리·블롭 누락 등) 그 종료 상태로 시험 전에 멈춘다.
+export GIT_INDEX_FILE=$work/index
+git read-tree "$head"
+git ls-files -z -- "${sources[@]}" "$tests" | git update-index -z --force-remove --stdin
+git ls-tree -r -z "$base" -- "${sources[@]}" "$tests" | git update-index -z --index-info
+git update-index --force-remove -- "$common"
+git ls-tree -z "$head" -- "$common" | git update-index -z --index-info
+based=$(git write-tree)
+unset GIT_INDEX_FILE
+for tree in "$head" "$based"; do
+  git ls-tree -r "$tree" >"$work/entries"
+  if grep -q '^160000 ' "$work/entries"; then
+    echo "하위 모듈(gitlink)은 archive에 내용이 없어 비교할 수 없다: $(grep '^160000 ' "$work/entries" | cut -f2 | head -3)" >&2
+    exit 1
+  fi
+done
+mkdir "$work/head" "$work/base"
+git archive "$head" | tar -x -C "$work/head"
+git archive "$based" | tar -x -C "$work/base"
 
-# local.properties는 저장소에 없어 사본에 풀리지 않는다. SDK 위치(sdk.dir)만 원래 문법 그대로 사본에 옮겨 Android Gradle의
-# 우선순위(local.properties의 sdk.dir, 그다음 ANDROID_HOME·ANDROID_SDK_ROOT)를 지킨다. 다른 설정은 옮기지 않고 출력하지 않는다.
+# local.properties는 저장소에 없어 사본에 풀리지 않는다. Android Gradle 플러그인처럼 UTF-8 Java Properties로 읽고, 상대 경로를
+# 원래 apps/android 기준으로 풀어 정규 경로로 바꾼 SDK 위치(sdk.dir, android.dir)만 각 사본에 쓴다. 환경 변수는 그대로 두므로
+# 플러그인의 우선순위(sdk.dir, android.dir, ANDROID_HOME·ANDROID_SDK_ROOT)도 같다. 값은 출력하지 않는다.
 if [[ -f apps/android/local.properties ]]; then
-  python3 -I - apps/android/local.properties "$copy/apps/android/local.properties" <<'PY'
-import re
-import sys
+  cat >"$work/SdkLocation.java" <<'JAVA'
+import java.io.File;
+import java.io.OutputStream;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Properties;
 
-source, target = sys.argv[1:3]
-physical = open(source, "rb").read().splitlines()
-found = None
-index = 0
-while index < len(physical):
-    start = index
-    line = physical[index]
-    # 논리 줄: 홀수 개의 역슬래시로 끝나면 다음 줄로 이어진다(주석 줄은 잇지 않는다).
-    comment = line.lstrip(b" \t\f").startswith((b"#", b"!"))
-    while not comment and (len(line) - len(line.rstrip(b"\\"))) % 2 == 1 and index + 1 < len(physical):
-        index += 1
-        line = physical[index]
-    index += 1
-    if comment:
-        continue
-    text = physical[start].lstrip(b" \t\f")
-    key = re.match(rb"(?:\\.|[^=:\s\\])*", text).group(0)
-    if re.sub(rb"\\(.)", rb"\1", key) == b"sdk.dir":
-        found = physical[start:index]
-if found is not None:
-    with open(target, "wb") as handle:
-        handle.write(b"\n".join(found) + b"\n")
-PY
+public class SdkLocation {
+  public static void main(String[] args) throws Exception {
+    File android = new File(args[0]);
+    Properties original = new Properties();
+    // 플러그인처럼 UTF-8로 읽고 잘못된 바이트는 대체 문자로 바꾼다(Kotlin readText와 같다).
+    byte[] bytes = Files.readAllBytes(new File(android, "local.properties").toPath());
+    original.load(new StringReader(new String(bytes, StandardCharsets.UTF_8)));
+    Properties copied = new Properties();
+    for (String key : new String[] {"sdk.dir", "android.dir"}) {
+      String value = original.getProperty(key);
+      if (value == null) continue;
+      File file = new File(value);
+      copied.setProperty(key, (file.isAbsolute() ? file : new File(android, value)).getCanonicalPath());
+    }
+    if (copied.isEmpty()) return;
+    for (int i = 1; i < args.length; i++) {
+      Path root = Path.of(args[i]);
+      Path target = root.resolve("apps/android/local.properties");
+      for (Path dir = target.getParent(); !dir.equals(root); dir = dir.getParent()) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new IllegalStateException("사본의 apps/android가 실제 폴더가 아니다");
+      }
+      try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS)) {
+        copied.store(out, null);
+      }
+    }
+  }
+}
+JAVA
+  mise -C "$root" exec -- java "$work/SdkLocation.java" "$root/apps/android" "$work/head" "$work/base" >/dev/null 2>"$work/sdk.err" ||
+    { echo "local.properties의 SDK 위치를 사본에 옮기지 못했다: $(grep -m1 -oE '[A-Za-z.]+(Exception|Error)' "$work/sdk.err")" >&2; exit 1; }
 fi
 out=$(mktemp -d "${TMPDIR:-/tmp}/mask-growth-out.XXXXXX")
 
 # 기준 커밋의 소스는 현재 시험표의 기대와 다를 수 있어 시험 실패를 무시한다. HEAD 시험이 실패하면 비교 결과와 함께 실패한다.
 failed=()
 dump() {
-  local name=$1
+  local name=$1 copy=$work/$1
   (cd "$copy/apps/ios" && MASK_COVERAGE_OUT="$out/ios-$name.json" swift test --package-path Packages/ReceiptImport \
     --filter CommonMaskPolicyTests >"$out/ios-$name.log" 2>&1) || { [[ $name == base ]] || failed+=("ios"); }
   # `android:test` 태스크와 같은 명령을 사본에서 돌린다(Gradle 자리 포함). JDK는 저장소의 mise 설정으로 고른다.
@@ -99,22 +114,14 @@ dump() {
 }
 
 dump head
-while IFS= read -r -d '' change && IFS= read -r -d '' file; do
-  if [[ $change == A ]]; then
-    rm -f "$copy/$file"
-  else
-    mkdir -p "$copy/$(dirname "$file")"
-    cp "$work/base/$file" "$copy/$file"
-  fi
-done <"$work/changes"
 dump base
 
 echo "결과 폴더: $out"
-(cd "$copy/apps/fixtures/masking" && python3 -m unittest -q test_check_mask_growth)
+(cd "$work/head/apps/fixtures/masking" && python3 -m unittest -q test_check_mask_growth)
 status=0
 for app in ios android; do
   printf '%s: ' "$app"
-  python3 -I "$copy/apps/fixtures/masking/check_mask_growth.py" "$out/$app-base.json" "$out/$app-head.json" || status=1
+  python3 -I "$work/head/apps/fixtures/masking/check_mask_growth.py" "$out/$app-base.json" "$out/$app-head.json" || status=1
 done
 for app in ${failed[@]+"${failed[@]}"}; do
   echo "$app HEAD 공통 가림 시험이 실패했다: $out/$app-head.log" >&2

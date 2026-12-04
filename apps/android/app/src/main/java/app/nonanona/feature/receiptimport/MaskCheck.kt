@@ -465,13 +465,19 @@ internal object SensitiveText {
     /** 가게 정보 상자(주소·레지·단말·등록·사업자·가맹점 번호). 가림 띠가 넘어가지 않는다. */
     fun isStoreBox(text: String) = isStoreInfo(text) || (!isLabel(text) && storeLine.containsMatchIn(prepared(text)))
 
-    /** 가게 정보 번호나 레지 상자(iOS `isStoreInfo`). 같은 행 뒤 값의 소유자다. */
+    /** 가게 정보 번호나 레지 상자(iOS `isStoreInfo`). */
     fun isStoreInfo(text: String) = !isLabel(text) && storeInfoBox.containsMatchIn(normalized(text))
+
+    /** 값이 없는 가게 정보 상자(`端末 番号`). 같은 행 뒤 값의 소유자다. 값이 든 상자 뒤의 값은 다른 라벨의 몫일 수 있다. */
+    fun isValuelessStoreInfo(text: String) = isStoreInfo(text) && normalized(text).none { it.isDigit() }
 
     private val storeInfoBox = Regex("$STORE_NUMBER|레지", RegexOption.IGNORE_CASE)
 
-    /** 일본어 가게 정보 번호와 바로 뒤 값(`端末 番号 0312`). 같은 상자의 다른 번호 형식은 이 범위를 뺀 나머지로 본다. */
-    private val storeField = Regex("(?:レジ|登録|端末|POS)\\s*番号[\\s:：.#\\-]*(?:[0-9A-Z][0-9A-Z\\-]*)?", RegexOption.IGNORE_CASE)
+    /**
+     * 일본어 가게 정보 번호와 바로 뒤 값(`端末 番号 0312`). 같은 상자의 다른 번호 형식은 이 범위를 뺀 나머지로 본다. 값은 공백이나
+     * 줄 끝으로 닫힌 숫자 4자리 이하만 보존한다(시험 자료의 가게 번호는 2~4자리다). 붙어 읽힌 카드 표기(`0312XXXX-…`)는 남겨 검사한다.
+     */
+    private val storeField = Regex("(?:レジ|登録|端末|POS)\\s*番号(?:[\\s:：.#\\-]*\\d{1,4}(?=\\s|$))?", RegexOption.IGNORE_CASE)
 
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
@@ -829,12 +835,12 @@ internal object MaskSelector {
                             (SensitiveText.isLabel(o.line.text) || SensitiveText.isWeakStandaloneLabel(o.line.text)) &&
                             !SensitiveText.isStatusWord(o.line.text)
                     }.map { it.uRange(theta) }
-            // 다른 필드명(수량·결제 금액 등)과 가게 정보 번호(端末 番号)도 값의 소유자다. 그 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
+            // 다른 필드명(수량·결제 금액 등)과 값 없는 가게 정보 번호(端末 番号)도 값의 소유자다. 그 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
             val fields =
                 geometry
                     .filter { o ->
                         o !== g && sameRow(g, o, theta) &&
-                            o.line.text.let { SensitiveText.isFieldName(it) || SensitiveText.isStoreInfo(it) }
+                            o.line.text.let { SensitiveText.isFieldName(it) || SensitiveText.isValuelessStoreInfo(it) }
                     }.map { it.uRange(theta) }
 
             /** 값 중심보다 시작점이 앞서는 라벨·필드명 중 가장 가까운 것(없으면 null). 이 라벨이면 0, 다른 민감 라벨이면 1, 필드명이면 2. */

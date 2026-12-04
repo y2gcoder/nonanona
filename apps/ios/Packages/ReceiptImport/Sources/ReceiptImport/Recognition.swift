@@ -326,11 +326,8 @@ enum ProposalBuilder {
   static let numberChars = "[0-9０-９A-Za-z*＊●•×,，.]"
   static let numberRun = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]\(numberChars)*+(?:[\\-‐–−|_]\(numberChars)++)*+"
   static let labelledRun = "(\(numberLabel))\(numberGap)(\(numberRun))"
-  /// 번호 라벨에 바로 딸린 숫자 든 값(`承認番号 4938承認済`, `予約コード 12345AB確認済`). 숫자 없는 낱말(`MEMBER Cafe`)은 값이 아니고, 지점
-  /// 표기가 이어지는 수(`MEMBER 2号店`, `전화 2호점`)는 상호의 일부다.
-  static let directValue =
-    "(?:\(numberLabel))\(numberGap)(?=\(numberChars)*[0-9０-９])\(numberRun)"
-    + "(?!\(whitespace)*(?:号店|號店|号館|호점|호관|지점))"
+  /// 값 바로 뒤의 지점 표기(`2号店`, `2호점`). 뒤에 콜론이 오면 지점 필드 라벨이다(`4938 号店：2`).
+  static let branchAfter = "^\(whitespace)*(?:号店|號店|号館|호점|호관|지점)(?!\(whitespace)*[:：])"
   /// 완전한 번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
   static let assignedName =
     "(?:承認|カード|会員|予約|電話)\(whitespace)*番号|(?:승인|카드|회원|예약|전화)\(whitespace)*번호"
@@ -463,8 +460,8 @@ enum ProposalBuilder {
   }
 
   private static func sensitiveLine(_ text: String) -> Bool {
-    contains(directValue, text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression))
-      || !pricedAssignment(text, raw: text).isEmpty
+    labelledValue(text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression))
+      || !pricedAssignment(text, raw: text, label: danglingNumber).isEmpty
       || contains(standaloneLabel, text) || contains(maskOnly, text) || !numberShapes(text).isEmpty
       || contains(bookingCode, text)
   }
@@ -516,9 +513,27 @@ enum ProposalBuilder {
       .map { NSRange(location: $0.location, length: headLength - $0.location) }
   }
 
-  /// 같은 원문 `raw`에서 콜론에 바로 붙은 통화 표시 값(`承認番号：¥4,938`, `승인번호: KRW4938`). 통화 표시는 합계와 같은 접두 판정으로
-  /// 찾는다.
-  private static func pricedAssignment(_ text: String, raw: String) -> [NSRange] {
+  /// 번호 라벨에 딸린 값(`labelledRun`, 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는 낱말(`MEMBER Cafe`)은 값이
+  /// 아니다. 콜론 없이 값 바로 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된
+  /// 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은 뒤 문구와 상관없이 번호다.
+  private static func labelledValue(_ text: String) -> Bool {
+    let units = text as NSString
+    let matches =
+      (try? NSRegularExpression(pattern: labelledRun))?
+      .matches(in: text, range: NSRange(location: 0, length: units.length)) ?? []
+    return matches.contains { match in
+      let label = match.range(at: 1)
+      let value = match.range(at: 2)
+      let gap = units.substring(with: NSRange(location: NSMaxRange(label), length: value.location - NSMaxRange(label)))
+      return contains(digit, units.substring(with: value))
+        && (gap.contains(where: { ":：".contains($0) })
+          || !contains(branchAfter, units.substring(from: NSMaxRange(value))))
+    }
+  }
+
+  /// 같은 원문 `raw`에서 `label`에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 번호 라벨
+  /// 뒤 값(`承認番号 ¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
+  private static func pricedAssignment(_ text: String, raw: String, label: String = assignedLabel) -> [NSRange] {
     let units = text as NSString
     let tokens =
       (try? NSRegularExpression(pattern: amountToken))?
@@ -528,9 +543,9 @@ enum ProposalBuilder {
       let before = units.substring(to: value.location)
       guard
         let mark = firstRange(jpyBefore, before) ?? firstRange(krwBefore, before),
-        let label = firstRange(assignedLabel, (before as NSString).substring(to: mark.location)),
+        let found = firstRange(label, (before as NSString).substring(to: mark.location)),
         raw.contains(
-          units.substring(with: NSRange(location: label.location, length: NSMaxRange(value) - label.location)))
+          units.substring(with: NSRange(location: found.location, length: NSMaxRange(value) - found.location)))
       else { return nil }
       return value
     }

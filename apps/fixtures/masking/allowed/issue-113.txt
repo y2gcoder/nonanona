@@ -1,0 +1,13 @@
+# #113(PR #120)이 기준 커밋 대비 의도해서 줄이는 가림·안내. `mask-growth.sh <기준 커밋> apps/fixtures/masking/allowed/issue-113.txt`
+# 공백 낀 가게 번호 상자 하나로만 된 상자는 가리지 않는다.
+android terminal-number-with-space-stays-visible 줄 3
+android registration-number-with-ideographic-space-stays-visible 줄 3
+android store-number-many-spaces-stays-visible 줄 3
+android store-number-beside-new-label-keeps-margin-off 줄 4
+# 승인번호 행의 가게 번호 상자와 그 값(0312)은 가게 번호 몫이다. 승인번호 라벨은 가리고 안내한다.
+android approval-label-beside-store-number-box-keeps-review 줄 4
+android approval-label-beside-store-number-box-keeps-review 줄 5
+ios approval-label-beside-store-number-box-keeps-review 줄 5
+# 값 없는 가게 번호 상자는 라벨이 아니다(오탐 제거).
+android store-number-without-value-stays-visible 줄 3
+android store-number-without-value-stays-visible 안내 unpairedLabel

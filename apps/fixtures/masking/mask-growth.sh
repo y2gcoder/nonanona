@@ -1,6 +1,8 @@
 #!/bin/bash
 # 공통 가림 표 전체에서 두 앱의 가림·안내가 기준 커밋보다 줄지 않았는지 확인한다.
-#   apps/fixtures/masking/mask-growth.sh [기준 커밋, 기본 origin/main]
+#   apps/fixtures/masking/mask-growth.sh [기준 커밋, 기본 origin/main] [허용 목록]
+# 허용 목록(저장소에 추적하는 파일, HEAD의 내용을 쓴다)을 주면 두 앱의 감소·안내 소실이 그 목록과 정확히 같아야 통과한다
+# (형식은 check_mask_growth.py).
 # 커밋한 HEAD와, 그 트리에서 가림 소스·iOS 시험만 기준 커밋 것으로 바꾼 트리를 각각 임시 폴더에 풀어 그 안에서만 돌린다.
 # 저장소의 인덱스와 작업 파일은 읽기만 한다. mise는 저장소의 설정으로만 부르므로(`mise -C`) 임시 사본의 설정을 신뢰하거나
 # 추적하는 기록이 남지 않는다. 두 단계 모두 HEAD의 공통 가림 시험·표를 쓴다. iOS 시험 대상은 한꺼번에 컴파일되므로,
@@ -8,6 +10,10 @@
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 base=${1:-origin/main}
+allow=
+if [[ -n ${2:-} ]]; then
+  allow=$(git ls-files --full-name --error-unmatch -- "$2")
+fi
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 head=$(git rev-parse --verify "HEAD^{commit}")
@@ -153,7 +159,8 @@ echo "결과 폴더: $out"
 status=0
 for app in ios android; do
   printf '%s: ' "$app"
-  python3 -I "$work/head/apps/fixtures/masking/check_mask_growth.py" "$out/$app-base.json" "$out/$app-head.json" || status=1
+  python3 -I "$work/head/apps/fixtures/masking/check_mask_growth.py" "$out/$app-base.json" "$out/$app-head.json" \
+    ${allow:+--allow "$work/head/$allow" --app "$app"} || status=1
 done
 for app in ${failed[@]+"${failed[@]}"}; do
   echo "$app HEAD 공통 가림 시험이 실패했다: $out/$app-head.log" >&2

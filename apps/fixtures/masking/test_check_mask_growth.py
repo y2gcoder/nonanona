@@ -1,7 +1,7 @@
 """check_mask_growth 비교기 자체 시험. 실행: python3 -m unittest discover -s apps/fixtures/masking -p 'test_*.py'"""
 import unittest
 
-from check_mask_growth import compare
+from check_mask_growth import allowed, compare, judge
 
 BASE = {"case": {"boxes": [[0, 0, 2, 2], [4, 0, 6, 2]], "pixels": ["1100", "0000"], "reasons": ["unpairedLabel"]}}
 
@@ -44,6 +44,32 @@ class CompareTest(unittest.TestCase):
 
     def test_missing_reason_fails(self):
         self.assertTrue(compare(BASE, head(reasons=[]))[0])
+
+
+class AllowTest(unittest.TestCase):
+    LOST = head(pixels=["0000", "0000"], reasons=[])
+
+    def test_without_allow_every_problem_fails(self):
+        failures, unseen = judge(compare(BASE, self.LOST)[0], None)
+        self.assertEqual(len(failures), 2)
+        self.assertEqual(unseen, [])
+
+    def test_exact_allow_passes(self):
+        allow = allowed(["# 의도한 감소", "ios case 줄 0", "ios case 안내 unpairedLabel", "android case 줄 1"], "ios")
+        self.assertEqual(judge(compare(BASE, self.LOST)[0], allow), ([], []))
+
+    def test_unlisted_loss_fails(self):
+        failures, _ = judge(compare(BASE, self.LOST)[0], allowed(["ios case 줄 0"], "ios"))
+        self.assertEqual(failures, ["case: 안내가 사라진다 unpairedLabel"])
+
+    def test_listed_but_unseen_fails(self):
+        allow = allowed(["ios case 줄 0", "ios case 줄 1", "ios case 안내 unpairedLabel"], "ios")
+        self.assertEqual(judge(compare(BASE, self.LOST)[0], allow), ([], ["case 줄 1"]))
+
+    def test_damage_is_never_allowed(self):
+        problems = compare(BASE, {})[0]
+        self.assertEqual(judge(problems, {problems[0][1]})[0], ["case: HEAD에 사례가 없다"])
+        self.assertTrue(judge(compare(BASE, head(boxes=[[0, 0, 2, 2]], pixels=["1100"]))[0], {"case 줄 1"})[0])
 
 
 if __name__ == "__main__":

@@ -184,12 +184,9 @@ struct SensitiveText {
     }
   }
 
-  /// 새 라벨(#88)이 기존 라벨 판정(`existing`)의 가림 범위 밖에 더한 번호 범위. 떨어진 값은 따로 두어 사이의 가격·날짜를
-  /// 가리지 않는다.
-  func addedRanges(beyond existing: SensitiveText) -> [NSRange] {
-    let kept = existing.isMixed ? existing.maskRange : nil
-    return (valueRanges + numberRanges).sorted { $0.location < $1.location }.reduce(into: []) { merged, range in
-      if let kept, NSIntersectionRange(kept, range) == range { return }
+  /// 가릴 번호 범위를 값마다 나눈 것(겹치는 범위만 합친다). 떨어진 값 사이의 가격·날짜는 가리지 않는다.
+  var glyphRanges: [NSRange] {
+    (valueRanges + numberRanges).sorted { $0.location < $1.location }.reduce(into: []) { merged, range in
       if let last = merged.last, NSIntersectionRange(last, range).length > 0 {
         merged[merged.count - 1] = NSUnionRange(last, range)
       } else {

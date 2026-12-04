@@ -15,14 +15,15 @@ public struct OCRLine: Codable, Equatable, Sendable {
   let corners: [CGPoint]?
   /// 가격이나 날짜와 한 상자로 읽힌 번호의 글자 범위(기존 라벨 판정, main과 같다).
   let sensitiveCorners: [CGPoint]?
-  /// 새 라벨(#88)이 그 밖에 더한 값의 글자 범위(값마다 하나). 나누지 못했으면 없다. `sensitiveQuads`가 둘을 합친다.
-  let addedSensitiveCorners: [[CGPoint]]?
+  /// 새 라벨(#88)까지 본 판정의 번호 글자 범위(값마다 하나, `SensitiveText.glyphRanges`). 빈 배열이면 혼합 줄의 값을
+  /// 글자 범위로 나누지 못해 줄 전체를 가린다. 없으면(혼합 줄이 아니거나 옛 초안) 기존 글자 범위 규칙을 따른다.
+  let valueCorners: [[CGPoint]]?
   /// Vision이 준 줄 신뢰도(0~1). 언어 선택(`OCRLanguageChoice`)에 쓴다. 옛 초안에는 없다.
   let confidence: Double?
 
   public init(
     id: Int, text: String, x: Double, y: Double, width: Double, height: Double, corners: [CGPoint]? = nil,
-    sensitiveCorners: [CGPoint]? = nil, addedSensitiveCorners: [[CGPoint]]? = nil, confidence: Double? = nil
+    sensitiveCorners: [CGPoint]? = nil, valueCorners: [[CGPoint]]? = nil, confidence: Double? = nil
   ) {
     self.id = id
     self.text = text
@@ -32,7 +33,7 @@ public struct OCRLine: Codable, Equatable, Sendable {
     self.height = height
     self.corners = corners
     self.sensitiveCorners = sensitiveCorners
-    self.addedSensitiveCorners = addedSensitiveCorners
+    self.valueCorners = valueCorners
     self.confidence = confidence
   }
 }
@@ -173,13 +174,15 @@ public struct VisionReceiptRecognizer: ReceiptRecognizer {
         let existing = SensitiveText(text, addedLabels: false)
         let extended = SensitiveText(text)
         let sensitiveCorners = existing.isMixed ? existing.maskRange.flatMap(glyphs) : nil
-        let added = extended.isMixed ? extended.addedRanges(beyond: existing).map(glyphs) : []
+        let values = extended.glyphRanges.map(glyphs)
+        let valueCorners =
+          !extended.isMixed ? nil : values.isEmpty || values.contains { $0 == nil } ? [] : values.compactMap { $0 }
         lines.append(
           OCRLine(
             id: 0, text: text, x: b.minX, y: 1 - b.maxY, width: b.width,
             height: b.height, corners: corners(observation),
             sensitiveCorners: sensitiveCorners,
-            addedSensitiveCorners: added.isEmpty || added.contains { $0 == nil } ? nil : added.compactMap { $0 },
+            valueCorners: valueCorners,
             confidence: Double(candidate.confidence)))
       }
       tiles.append(OCRTile(top: top, height: tile.height, lines: lines))
@@ -189,7 +192,7 @@ public struct VisionReceiptRecognizer: ReceiptRecognizer {
     return OCRTile.merge(tiles, imageHeight: height).enumerated().map { id, line in
       OCRLine(
         id: id, text: line.text, x: line.x, y: line.y, width: line.width, height: line.height, corners: line.corners,
-        sensitiveCorners: line.sensitiveCorners, addedSensitiveCorners: line.addedSensitiveCorners,
+        sensitiveCorners: line.sensitiveCorners, valueCorners: line.valueCorners,
         confidence: line.confidence)
     }
   }

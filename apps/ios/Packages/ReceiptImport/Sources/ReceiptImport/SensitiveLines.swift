@@ -7,21 +7,40 @@ struct SensitiveLines {
   let unmatchedLabel: Bool
   let tilt: Double
   let isTilted: Bool
+  /// 고른 줄마다 가릴 모양. 두 선택의 모양을 줄마다 합친다.
+  let masks: [Int: LineMask]
+  /// 기존 라벨만으로 고른 결과(main과 같다).
+  let existing: Selection
+
+  /// 한 판정이 고른 줄, 줄마다 가릴 모양, 확인 안내.
+  struct Selection {
+    let ids: Set<Int>
+    let masks: [Int: LineMask]
+    let unmatchedLabel: Bool
+    let tilt: Double
+    let isTilted: Bool
+  }
 
   /// 기존 라벨만으로 고른 가림과 안내를 그대로 두고, 새 라벨(#88)을 더해 고른 가림과 안내를 합친다. 새 라벨은 기존 라벨끼리의
-  /// 값 소속과 안내를 바꾸지 않고 가림과 안내를 더하기만 한다.
+  /// 값 소속과 안내를 바꾸지 않고 가림과 안내를 더하기만 한다. 기존 선택이 줄 전체를 가린 줄은 합친 뒤에도 줄 전체다.
   init(_ ocr: OCRResult) {
-    let existing = Self.select(ocr, addedLabels: false)
+    existing = Self.select(ocr, addedLabels: false)
     let extended = Self.select(ocr, addedLabels: true)
     ids = existing.ids.union(extended.ids)
+    masks = existing.masks.merging(extended.masks) { $0.union($1) }
     unmatchedLabel = existing.unmatchedLabel || extended.unmatchedLabel
     tilt = existing.tilt
     isTilted = existing.isTilted
   }
 
-  private static func select(_ ocr: OCRResult, addedLabels: Bool) -> (
-    ids: Set<Int>, unmatchedLabel: Bool, tilt: Double, isTilted: Bool
-  ) {
+  /// 한 판정에서 고른 줄의 모양. 기존 판정은 main과 같은 기존 글자 상자, 새 라벨까지 본 판정은 값마다의 글자 상자를 쓴다.
+  static func mask(_ line: OCRLine, addedLabels: Bool) -> LineMask {
+    let existing = line.sensitiveCorners.map { LineMask.glyphs([$0]) } ?? .line
+    guard addedLabels, let values = line.valueCorners else { return existing }
+    return values.isEmpty ? .line : .glyphs(values)
+  }
+
+  private static func select(_ ocr: OCRResult, addedLabels: Bool) -> Selection {
     let rows = ocr.lines.map {
       Row(line: $0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight), addedLabels: addedLabels)
     }
@@ -155,12 +174,14 @@ struct SensitiveLines {
       if looseDigit || trailing.contains(where: { !selected.contains($0.line.id) }) { hasUnpairedLabel = true }
     }
     if !skipped.subtracting(selected).isEmpty { hasUnpairedLabel = true }
+    let masks = Dictionary(
+      uniqueKeysWithValues: ocr.lines.filter { selected.contains($0.id) }.map {
+        ($0.id, mask($0, addedLabels: addedLabels))
+      })
     let unmatchedLabel =
       hasUnpairedLabel
-      || rows.contains {
-        selected.contains($0.line.id) && $0.text.isMixed && $0.line.sensitiveQuads(addedLabels: addedLabels) == nil
-      }
-    return (selected, unmatchedLabel, tilt, isTilted)
+      || rows.contains { selected.contains($0.line.id) && $0.text.isMixed && masks[$0.line.id] == .line }
+    return Selection(ids: selected, masks: masks, unmatchedLabel: unmatchedLabel, tilt: tilt, isTilted: isTilted)
   }
 
   private struct Row {
@@ -218,17 +239,16 @@ extension OCRLine {
     ]
   }
 
-  /// 혼합 줄에서 가릴 글자 상자들. nil이면 줄 전체를 가린다. 기존 라벨 판정이 줄 전체를 요구했거나 새 라벨 값을 글자 범위로
-  /// 나누지 못했으면 줄 전체다. `addedLabels`가 false면 기존 라벨 판정의 상자만 본다(main과 같다).
-  func sensitiveQuads(addedLabels: Bool) -> [[CGPoint]]? {
-    let existing = sensitiveCorners.map { [$0] }
-    guard addedLabels else { return existing }
-    let text = SensitiveText(self.text, addedLabels: false)
-    let added = SensitiveText(self.text).addedRanges(beyond: text)
-    guard !added.isEmpty else { return existing }
-    guard let addedSensitiveCorners, addedSensitiveCorners.count == added.count,
-      existing != nil || !text.isMixed
-    else { return nil }
-    return (existing ?? []) + addedSensitiveCorners
+}
+
+/// 고른 줄을 가리는 모양: 줄 전체, 또는 글자 상자들(가격·날짜와 한 상자로 읽힌 번호 부분).
+enum LineMask: Equatable {
+  case line
+  case glyphs([[CGPoint]])
+
+  /// 두 판정의 가림을 모두 덮는 모양. 한쪽이라도 줄 전체면 줄 전체다.
+  func union(_ other: Self) -> Self {
+    guard case .glyphs(let mine) = self, case .glyphs(let theirs) = other else { return .line }
+    return .glyphs(mine + theirs.filter { !mine.contains($0) })
   }
 }

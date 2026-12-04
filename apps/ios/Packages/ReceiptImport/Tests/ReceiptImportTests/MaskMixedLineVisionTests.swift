@@ -17,6 +17,7 @@ import Testing
     var farValue = false
     var tilt = 0.0
     var points = 48.0
+    var korean = false
     var testDescription: String { "\(text) far=\(farValue) tilt=\(tilt) \(Int(points))pt" }
   }
 
@@ -38,17 +39,26 @@ import Testing
     // 정상 대조: 금액이 끝에 오는 줄, 기존 값 안에 붙은 새 라벨 글자.
     Scene(text: "AUTH AB12 CARDNO 0A12B3 $23.50", hidden: ["AB12", "0A12B3"], kept: ["$23.50"], review: false),
     Scene(text: "AUTH AB12CARDNO $23.50", hidden: ["AB12CARDNO"], kept: ["$23.50"], review: false),
+    // 독립 약한 라벨(승인·카드)이 고른 줄은 기존처럼 줄 전체를 가린다. 새 라벨 값(CD34) 상자가 그 가림을 대신하지 않는다.
+    Scene(
+      text: "4938 23,500원 CARDNO CD34 고객 거래 승인", hidden: ["4938", "CD34"], kept: [], review: true, korean: true),
+    Scene(
+      text: "4938 23,500원 CARDNO CD34 국내 결제 카드", hidden: ["4938", "CD34"], kept: [], review: true, korean: true),
+    Scene(
+      text: "4938 23,500원 CARDNO CD34 고객 거래 승인", hidden: ["4938", "CD34"], kept: [], review: true, tilt: 0.07,
+      korean: true),
   ])
   func maskedCopyHidesValuesAndKeepsAmount(_ scene: Scene) throws {
-    let width = Int(scene.points * 36)
-    let height = Int(scene.points * 13)
+    let width = Int(scene.points * (scene.korean ? 43 : 36))
+    let height = Int(scene.points * (scene.korean ? 15 : 13))
     let context = try #require(
       CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.setFillColor(CGColor(gray: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    let font = CTFontCreateWithName("Menlo-Bold" as CFString, scene.points, nil)
+    let font = CTFontCreateWithName(
+      (scene.korean ? "AppleSDGothicNeo-Bold" : "Menlo-Bold") as CFString, scene.points, nil)
     func draw(_ text: String, at point: CGPoint) -> CTLine {
       let line = CTLineCreateWithAttributedString(
         NSAttributedString(
@@ -68,8 +78,12 @@ import Testing
     let drawn = draw(scene.text, at: .zero)
     if scene.farValue { _ = draw("739138", at: CGPoint(x: scene.points * 27, y: 0)) }
     context.restoreGState()
+    if scene.korean {
+      _ = draw("가상 영수증", at: CGPoint(x: start.x, y: scene.points * 13))
+      _ = draw("감사합니다", at: CGPoint(x: start.x, y: scene.points * 11.5))
+    }
     _ = draw("2026/11/08", at: CGPoint(x: start.x, y: scene.points * 10))
-    _ = draw("TOTAL 3280", at: CGPoint(x: start.x, y: scene.points * 2))
+    _ = draw(scene.korean ? "합계 3280원" : "TOTAL 3280", at: CGPoint(x: start.x, y: scene.points * 2))
     let image = try #require(context.makeImage())
 
     let ocr = try VisionReceiptRecognizer().recognize(image)

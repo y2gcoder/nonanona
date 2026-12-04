@@ -74,15 +74,19 @@ enum Masking {
   }
 
   /// main의 가림 계산은 그대로 두고, 그 결과 위에 예약번호 값(`BookingValues`) 덧그림을 따로 더한다(#74).
-  static func plan(ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion]) -> MaskPlan {
-    var plan = basePlan(ocr: ocr, selected: selected, automatic: automatic, regions: regions)
+  /// `masks`는 추천 줄의 모양이다. 없으면 두 선택을 합친 `SensitiveLines.masks`를 쓴다.
+  static func plan(
+    ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion], masks: [Int: LineMask]? = nil
+  ) -> MaskPlan {
+    var plan = basePlan(
+      ocr: ocr, selected: selected, automatic: automatic, regions: regions, masks: masks ?? SensitiveLines(ocr).masks)
     plan.cover += BookingValues.overlay(ocr, kept: keptNeighbors(ocr: ocr, selected: selected))
     return plan
   }
 
-  private static func basePlan(ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion])
-    -> MaskPlan
-  {
+  private static func basePlan(
+    ocr: OCRResult, selected: Set<Int>, automatic: Set<Int>, regions: [MaskRegion], masks: [Int: LineMask]
+  ) -> MaskPlan {
     let width = Double(ocr.pixelWidth)
     let height = Double(ocr.pixelHeight)
     var black: [[CGPoint]] = []
@@ -98,7 +102,8 @@ enum Masking {
               height: ceil((line.y + line.height) * height + pad) - floor(line.y * height - pad))))
         continue
       }
-      let partial = line.sensitiveQuads(addedLabels: true)
+      let mask = masks[line.id] ?? SensitiveLines.mask(line, addedLabels: false)
+      let partial: [[CGPoint]]? = if case .glyphs(let quads) = mask { quads } else { nil }
       // 반드시 덮을 상자: 번호(숫자·가림 기호)가 든 줄. 숫자 없는 라벨 줄(승인, 결제 카드)은 여백과 같이 되돌림 대상이다.
       let numbered = SensitiveText.normalize(line.text).contains(where: { $0.isNumber || "*●•#×".contains($0) })
       for quad in partial ?? [line.maskCorners] {

@@ -7,15 +7,18 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
+import app.nonanona.feature.receiptimport.CanvasReceiptFlattener
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.ImportOutcome
 import app.nonanona.feature.receiptimport.IncomingFile
+import app.nonanona.feature.receiptimport.MaskedArtifact
 import app.nonanona.feature.receiptimport.MlKitReceiptRecognizer
 import app.nonanona.feature.receiptimport.OcrProposal
 import app.nonanona.feature.receiptimport.PdfFailure
 import app.nonanona.feature.receiptimport.PdfOpenException
 import app.nonanona.feature.receiptimport.PdfPages
 import app.nonanona.feature.receiptimport.PdfRenderSize
+import app.nonanona.feature.receiptimport.PngChunks
 import app.nonanona.feature.receiptimport.ProposalBuilder
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.SkippedFile
@@ -50,6 +53,7 @@ class PdfImportInstrumentation : Instrumentation() {
         val scratch = File(work, "scratch")
         try {
             checkOpen(fixtures, scratch)
+            checkMaskFreeCopy(fixtures, work, scratch)
             checkImport(fixtures, work, scratch)
             if (sweep.isNotEmpty()) sweepResolution(fixtures, work, scratch)
         } catch (e: Throwable) {
@@ -96,6 +100,26 @@ class PdfImportInstrumentation : Instrumentation() {
             check(scratch.listFiles().orEmpty().size == 1, "PDF copy stays in app cache while open")
         }
         check(scratch.listFiles().orEmpty().isEmpty(), "PDF copy deleted on close")
+    }
+
+    /**
+     * 가릴 곳이 없는 쪽의 사본은 쪽 그림과 픽셀이 같다. 바이트가 다른 것은 사본이 보조 청크(sBIT)를 버리기 때문뿐이다.
+     * 기기 경계(outboundReceipts)는 사본이 원본과 같으면 묶음 전체를 거절하므로, 쪽 그림에서 보조 청크를 빼면 이 확인이 깨진다(#126).
+     */
+    private fun checkMaskFreeCopy(
+        fixtures: File,
+        work: File,
+        scratch: File,
+    ) {
+        val page = File(work.apply { mkdirs() }, "mask-free-page.png")
+        pdf(fixtures, "text-receipts.pdf", scratch).use { page.writeBytes(it.render(0)) }
+        val original = page.readBytes()
+        val copy = MaskedArtifact.flatten(CanvasReceiptFlattener, page) { _, _ -> emptyList() }.pngBytes
+        check(!copy.contentEquals(original), "mask-free copy differs from its page bytes")
+        check(
+            PngChunks.stripAncillary(original).contentEquals(copy),
+            "mask-free copy equals its page without ancillary chunks ${PngChunks.names(original) - PngChunks.names(copy).toSet()}",
+        )
     }
 
     private fun checkImport(

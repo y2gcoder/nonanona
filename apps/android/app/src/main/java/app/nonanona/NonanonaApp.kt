@@ -1,7 +1,9 @@
 package app.nonanona
 
+import android.content.res.Resources
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -44,10 +46,13 @@ import app.nonanona.feature.receiptimport.DraftReviewState
 import app.nonanona.feature.receiptimport.DraftScreen
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.ItemState
+import app.nonanona.feature.receiptimport.MAX_IMPORT_PAGES
+import app.nonanona.feature.receiptimport.PDF_MIME_TYPE
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptReviewActions
 import app.nonanona.feature.receiptimport.ReceiptReviewContent
 import app.nonanona.feature.receiptimport.ReceiptReviewScreen
+import app.nonanona.feature.receiptimport.SkippedFile
 import app.nonanona.feature.receiptimport.count
 import app.nonanona.feature.settlement.ExpenseReviewScreen
 import app.nonanona.feature.settlement.ExpenseTarget
@@ -73,19 +78,24 @@ fun NonanonaApp(viewModel: AppViewModel) {
     val resources = LocalResources.current
     val pickPhotos =
         rememberLauncherForActivityResult(PickMultipleVisualMedia(ReceiptDraftStore.MAX_PHOTOS)) { uris ->
-            if (uris.isNotEmpty()) viewModel.importPhotos(uris, DraftSource.Picker)
+            if (uris.isNotEmpty()) viewModel.importFiles(uris, DraftSource.Picker)
+        }
+    val pickPdfs =
+        rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) viewModel.importFiles(uris, DraftSource.Picker)
         }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
         val message =
             when (notice) {
-                is Notice.DraftSaved -> resources.getQuantityString(R.plurals.notice_draft_saved, notice.photoCount, notice.photoCount)
+                is Notice.DraftSaved -> importNotice(resources, notice)
                 Notice.DraftFailed -> resources.getString(R.string.notice_draft_failed)
                 Notice.TooManyPhotos -> resources.getString(R.string.notice_too_many)
             }
-        viewModel.noticeShown()
+        // 알림을 지우면 이 효과의 키가 바뀌어 취소되므로, 다 보인 뒤에 지운다(먼저 지우면 스낵바가 한 프레임 만에 닫혔다).
         snackbarHostState.showSnackbar(message)
+        viewModel.noticeShown()
     }
 
     // 넓은 창(또는 세로 접힘이 나눈 창)에서는 목록(홈) 옆에 고른 화면을, 좁은 창에서는 한 화면씩 보인다.
@@ -111,6 +121,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         snackbarHostState = snackbarFor(Route.Home),
                         selectedDraftId = ((top as? Route.Draft)?.id ?: (top as? Route.Receipt)?.draftId).takeIf { twoPane },
                         onPickPhotos = { pickPhotos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                        onPickPdfs = { pickPdfs.launch(arrayOf(PDF_MIME_TYPE)) },
                         onOpenDraft = { viewModel.openDetail(Route.Draft(it)) },
                         onOpenInvite = { viewModel.openDetail(Route.Invite) },
                         trips = rooms.tripList,
@@ -423,4 +434,27 @@ private fun ProposalConsentDialog(
             TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
         },
     )
+}
+
+/** 담은 장수와 담지 못한 파일을 한 알림으로 잇는다. 담지 못한 파일의 문구는 iOS와 같다. */
+private fun importNotice(
+    resources: Resources,
+    notice: Notice.DraftSaved,
+): String {
+    fun count(reason: SkippedFile) = notice.skipped.count { it == reason }
+    val saved =
+        resources
+            .getQuantityString(R.plurals.notice_draft_saved, notice.photoCount, notice.photoCount)
+            .takeIf { notice.photoCount > 0 }
+    val locked = count(SkippedFile.Locked)
+    val unreadable = count(SkippedFile.Unreadable)
+    val tooMany = count(SkippedFile.TooManyPages)
+    val skipped =
+        listOfNotNull(
+            resources.getQuantityString(R.plurals.notice_pdf_locked, locked, locked).takeIf { locked > 0 },
+            resources.getQuantityString(R.plurals.notice_pdf_unreadable, unreadable, unreadable).takeIf { unreadable > 0 },
+            resources.getQuantityString(R.plurals.notice_pdf_too_many_pages, tooMany, tooMany, MAX_IMPORT_PAGES).takeIf { tooMany > 0 },
+        )
+    if (skipped.isEmpty()) return saved.orEmpty()
+    return (listOfNotNull(saved?.let { "$it." }) + skipped).joinToString(" ")
 }

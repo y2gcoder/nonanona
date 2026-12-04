@@ -95,6 +95,9 @@ class AppGraph(
             readFault = adapters.readFault,
         )
 
+    /** 받은 PDF를 쪽 이미지로 바꾸는 동안만 복사해 두는 앱 전용 캐시. 앱이 가져오던 중 끝났다면 시작할 때 남은 복사본을 지운다. */
+    val pdfScratch: File = File(appContext.cacheDir, "pdf-import").apply { deleteRecursively() }
+
     /** ML Kit 번들 일본어 모델. 처음 쓸 때 만든다. */
     val recognizer: ReceiptRecognizer by lazy { MlKitReceiptRecognizer() }
     val flattener: ReceiptFlattener = CanvasReceiptFlattener

@@ -24,16 +24,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 사진 앱·파일 앱의 공유 메뉴에서 영수증을 받는다. 장수 제한은 코드에서 확인한다. -->
+            <!-- 사진 앱·파일 앱의 공유 메뉴에서 영수증 사진과 PDF를 받는다. 장수·쪽수 제한은 코드에서 확인한다. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
             <!-- 초대 링크. 운영 도메인의 App Links는 서버 준비와 함께 붙인다. -->
             <intent-filter>

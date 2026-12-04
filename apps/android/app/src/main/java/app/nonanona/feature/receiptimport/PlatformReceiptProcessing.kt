@@ -21,25 +21,17 @@ import java.util.concurrent.ExecutionException
 /**
  * 영수증 사진 디코딩은 이것 하나다: OCR, 가림 굽기, 검토 화면의 원본·가림 표시, 목록 미리보기가 모두 쓴다.
  * EXIF 방향(회전·뒤집기 8가지)을 적용한 똑바로 선 픽셀을 돌려주므로, OCR 좌표(0~1)가 화면과 구운 사본에 같은 자리로 맞는다.
- * 긴 변이 [maxPx] 이하가 되도록 2의 거듭제곱으로 줄여 읽는다(가로세로 비율은 그대로).
- * 세로로 긴 영수증(긴 변이 짧은 변의 2배 이상)은 글자가 작아지지 않게 짧은 변 [maxPx]/2, 긴 변 [maxPx]×3까지 둔다.
+ * 줄여 읽는 배율은 [ImageScale.sample]이다.
  */
 internal object ReceiptImages {
     fun decode(
         file: File,
-        maxPx: Int = 3000,
+        maxPx: Int = ImageScale.MAX_PX,
     ): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw ProcessingException(ProcessingFailure.InvalidImage)
-        var sample = 1
-        val long = maxOf(bounds.outWidth, bounds.outHeight)
-        val short = minOf(bounds.outWidth, bounds.outHeight)
-        if (long >= 2 * short) {
-            while (short / sample > maxPx / 2 || long / sample > maxPx * 3) sample *= 2
-        } else {
-            while (long / sample > maxPx) sample *= 2
-        }
+        val sample = ImageScale.sample(bounds.outWidth, bounds.outHeight, maxPx)
         val decoded =
             BitmapFactory.decodeFile(
                 file.path,

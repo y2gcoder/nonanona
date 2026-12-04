@@ -6,9 +6,9 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.MimeTypeMap
 
-/** 공유 메뉴(ACTION_SEND, ACTION_SEND_MULTIPLE)로 받은 이미지 URI를 꺼낸다. */
-fun Intent.sharedImageUris(): List<Uri> {
-    if (type?.startsWith("image/") != true) return emptyList()
+/** 공유 메뉴(ACTION_SEND, ACTION_SEND_MULTIPLE)로 받은 이미지·PDF URI를 꺼낸다. */
+fun Intent.sharedFileUris(): List<Uri> {
+    if (type?.startsWith("image/") != true && type != PDF_MIME_TYPE) return emptyList()
     return when (action) {
         Intent.ACTION_SEND -> listOfNotNull(streamExtra())
         Intent.ACTION_SEND_MULTIPLE -> streamListExtra()

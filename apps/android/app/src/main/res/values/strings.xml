@@ -9,7 +9,7 @@
 
     <string name="drafts_section">영수증 초안</string>
     <string name="drafts_empty_title">아직 초안이 없어요</string>
-    <string name="drafts_empty_body">사진 앱에서 영수증을 공유하거나 사진을 골라 주세요. 로그인하지 않아도 이 기기에 보관돼요.</string>
+    <string name="drafts_empty_body">사진 앱이나 파일 앱에서 영수증 사진·PDF를 공유하거나 직접 골라 주세요. 로그인하지 않아도 이 기기에 보관돼요.</string>
     <plurals name="draft_photo_count">
         <item quantity="other">사진 %d장</item>
     </plurals>
@@ -17,10 +17,20 @@
     <string name="draft_source_picker">직접 고름</string>
     <string name="status_local_only">기기에만 저장됨</string>
     <string name="pick_photos">사진 고르기</string>
+    <string name="pick_pdfs">PDF 고르기</string>
     <plurals name="notice_draft_saved">
         <item quantity="other">사진 %d장을 초안에 담았어요</item>
     </plurals>
     <string name="notice_draft_failed">사진을 초안에 담지 못했어요. 다시 시도해 주세요.</string>
+    <plurals name="notice_pdf_locked">
+        <item quantity="other">암호가 걸린 PDF %d개는 담지 못했어요.</item>
+    </plurals>
+    <plurals name="notice_pdf_unreadable">
+        <item quantity="other">열 수 없는 PDF %d개는 담지 못했어요.</item>
+    </plurals>
+    <plurals name="notice_pdf_too_many_pages">
+        <item quantity="other">PDF %1$d개는 쪽이 너무 많아 담지 못했어요(%2$d쪽까지).</item>
+    </plurals>
     <string name="notice_too_many">사진은 한 번에 10장까지 담을 수 있어요.</string>
     <string name="draft_title">초안</string>
     <string name="draft_body">로그인하지 않아도 이 기기에 보관돼요. 사진은 이 기기 안에서만 읽어요.</string>

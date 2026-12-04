@@ -463,12 +463,15 @@ internal object SensitiveText {
     fun isFieldName(text: String) = normalized(text).let { t -> fieldName.containsMatchIn(t) && t.none { it.isDigit() } } && !isLabel(text)
 
     /** 가게 정보 상자(주소·레지·단말·등록·사업자·가맹점 번호). 가림 띠가 넘어가지 않는다. */
-    fun isStoreBox(text: String) =
-        !isLabel(text) && (
-            storeLine.containsMatchIn(prepared(text)) || storeBox.containsMatchIn(normalized(text))
-        )
+    fun isStoreBox(text: String) = isStoreInfo(text) || (!isLabel(text) && storeLine.containsMatchIn(prepared(text)))
 
-    private val storeBox = Regex("$STORE_NUMBER|레지", RegexOption.IGNORE_CASE)
+    /** 가게 정보 번호나 레지 상자(iOS `isStoreInfo`). 같은 행 뒤 값의 소유자다. */
+    fun isStoreInfo(text: String) = !isLabel(text) && storeInfoBox.containsMatchIn(normalized(text))
+
+    private val storeInfoBox = Regex("$STORE_NUMBER|레지", RegexOption.IGNORE_CASE)
+
+    /** 일본어 가게 정보 번호와 바로 뒤 값(`端末 番号 0312`). 같은 상자의 다른 번호 형식은 이 범위를 뺀 나머지로 본다. */
+    private val storeField = Regex("(?:レジ|登録|端末|POS)\\s*番号[\\s:：.#\\-]*(?:[0-9A-Z][0-9A-Z\\-]*)?", RegexOption.IGNORE_CASE)
 
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
@@ -607,11 +610,12 @@ internal object SensitiveText {
 
     /**
      * 라벨 없이도 민감한 형식: 카드 표기, 별표 3개 이상, 가격·날짜 조각을 뺀 6자리 이상 번호(품목 코드 제외).
-     * 가게 정보 줄(주소·레지·단말, 민감 라벨 없음)은 제외한다.
+     * 가게 정보 줄(주소·레지·단말, 민감 라벨 없음)은 제외한다. 가게 정보 번호와 그 값은 빼고 같은 상자의 나머지를 본다.
      */
     fun isNumberFormat(text: String): Boolean {
-        if (isStoreLine(text)) return false
-        return isCardNotation(text) || stars(text) >= 3 || (longestDigits(text) >= 6 && !isItemCode(text))
+        val rest = storeField.replace(prepared(text), " ")
+        if (isStoreLine(rest)) return false
+        return isCardNotation(rest) || stars(rest) >= 3 || (longestDigits(rest) >= 6 && !isItemCode(rest))
     }
 
     /** 라벨 없는 예약 코드(RSV-12345, A-12345). 가격이 있는 줄·행은 고르는 쪽([MaskSelector])에서 뺀다. */
@@ -825,9 +829,13 @@ internal object MaskSelector {
                             (SensitiveText.isLabel(o.line.text) || SensitiveText.isWeakStandaloneLabel(o.line.text)) &&
                             !SensitiveText.isStatusWord(o.line.text)
                     }.map { it.uRange(theta) }
-            // 다른 필드명(수량·결제 금액 등)도 값의 소유자다. 그 필드의 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
+            // 다른 필드명(수량·결제 금액 등)과 가게 정보 번호(端末 番号)도 값의 소유자다. 그 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
             val fields =
-                geometry.filter { o -> o !== g && sameRow(g, o, theta) && SensitiveText.isFieldName(o.line.text) }.map { it.uRange(theta) }
+                geometry
+                    .filter { o ->
+                        o !== g && sameRow(g, o, theta) &&
+                            o.line.text.let { SensitiveText.isFieldName(it) || SensitiveText.isStoreInfo(it) }
+                    }.map { it.uRange(theta) }
 
             /** 값 중심보다 시작점이 앞서는 라벨·필드명 중 가장 가까운 것(없으면 null). 이 라벨이면 0, 다른 민감 라벨이면 1, 필드명이면 2. */
             fun owner(mid: Double): Int? {

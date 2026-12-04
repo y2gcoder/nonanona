@@ -462,6 +462,7 @@ enum ProposalBuilder {
   private static func sensitiveLine(_ text: String) -> Bool {
     let fields = text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression)
     return labelledValue(fields) || !pricedAssignment(fields, raw: fields, label: pricedLabel).isEmpty
+      || approvalField(fields)
       || contains(standaloneLabel, text) || contains(maskOnly, text) || !numberShapes(text).isEmpty
       || contains(bookingCode, text)
   }
@@ -516,7 +517,9 @@ enum ProposalBuilder {
   /// 번호 라벨마다 그 자리에서 읽은 값(`leadingRun`, 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는
   /// 낱말(`MEMBER Cafe`)은 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨
   /// 자리에서 다시 본다. 콜론 없이 값 바로 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로
-  /// 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은 뒤 문구와 상관없이 번호다.
+  /// 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말
+  /// 라벨(`wordLabel`, `MEMBER`)은 콜론 배정이나 줄 전체가 그 필드일 때(`MEMBER AB-4938`)만 값을 가진다. `Sample Member Cafe5-Phone 2nd Street`의
+  /// `Cafe5-Phone`은 상호 낱말이다.
   private static func labelledValue(_ text: String) -> Bool {
     let units = text as NSString
     let labels =
@@ -529,21 +532,39 @@ enum ProposalBuilder {
         let run = (try? NSRegularExpression(pattern: leadingRun))?
           .firstMatch(in: rest, range: NSRange(location: 0, length: restUnits.length))?.range(at: 1)
       else { return false }
-      let gap = restUnits.substring(to: run.location)
-      return contains(digit, restUnits.substring(with: run))
-        && (gap.contains(where: { ":：".contains($0) })
-          || !contains(branchAfter, restUnits.substring(from: NSMaxRange(run))))
+      let after = restUnits.substring(from: NSMaxRange(run))
+      let assigned = restUnits.substring(to: run.location).contains(where: { ":：".contains($0) })
+      let wholeField = contains(blank, units.substring(to: label.range.location)) && contains(blank, after)
+      let owned =
+        !contains(branchAfter, after) && (!contains(wordLabel, units.substring(with: label.range)) || wholeField)
+      return contains(digit, restUnits.substring(with: run)) && (assigned || owned)
     }
   }
 
-  /// 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone`)는 앞 낱말의 일부다.
-  static let freeLabel = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:\(numberLabel))"
+  static let wordLabel = "^(?i:MEMBER)$"
+  static let blank = "^\(whitespace)*$"
+
+  /// 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone`)는 앞 낱말의 일부이고, 그 자리 라벨도
+  /// 자기 콜론으로 값을 배정하면(`承認番号|AUTH: 4938`, `Sample Member|TEL: 0312345678`) 별도 필드다.
+  static let freeLabel =
+    "(?:(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:\(numberLabel))|(?:\(numberLabel))(?=\(whitespace)*[:：]))"
 
   /// 가게명에서 통화 표시 값을 직접 소유하는 라벨. 완전한 번호 라벨은 콜론이 없어도(`承認番号 ¥4,938`), 그 밖의 번호 라벨은 콜론으로
   /// 배정할 때만(`承認：¥4,938`, `AUTH CODE: ¥4,938`) 본다. 구분자(`/`, `(`) 뒤 독립 가격과 콜론 없는 낱말 라벨 뒤 가격(`Sample Member
   /// ¥1,200`)은 아니다.
   static let pricedLabel =
     "(?:(?:\(assignedName))\(whitespace)*[:：]?|\(freeLabel)\(whitespace)*[:：])\(whitespace)*$"
+
+  /// 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값, 승인 상태만 있다(`承認 ¥4,938`, `승인 KRW4938`, `承認 ¥4,938 承認済`).
+  static let approvalLead = "^\(whitespace)*(?:承認|승인)\(whitespace)*[:：]?\(whitespace)*$"
+  static let approvalTail = "^\(whitespace)*(?:承認済み?|승인\(whitespace)*완료|(?i:APPROVED))?\(whitespace)*$"
+
+  private static func approvalField(_ text: String) -> Bool {
+    let units = text as NSString
+    return pricedAssignment(text, raw: text, label: approvalLead).contains {
+      contains(approvalTail, units.substring(from: NSMaxRange($0)))
+    }
+  }
 
   /// 같은 원문 `raw`에서 `label`에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 콜론 없는
   /// 완전한 번호 라벨 뒤 값(`承認番号 ¥4,938`)과 다른 번호 라벨의 콜론 배정(`pricedLabel`, `承認：¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.

@@ -315,7 +315,7 @@ enum ProposalBuilder {
   /// 완전한 문구만 센다.
   static let mask = "[*＊●•×]{2,}"
   static let numberLabel =
-    "(?:承認|番号|號碼|승인|번호|電話|전화|연락처|予約\(whitespace)*(?:コード|ID|No)|예약\(whitespace)*(?:코드|ID))(?!\\p{Lo})|"
+    "(?:承認|番号|號碼|승인|번호|電話|전화|연락처|予約\(whitespace)*(?:コード|(?i:ID|NO))|예약\(whitespace)*(?:코드|(?i:ID)))(?!\\p{Lo})|"
     + "(?<![A-Za-z])(?i:TEL|(?:TELE)?PHONE|CARD\(whitespace)*NO|AUTH(?:\(whitespace)*(?:CODE|NO))?|"
     + "APPR(?:\(whitespace)*(?:NO|CODE))?|MEMBER(?:\(whitespace)*NO)?|"
     + "(?:BOOKING|RESERVATION)\(whitespace)*(?:ID|NO|CODE|NUMBER))(?![A-Za-z])|\(mask)"
@@ -326,8 +326,11 @@ enum ProposalBuilder {
   static let numberChars = "[0-9０-９A-Za-z*＊●•×,，.]"
   static let numberRun = "(?!JPY|KRW|W[0-9])[0-9０-９A-Za-z]\(numberChars)*+(?:[\\-‐–−|_]\(numberChars)++)*+"
   static let labelledRun = "(\(numberLabel))\(numberGap)(\(numberRun))"
-  /// 번호 라벨에 바로 딸린 값. 값 뒤에 한자·한글이 이어지면(`MEMBER 2号店`, `전화 2호점`) 라벨의 값이 아니라 상호의 일부다.
-  static let directValue = "(?:\(numberLabel))\(numberGap)\(numberRun)(?!\\p{Lo})"
+  /// 번호 라벨에 바로 딸린 숫자 든 값(`承認番号 4938承認済`, `予約コード 12345AB確認済`). 숫자 없는 낱말(`MEMBER Cafe`)은 값이 아니고, 지점
+  /// 표기가 이어지는 수(`MEMBER 2号店`, `전화 2호점`)는 상호의 일부다.
+  static let directValue =
+    "(?:\(numberLabel))\(numberGap)(?=\(numberChars)*[0-9０-９])\(numberRun)"
+    + "(?!\(whitespace)*(?:号店|號店|号館|호점|호관|지점))"
   /// 완전한 번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다.
   static let assignedName =
     "(?:承認|カード|会員|予約|電話)\(whitespace)*番号|(?:승인|카드|회원|예약|전화)\(whitespace)*번호"
@@ -337,10 +340,10 @@ enum ProposalBuilder {
   /// 전화번호(`03-1234-5678`, `010.1234.5678`), 가림 기호와 이어져 한 카드 번호가 되는 앞자리(`cardShape`)다. 자릿수나 선행 0 하나만으로는
   /// 번호로 보지 않는다. 통화 표시가 붙은 금액(`¥1200 4111 1111 1111 1111`의 1200)은 번호 모양의 첫 묶음이 아니다(`numberShapes`).
   static let cardSeparator = "[ \\-‐–−]"
-  /// 4자리 묶음(그룹 1), 이어진 가림 기호 묶음(그룹 2), 가림 뒤 끝 4자리(그룹 3, 뒤에 금액 표시가 이어지면 아니다). 가림으로 끝나는 앞자리
-  /// 표기(`12345678****`, `1234-5678-****-****`)는 19자 안에서, 끝자리까지 있는 표기는 전체가 13~19자일 때만 앞의 숫자가 그 카드의
-  /// 것이다(`cardOwned`). 이미 완결된 가림 카드(`1200 ****-****-****-4938`의 뒤 넷)와 짧은 끝자리 표기(`1200 **** 4938`)는 앞 숫자를 갖지
-  /// 않는다.
+  /// 4자리 묶음(그룹 1), 이어진 가림 기호 묶음(그룹 2), 가림 뒤 끝 4자리(그룹 3, 뒤에 금액 표시가 이어지면 아니다). 가림 기호가 넷 이상이고,
+  /// 가림으로 끝나는 앞자리 표기(`12345678****`, `1234-5678-****-****`)는 보이는 숫자 8자리 이상·19자 안에서, 끝자리까지 있는 표기는
+  /// 가림과 끝자리만으로 13자가 안 되고 전체가 13~19자일 때만 앞의 숫자가 그 카드의 것이다(`cardOwned`). 가림과 끝자리만으로 완결된
+  /// 카드(`1200 *****-*****-4938`), 짧은 끝자리 표기(`1200 **** 4938`), 짧은 가림(`2024 **`, `2024 ****`)은 앞 숫자를 갖지 않는다.
   static let cardShape =
     "(?<![0-9])([0-9]{4}(?:\(cardSeparator)?[0-9]{4})*)\(cardSeparator)?(\(mask)(?:\(cardSeparator)?\(mask))*)"
     + "(?:\(cardSeparator)([0-9]{4})(?![0-9,，.]|\(whitespace)*(?:円|원)))?"
@@ -425,9 +428,9 @@ enum ProposalBuilder {
   static let bookingCode = "(?<![A-Za-z0-9])[A-Z]{1,4}[\\-‐–−][0-9]{5,}(?![0-9])"
   static let dateNoise = "[0-9:年月日년월일時分曜火水木金土월화수목금토일()（）\(whitespace)/.\\-]"
 
-  /// 가게명: 민감 줄을 건너뛴 첫 줄. 번호 라벨에 바로 딸린 값이 있는 줄(`承認番号 4938`, `カード **** 4938`), 알려진 번호 라벨만 있는
+  /// 가게명: 민감 줄을 건너뛴 첫 줄. 번호 라벨에 바로 딸린 값·콜론 배정 값이 있는 줄(`承認番号 4938`, `承認番号：¥4,938`), 알려진 번호 라벨만 있는
   /// 줄(`예약번호`), 가림 표기만 있는 줄, 카드·전화·예약 코드 모양(`numberShapes`)이 든 줄, 예약번호 라벨 아래 값(`ProposalRows.booked`)은
-  /// 건너뛴다. 라벨 뒤 수가 글자로 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는
+  /// 건너뛴다. 라벨 뒤 수에 지점 표기가 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는
   /// 남는다. 완전한 전화 라벨과 전화번호로 끝나는 줄(`架空商店 TEL 03-1234-5678`, `架空商店電話0312345678`)과 같은 행 가림 상자에 이어진
   /// 카드 앞자리 상자(`架空商店 12345678 | ****-****`)는 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다.
   private static func merchant(_ rows: ProposalRows) -> String? {
@@ -461,6 +464,7 @@ enum ProposalBuilder {
 
   private static func sensitiveLine(_ text: String) -> Bool {
     contains(directValue, text.replacingOccurrences(of: storeNumber, with: " ", options: .regularExpression))
+      || !pricedAssignment(text, raw: text).isEmpty
       || contains(standaloneLabel, text) || contains(maskOnly, text) || !numberShapes(text).isEmpty
       || contains(bookingCode, text)
   }
@@ -496,9 +500,11 @@ enum ProposalBuilder {
       match.range(at: index).location == NSNotFound ? "" : units.substring(with: match.range(at: index))
     }
     let last = group(3)
-    let length =
-      group(1).filter { $0.isASCII && $0.isNumber }.count + group(2).filter { "*＊●•×".contains($0) }.count + last.count
-    return last.isEmpty ? length <= 19 : (13...19).contains(length)
+    let digits = group(1).filter { $0.isASCII && $0.isNumber }.count
+    let hidden = group(2).filter { "*＊●•×".contains($0) }.count
+    let length = digits + hidden + last.count
+    if hidden < 4 { return false }
+    return last.isEmpty ? digits >= 8 && length <= 19 : hidden + last.count < 13 && (13...19).contains(length)
   }
 
   /// `text` 끝의 숫자가 같은 행 바로 오른쪽 가림 상자 `next`와 이어져 한 카드 번호가 되면 `text` 안의 그 범위(`12345678 | ****-****`).
@@ -508,6 +514,26 @@ enum ProposalBuilder {
     let joined = head + " " + next.trimmingCharacters(in: .whitespaces)
     return cardRanges(joined).first { $0.location < headLength && NSMaxRange($0) > headLength }
       .map { NSRange(location: $0.location, length: headLength - $0.location) }
+  }
+
+  /// 같은 원문 `raw`에서 콜론에 바로 붙은 통화 표시 값(`承認番号：¥4,938`, `승인번호: KRW4938`). 통화 표시는 합계와 같은 접두 판정으로
+  /// 찾는다.
+  private static func pricedAssignment(_ text: String, raw: String) -> [NSRange] {
+    let units = text as NSString
+    let tokens =
+      (try? NSRegularExpression(pattern: amountToken))?
+      .matches(in: text, range: NSRange(location: 0, length: units.length)) ?? []
+    return tokens.compactMap { token in
+      let value = token.range(at: 1)
+      let before = units.substring(to: value.location)
+      guard
+        let mark = firstRange(jpyBefore, before) ?? firstRange(krwBefore, before),
+        let label = firstRange(assignedLabel, (before as NSString).substring(to: mark.location)),
+        raw.contains(
+          units.substring(with: NSRange(location: label.location, length: NSMaxRange(value) - label.location)))
+      else { return nil }
+      return value
+    }
   }
 
   private static func priced(_ text: String, _ start: Int) -> Bool {
@@ -650,17 +676,7 @@ enum ProposalBuilder {
         ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: text, range: whole) ?? [])
           .filter { raw.contains(units.substring(with: $0.range)) }
           .map { $0.range(at: 1).location })
-      // 같은 원문에서 콜론에 바로 붙은 통화 표시 값도 배정이다(`承認番号：¥4,938`, `승인번호: KRW4938`). 통화 표시는 합계와 같은 접두
-      // 판정으로 찾는다.
-      for token in (try? NSRegularExpression(pattern: amountToken))?.matches(in: text, range: whole) ?? [] {
-        let value = token.range(at: 1)
-        let before = units.substring(to: value.location)
-        guard
-          let mark = firstRange(jpyBefore, before) ?? firstRange(krwBefore, before),
-          let label = firstRange(assignedLabel, (before as NSString).substring(to: mark.location)),
-          raw.contains(
-            units.substring(with: NSRange(location: label.location, length: NSMaxRange(value) - label.location)))
-        else { continue }
+      for value in pricedAssignment(text, raw: raw) {
         doubtful.append(value)
         assigned.insert(value.location)
       }
@@ -889,14 +905,15 @@ enum ProposalBuilder {
       return ProposalBuilder.contains(assignedLabel, label.text) ? .assigned : .number
     }
 
-    /// 좌표상 같은 행에서 `value` 바로 오른쪽 상자가 가림 표기만 있고(`maskFragment`) 줄 높이 두 배 안으로 붙어 있으면 그 원문.
+    /// 좌표상 같은 행에서 `value` 바로 오른쪽 상자가 가림 표기만 있고(`maskFragment`) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그
+    /// 원문.
     func maskNext(_ value: OCRLine, row: [OCRLine]) -> String? {
       guard let next = row.filter({ $0.id != value.id && $0.x > value.x }).min(by: { $0.x < $1.x }),
-        ProposalBuilder.contains(maskFragment, next.text),
-        (next.x - value.x - value.width) * Double(ocr.pixelWidth)
-          <= 2 * max(value.height, next.height) * Double(ocr.pixelHeight)
+        ProposalBuilder.contains(maskFragment, next.text)
       else { return nil }
-      return next.text
+      let gap = (next.x - value.x - value.width) * Double(ocr.pixelWidth)
+      let height = max(value.height, next.height) * Double(ocr.pixelHeight)
+      return gap >= -height && gap <= 2 * height ? next.text : nil
     }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {

@@ -204,7 +204,7 @@ object ProposalBuilder {
     }
 
     private fun sensitiveLine(text: String) =
-        storeNumber.replace(text, " ").let { fields ->
+        fieldBreaks(storeNumber.replace(text, " ")).let { fields ->
             labelledValue(fields) || pricedAssignment(fields, fields, pricedLabel).isNotEmpty() || approvalField(fields)
         } ||
             standaloneLabel.matches(text) ||
@@ -369,29 +369,46 @@ object ProposalBuilder {
      * 번호 라벨마다 그 자리에서 읽은 값([leadingRun], 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는 낱말(`MEMBER Cafe`)은
      * 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨 자리에서 다시 본다. 콜론 없이 값 바로
      * 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은
-     * 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말 라벨([wordLabel], `MEMBER`)은 콜론 배정이나 줄 전체가 그
-     * 필드일 때(`MEMBER AB-4938`)만 값을 가진다. `Sample Member Cafe5-Phone 2nd Street`의 `Cafe5-Phone`은 상호 낱말이다.
+     * 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말 라벨([wordLabel], `MEMBER`)은 콜론 배정, 번호 표시(`MEMBER #12345678`),
+     * 줄 끝이나 `|`로 앞뒤가 닫힌 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`)일 때만 값을 가진다. `Sample Member 12345678`과
+     * `Sample Member Cafe5-Phone 2nd Street`의 수는 상호 낱말이다.
      */
     private fun labelledValue(text: String) =
         freeLabel.findAll(text).any { label ->
             val rest = text.substring(label.range.last + 1)
             val run = leadingRun.find(rest)?.groups?.get(1) ?: return@any false
+            val gap = rest.substring(0, run.range.first)
             val after = rest.substring(run.range.last + 1)
-            val assigned = rest.substring(0, run.range.first).any { it in ":：" }
-            val wholeField = blank.matches(text.substring(0, label.range.first)) && blank.matches(after)
-            val owned = !branchAfter.containsMatchIn(after) && (!wordLabel.matches(label.value) || wholeField)
+            val assigned = gap.any { it in ":：" }
+            val closed = fieldStart.matches(text.substring(0, label.range.first)) && fieldEnd.matches(after)
+            val field = numberMark.containsMatchIn(gap) || closed
+            val owned = !branchAfter.containsMatchIn(after) && (!wordLabel.matches(label.value) || field)
             digit.containsMatchIn(run.value) && (assigned || owned)
         }
 
     private val wordLabel = Regex("(?i)MEMBER")
-    private val blank = Regex("$WS*")
+    private val numberMark = Regex("[#＃№]")
+    private val fieldStart = Regex("(?:.*[|｜])?$WS*")
+    private val fieldEnd = Regex("$WS*(?:[|｜].*)?")
+
+    /** 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone: 2F`)는 앞 낱말의 일부다([fieldBreaks]). */
+    private const val FREE_LABEL = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:$NUMBER)"
+    private val freeLabel = Regex(FREE_LABEL)
 
     /**
-     * 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone`)는 앞 낱말의 일부이고, 그 자리 라벨도
-     * 자기 콜론으로 값을 배정하면(`承認番号|AUTH: 4938`, `Sample Member|TEL: 0312345678`) 별도 필드다.
+     * 값 구분자 뒤 라벨이 자기 콜론으로 값을 배정하면서, 앞 토큰이 번호 라벨이거나(`承認番号|AUTH: 4938`, `Sample Member|TEL: …`) 전화 라벨 값이
+     * 전화번호 모양이면(`I-Phone|TEL: 0312345678`) 그 구분자를 필드 경계(공백)로 바꾼다. 콜론만으로는 경계가 아니다(`Sample I-Phone: 2F`).
      */
-    private const val FREE_LABEL = "(?:(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:$NUMBER)|(?:$NUMBER)(?=$WS*[:：]))"
-    private val freeLabel = Regex(FREE_LABEL)
+    private val joinedLabel = Regex("(?<=[\\p{L}\\p{N}])[\\-‐–−|_](?=(?:$NUMBER)$WS*[:：])")
+    private val labelBefore = Regex("(?:$NUMBER)$WS*$")
+    private val phoneField = Regex("^(?:$PHONE_LABEL)$WS*[:：]$WS*(?:$PHONE|(?<![0-9])0[0-9]{9,10}(?![0-9]))")
+
+    private fun fieldBreaks(text: String) =
+        joinedLabel.replace(text) { joiner ->
+            val at = joiner.range.first
+            val split = labelBefore.containsMatchIn(text.substring(0, at)) || phoneField.containsMatchIn(text.substring(at + 1))
+            if (split) " " else joiner.value
+        }
 
     /**
      * 가게명에서 통화 표시 값을 직접 소유하는 라벨. 완전한 번호 라벨은 콜론이 없어도(`承認番号 ¥4,938`), 그 밖의 번호 라벨은 콜론으로 배정할 때만
@@ -399,9 +416,17 @@ object ProposalBuilder {
      */
     private val pricedLabel = Regex("(?:(?:$ASSIGNED)$WS*[:：]?|$FREE_LABEL$WS*[:：])$WS*$")
 
-    /** 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값, 승인 상태만 있다(`承認 ¥4,938`, `승인 KRW4938`, `承認 ¥4,938 承認済`). */
+    /**
+     * 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호·상태 필드·끝 문장부호 포함:
+     * `承認 ¥4,938 承認済。`, `承認 ¥4,938 | 状態: 承認済`)만 있다.
+     */
+    private const val APPROVED = "承認済み?|승인$WS*완료|(?i:APPROVED)"
     private val approvalLead = Regex("^$WS*(?:承認|승인)$WS*[:：]?$WS*$")
-    private val approvalTail = Regex("$WS*(?:承認済み?|승인$WS*완료|(?i:APPROVED))?$WS*")
+    private val approvalTail =
+        Regex(
+            "$WS*(?:円|원(?!\\p{L})|(?:JPY|KRW)(?![A-Za-z0-9]))?$WS*" +
+                "(?:(?:[|｜]$WS*(?:状態|상태|(?i:STATUS))$WS*[:：]$WS*)?(?:$APPROVED|[(（]$WS*(?:$APPROVED)$WS*[)）]))?$WS*[。．.]?$WS*",
+        )
 
     private fun approvalField(text: String) =
         pricedAssignment(text, text, approvalLead).any { approvalTail.matches(text.substring(it.last + 1)) }

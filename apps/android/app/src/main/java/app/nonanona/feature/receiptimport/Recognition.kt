@@ -162,18 +162,62 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 total.currency ?: currency(total.text, ocr.lines.map { it.text }),
-                // 번호 라벨·가림 기호 뒤에 숫자가 있는 줄(`承認番号 4938`, `カード **** 4938`)은 가게명이 아니다. `カード館 2号店`과
-                // 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다.
-                ocr.lines
-                    .firstOrNull { !numberValue.containsMatchIn(storeNumber.replace(it.text, " ")) }
-                    ?.text
-                    ?.trim(),
+                merchant(rows),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
             needsTotalReview = total.needsReview,
         )
     }
+
+    /**
+     * 가게명: 민감 줄을 건너뛴 첫 줄. 번호 라벨에 바로 딸린 값·콜론 배정 값이 있는 줄(`承認番号 4938`, `承認番号：¥4,938`), 알려진 번호 라벨만 있는 줄(`예약번호`),
+     * 가림 표기만 있는 줄, 카드·전화·예약 코드 모양([numberShapes])이 든 줄, 예약번호 라벨 아래 값([ProposalRows.booked])은 건너뛴다. 라벨 뒤 수에
+     * 지점 표기가 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다. 완전한 전화 라벨과 전화번호로
+     * 끝나는 줄(`架空商店 TEL 03-1234-5678`, `架空商店電話0312345678`)과 같은 행 가림 상자에 이어진 카드 앞자리 상자(`架空商店 12345678 | ****-****`)는
+     * 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다.
+     */
+    private fun merchant(rows: ProposalRows): String? {
+        var skipped = false
+        for (line in rows.lines) {
+            val text = line.text.trim()
+            val name =
+                phoneTail
+                    .find(text)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+            if (name != null && name.any { it.isLetter() } && !sensitiveLine(name)) return name
+            val card = rows.maskNext(line, listOf(line) + rows.observedRightOf(line))?.let { splitCard(text, it) }
+            if (card != null) {
+                val rest = text.substring(0, card.first).trim()
+                if (rest.any { it.isLetter() } && !sensitiveLine(rest)) return rest
+            }
+            if (card != null || sensitiveLine(text) || line.id in rows.booked) {
+                skipped = true
+                continue
+            }
+            if (skipped && isoDate(text) != null && datePattern.replace(text, "").replace(dateNoise, "").isEmpty()) return null
+            return text
+        }
+        return null
+    }
+
+    private fun sensitiveLine(text: String) =
+        fieldBreaks(storeNumber.replace(text, " ")).let { fields ->
+            labelledValue(fields) || pricedAssignment(fields, fields, pricedLabel).isNotEmpty() || approvalField(fields)
+        } ||
+            standaloneLabel.matches(text) ||
+            maskOnly.matches(text) ||
+            numberShapes(text).isNotEmpty() ||
+            bookingCode.containsMatchIn(text)
+
+    private const val PHONE_LABEL = "(?<![A-Za-z])(?i:TEL|TELEPHONE|PHONE)(?![A-Za-z])\\.?|電話(?:番号)?|전화(?:$WS*번호)?|연락처"
+    private val phoneTail = Regex("^(.*?\\S)$WS*(?:$PHONE_LABEL)$WS*[:：]?$WS*(?:$PHONE|(?<![0-9])0[0-9]{9,10}(?![0-9]))$WS*$")
+    private val standaloneLabel = Regex("^(?:$ASSIGNED|$NUMBER)$WS*[:：.#\\-]*$")
+    private val maskOnly = Regex("^[0-9*＊●•× \\-‐–−]*$MASK[0-9*＊●•× \\-‐–−]*$")
+    private val bookingCode = Regex("(?<![A-Za-z0-9])[A-Z]{1,4}[\\-‐–−][0-9]{5,}(?![0-9])")
+    private val dateNoise = Regex("[0-9:年月日년월일時分曜火水木金土월화수목금토일()（）$WS/.\\-]")
 
     /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다. */
     private val paymentDateLabel = Regex("결제\\s*(?:일시|일자|일)(?![가-힣])")
@@ -217,12 +261,18 @@ object ProposalBuilder {
     private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
     private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
 
-    /** 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. */
+    /**
+     * 번호 라벨과 가림 기호 두 개 이상(가림의 `*`·`●`·`•`·`×`). 그 뒤의 수는 번호일 수 있다. 한자·한글 라벨은 뒤에 같은 글자가 이어지지 않을 때만
+     * 라벨이다(`承認番号`의 `承認`, `電話商店`·`전화상회`의 전화 낱말은 아니다). 영문 라벨(`TEL`, `CARD NO`, `AUTH`, `MEMBER NO`, `BOOKING ID`)은 앞뒤에
+     * 영문자가 붙지 않은 낱말만 센다(`HOTEL`, `iPhone`은 아니다). 예약 라벨은 `予約コード`·`予約ID`·`예약코드`처럼 완전한 문구만 센다.
+     */
     private const val MASK = "[*＊●•×]{2,}"
-    private const val NUMBER = "承認|番号|號碼|승인|번호|$MASK"
+    private const val NUMBER =
+        "(?:承認|番号|號碼|승인|번호|電話|전화|연락처|予約$WS*(?:コード|(?i:ID|NO))|예약$WS*(?:코드|(?i:ID)))(?!\\p{Lo})|" +
+            "(?<![A-Za-z])(?i:TEL|(?:TELE)?PHONE|CARD$WS*NO|AUTH(?:$WS*(?:CODE|NO))?|APPR(?:$WS*(?:NO|CODE))?|MEMBER(?:$WS*NO)?|" +
+            "(?:BOOKING|RESERVATION)$WS*(?:ID|NO|CODE|NUMBER))(?![A-Za-z])|$MASK"
     private val mask = Regex(MASK)
     private val numberLabel = Regex(NUMBER)
-    private val numberValue = Regex("(?:$NUMBER)[^0-9０-９]*[0-9０-９]")
 
     /**
      * 번호 라벨·가림 기호 바로 뒤의 값(`承認番号 4938`, `●●●● 4938`, `承認番号 AB4938KRW`). 공백 전까지 한 값을 통째로 읽고([readRun]) 가림의
@@ -235,9 +285,203 @@ object ProposalBuilder {
     private val leadingRun = Regex("^$NUMBER_GAP($NUMBER_RUN)")
     private val danglingNumber = Regex("($NUMBER)$NUMBER_GAP$")
 
-    /** 완전한 승인번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
-    private val assignedRun = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*($NUMBER_RUN)")
-    private val assignedLabel = Regex("(?:承認番号|승인$WS*번호)$WS*[:：]$WS*$")
+    /** 값 바로 뒤의 지점 표기(`2号店`, `2호점`). 뒤에 콜론이 오면 지점 필드 라벨이다(`4938 号店：2`). */
+    private val branchAfter = Regex("^$WS*(?:号店|號店|号館|호점|호관|지점)(?!$WS*[:：])")
+
+    /** 완전한 번호 라벨에 콜론으로 직접 배정한 값(`承認番号：4,938 JPY`). 그룹 1이 값이다. */
+    private const val ASSIGNED = "(?:承認|カード|会員|予約|電話)$WS*番号|(?:승인|카드|회원|예약|전화)$WS*번호"
+    private val assignedRun = Regex("(?:$ASSIGNED)$WS*[:：]$WS*($NUMBER_RUN)")
+    private val assignedLabel = Regex("(?:$ASSIGNED)$WS*[:：]$WS*$")
+
+    /**
+     * 라벨 없이도 원문 모양으로 번호에 속하는 수. 같은 구분자로 이은 4자리 네 묶음 카드 표기, 0으로 시작해 같은 구분자로 이은 세 묶음
+     * 전화번호(`03-1234-5678`, `010.1234.5678`), 가림 기호와 이어져 한 카드 번호가 되는 앞자리([cardShape])다. 자릿수나 선행 0 하나만으로는
+     * 번호로 보지 않는다. 통화 표시가 붙은 금액(`¥1200 4111 1111 1111 1111`의 1200)은 번호 모양의 첫 묶음이 아니다([numberShapes]).
+     */
+    private const val CARD_SEP = "[ \\-‐–−]"
+
+    /**
+     * 4자리 묶음(그룹 1), 이어진 가림 기호 묶음(그룹 2), 가림 뒤 끝 4자리(그룹 3, 뒤에 금액 표시가 이어지면 아니다). 가림 기호가 넷 이상이고, 가림으로
+     * 끝나는 앞자리 표기(`12345678****`, `1234-5678-****-****`)는 보이는 숫자 8자리 이상·19자 안에서, 끝자리까지 있는 표기는 가림과 끝자리만으로
+     * 13자가 안 되고 전체가 13~19자일 때만 앞의 숫자가 그 카드의 것이다([cardOwned]). 가림과 끝자리만으로 완결된 카드(`1200 *****-*****-4938`),
+     * 짧은 끝자리 표기(`1200 **** 4938`), 짧은 가림(`2024 **`, `2024 ****`)은 앞 숫자를 갖지 않는다.
+     */
+    private val cardShape =
+        Regex(
+            "(?<![0-9])([0-9]{4}(?:$CARD_SEP?[0-9]{4})*)$CARD_SEP?($MASK(?:$CARD_SEP?$MASK)*)" +
+                "(?:$CARD_SEP([0-9]{4})(?![0-9,，.]|$WS*(?:円|원)))?",
+        )
+
+    private fun cardOwned(match: MatchResult): Boolean {
+        val (shown, masked, last) = match.destructured
+        val digits = shown.count { it.isDigit() }
+        val hidden = masked.count { it in "*＊●•×" }
+        val length = digits + hidden + last.length
+        return when {
+            hidden < 4 -> false
+            last.isEmpty() -> digits >= 8 && length <= 19
+            else -> hidden + last.length < 13 && length in 13..19
+        }
+    }
+
+    /** 같은 행 바로 오른쪽 가림 상자(`****-****`, `**** 4938`)만 있는 표기. 감사 문구 같은 다른 글자가 섞이면 카드 값이 아니다. */
+    private val maskFragment = Regex("^$WS*$MASK(?:$CARD_SEP?$MASK)*(?:$CARD_SEP[0-9]{4})?$WS*$")
+    private val cardGroups = Regex("(?<![0-9])[0-9]{4}([ \\-‐–−])[0-9]{4}\\1[0-9]{4}\\1[0-9]{4}(?![0-9])")
+    private const val PHONE = "(?<![0-9])0[0-9]{1,3}(?:[\\-‐–−][0-9]{2,4}[\\-‐–−]|\\.[0-9]{2,4}\\.)[0-9]{4}(?![0-9])"
+    private val phone = Regex(PHONE)
+
+    /**
+     * [text]에서 [cardShape]·[cardGroups]·[phone] 모양 범위. 통화 표시 바로 뒤에서 시작하거나 카드의 것이 아닌 묶음은 금액일 수 있어 다음 묶음부터
+     * 다시 찾는다.
+     */
+    private fun numberShapes(text: String): List<IntRange> = cardRanges(text) + shapes(text, cardGroups) + shapes(text, phone)
+
+    private fun cardRanges(text: String) = shapes(text, cardShape, ::cardOwned)
+
+    private fun shapes(
+        text: String,
+        shape: Regex,
+        owned: (MatchResult) -> Boolean = { true },
+    ): List<IntRange> {
+        val found = mutableListOf<IntRange>()
+        var match = shape.find(text)
+        while (match != null) {
+            val keep = !priced(text, match.range.first) && owned(match)
+            if (keep) found += match.range
+            match = shape.find(text, if (keep) match.range.last + 1 else match.range.first + 1)
+        }
+        return found
+    }
+
+    /** [text] 끝의 숫자가 같은 행 바로 오른쪽 가림 상자 [next]와 이어져 한 카드 번호가 되면 [text] 안의 그 범위(`12345678 | ****-****`). */
+    private fun splitCard(
+        text: String,
+        next: String,
+    ): IntRange? {
+        val head = text.trimEnd()
+        return cardRanges("$head ${next.trim()}").firstOrNull { it.first < head.length && it.last >= head.length }?.let {
+            it.first until
+                head.length
+        }
+    }
+
+    /**
+     * 번호 라벨마다 그 자리에서 읽은 값([leadingRun], 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는 낱말(`MEMBER Cafe`)은
+     * 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨 자리에서 다시 본다. 콜론 없이 값 바로
+     * 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은
+     * 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말 라벨([wordLabel], `MEMBER`)은 콜론 배정, 줄 끝이나 `｜`로 앞뒤가 닫힌
+     * 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`), 번호 표시 값일 때만 값을 가진다. 필드 처음에 선 라벨의 번호 표시 값은 모양과
+     * 상관없이 번호다(`MEMBER #12345678AB ACTIVE`, `MEMBER #221B STATUS: ACTIVE`). 이름 안 라벨의 번호 표시 값은 필드 끝에 서고 주소·층 표기
+     * ([addressNumber], `#2F`, `#２F`, `#B1`, `#221B`)가 아닐 때만 번호다(`Sample Member #12345678`은 번호, `Sample Member #221B Market Street`는
+     * 상호). 전화 라벨 값도 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). 전화번호 길이의 숫자열([phoneDigits])에 OCR 글자가
+     * 한두 개 붙은 값은 주소가 아니다(`TEL: O312345678`, `TEL: 0312345678O`). `Sample Member 12345678`과
+     * `Sample Member Cafe5-Phone 2nd Street`의 수도 상호 낱말이다.
+     */
+    private fun labelledValue(text: String) =
+        freeLabel.findAll(text).any { label ->
+            val rest = text.substring(label.range.last + 1)
+            val run = leadingRun.find(rest)?.groups?.get(1) ?: return@any false
+            val gap = rest.substring(0, run.range.first)
+            val after = rest.substring(run.range.last + 1)
+            val assigned = gap.any { it in ":：" }
+            val starts = fieldStart.matches(text.substring(0, label.range.first))
+            val ends = fieldEnd.matches(after)
+            val address = addressNumber.matches(run.value)
+            val marked = numberMark.containsMatchIn(gap) && (starts || (ends && !address))
+            val owned = !branchAfter.containsMatchIn(after) && (!wordLabel.matches(label.value) || marked || (starts && ends))
+            val fits = !(address && phoneWord.matches(label.value) && !phoneDigits.containsMatchIn(run.value))
+            digit.containsMatchIn(run.value) && fits && (assigned || owned)
+        }
+
+    private val wordLabel = Regex("(?i)MEMBER")
+    private val phoneWord = Regex(PHONE_LABEL)
+    private val phoneDigits = Regex("[0-9０-９]{9,}")
+    private val numberMark = Regex("[#＃№]")
+
+    /** 주소·층 표기: 숫자 앞뒤에 영문 한두 자가 붙은 값(`2F`, `２F`, `B1`, `221B`, `2nd`). */
+    private val addressNumber = Regex("[0-9０-９]+[A-Za-z]{1,2}|[A-Za-z]{1,2}[0-9０-９]+")
+    private val fieldStart = Regex("(?:.*[|｜])?$WS*")
+    private val fieldEnd = Regex("$WS*(?:[|｜].*)?")
+
+    /** 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone: 2F`)는 앞 낱말의 일부다([fieldBreaks]). */
+    private const val FREE_LABEL = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:$NUMBER)"
+    private val freeLabel = Regex(FREE_LABEL)
+
+    /**
+     * 필드 경계를 `｜`로 정한다. 파이프 뒤에서 다음 필드가 명시적으로 시작하면(콜론 붙은 라벨 `|AUTH: 4938`, `|STATUS: ACTIVE`, 값으로 닫힌 번호
+     * 필드 `|MEMBER 12345678｜`) 그 파이프는 값 구분자가 아니라 필드 구분자다. 공백·전각 파이프와 같은 구조로 본다. 값 안의 파이프(`AB|4938`)는
+     * 그대로다. 하이픈·밑줄 뒤 라벨은 자기 콜론이 있고, 앞 토큰이 번호 라벨이거나(`承認番号-AUTH: 4938`) 전화 라벨 값이 전화번호 모양일 때만
+     * 경계다. 콜론만으로는 경계가 아니다(`Sample I-Phone: 2F`).
+     */
+    private val pipeField = Regex("\\|(?=$WS*\\p{L}(?:\\p{L}|$WS)*[:：])")
+    private val pipeNumberField = Regex("\\|(?=$WS*(?:$NUMBER)$NUMBER_GAP$NUMBER_RUN$WS*(?:$|｜))")
+    private val joinedLabel = Regex("(?<=[\\p{L}\\p{N}])[\\-‐–−|_](?=(?:$NUMBER)$WS*[:：])")
+    private val labelBefore = Regex("(?:$NUMBER)$WS*$")
+    private val phoneField = Regex("^(?:$PHONE_LABEL)$WS*[:：]$WS*(?:$PHONE|(?<![0-9])0[0-9]{9,10}(?![0-9]))")
+
+    private fun fieldBreaks(text: String): String {
+        val piped = pipeNumberField.replace(pipeField.replace(text, "｜"), "｜")
+        return joinedLabel.replace(piped) { joiner ->
+            val at = joiner.range.first
+            val split = labelBefore.containsMatchIn(piped.substring(0, at)) || phoneField.containsMatchIn(piped.substring(at + 1))
+            if (split) "｜" else joiner.value
+        }
+    }
+
+    /**
+     * 가게명에서 통화 표시 값을 직접 소유하는 라벨. 완전한 번호 라벨은 콜론이 없어도(`承認番号 ¥4,938`), 그 밖의 번호 라벨은 콜론으로 배정할 때만
+     * (`承認：¥4,938`, `AUTH CODE: ¥4,938`) 본다. 구분자(`/`, `(`) 뒤 독립 가격과 콜론 없는 낱말 라벨 뒤 가격(`Sample Member ¥1,200`)은 아니다.
+     */
+    private val pricedLabel = Regex("(?:(?:$ASSIGNED)$WS*[:：]?|$FREE_LABEL$WS*[:：])$WS*$")
+
+    /**
+     * 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호, 끝 문장부호, 콜론으로 명시한
+     * 상태 필드 포함: `承認 ¥4,938 承認済。`, `承認 ¥4,938 状態: 承認済`, `承認 ¥4,938 | 状態: 承認済`)만 있다. 상태 필드 앞 구분자는 공백·`｜`·`/`
+     * 모두 같은 필드 경계다.
+     */
+    private const val APPROVED = "承認済み?|승인$WS*완료|(?i:APPROVED)"
+    private val approvalLead = Regex("^$WS*(?:承認|승인)$WS*[:：]?$WS*$")
+    private val approvalTail =
+        Regex(
+            "$WS*(?:円|원(?!\\p{L})|(?:JPY|KRW)(?![A-Za-z0-9]))?$WS*" +
+                "(?:(?:[|｜/／]$WS*)?(?:状態|상태|(?i:STATUS))$WS*[:：]$WS*)?" +
+                "(?:$APPROVED|[(（]$WS*(?:$APPROVED)$WS*[)）])?$WS*[。．.|｜/／]?$WS*",
+        )
+
+    private fun approvalField(text: String) =
+        pricedAssignment(text, text, approvalLead).any { approvalTail.matches(text.substring(it.last + 1)) }
+
+    /**
+     * 같은 원문 [raw]에서 [label]에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 콜론 없는
+     * 완전한 번호 라벨 뒤 값(`承認番号 ¥4,938`)과 다른 번호 라벨의 콜론 배정([pricedLabel], `承認：¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
+     */
+    private fun pricedAssignment(
+        text: String,
+        raw: String,
+        label: Regex = assignedLabel,
+    ): List<IntRange> =
+        amountToken
+            .findAll(text)
+            .mapNotNull { token ->
+                val value = token.groups[1]!!.range
+                val before = text.substring(0, value.first)
+                val mark = jpyBefore.find(before) ?: krwBefore.find(before) ?: return@mapNotNull null
+                val found = label.find(before.substring(0, mark.range.first)) ?: return@mapNotNull null
+                value.takeIf { text.substring(found.range.first, value.last + 1) in raw }
+            }.toList()
+
+    private fun priced(
+        text: String,
+        start: Int,
+    ) = text.substring(0, start).let { jpyBefore.containsMatchIn(it) || krwBefore.containsMatchIn(it) }
+
+    /**
+     * 영문자에 바로 붙거나 `영문자-` 뒤의 수, 뒤에 영문자와 다시 숫자·가림 기호가 이어지는 수는 코드 조각이다(`Q7K2M9`, `RSV-12345`, `1234AB****`).
+     * 합계 낱말에 붙은 수(`TOTAL1,200`)와 낱말이 이어지는 금액(`1200VAT`)은 아니다.
+     */
+    private val letterBefore = Regex("[A-Za-z][\\-‐–−]?$")
+    private val letterAfter = Regex("^[A-Za-z]+(?:[0-9]|$MASK)")
+    private val totalBefore = Regex("(?:$TOTAL)$WS*[:：]?$WS*$", RegexOption.IGNORE_CASE)
     private val assignedValue = Regex("^$WS*($NUMBER_RUN)")
     private val runPiece = Regex("[^\\-‐–−|_]+")
     private val groupedAmount = Regex("[0-9]{1,3}(?:[,，][0-9]{3})+(?:\\.[0-9]+)?")
@@ -312,17 +556,18 @@ object ProposalBuilder {
         for (line in labels) {
             if (line.id in fieldNames) continue
             val scan = LabelScan()
-            scan.find(line.text, afterKeyword = true)?.let { return it }
             val row = listOf(line) + rows.observedRightOf(line)
+            scan.find(line.text, afterKeyword = true, maskNext = rows.maskNext(line, row))?.let { return it }
             for (other in row.drop(1)) {
-                scan.find(other.text, beside = rows.beside(other, row))?.let { return it }
+                if (other.id in rows.booked) continue
+                scan.find(other.text, beside = rows.beside(other, row), maskNext = rows.maskNext(other, row))?.let { return it }
                 if (scan.namedField) fieldNames += other.id
             }
             if (fallback == null && !scan.assignedFallback) fallback = scan.fallback
             if (scan.guarded) guarded += line.id
         }
         return rows.correctedValue(labels.filter { it.id !in fieldNames }) { label, other ->
-            if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null) return@correctedValue null
+            if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null || other.id in rows.booked) return@correctedValue null
             LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
         } ?: fallback
     }
@@ -347,8 +592,8 @@ object ProposalBuilder {
             private set
 
         /**
-         * [fallback]이 세금·점수 문구를 지운 라벨에서 승인번호 라벨에 콜론으로 배정된 값인지(`合計 (内消費税 ¥100) 承認番号：4,938 JPY`). 스캔 안에서는
-         * 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다([total]).
+         * [fallback]이 번호 라벨에 콜론으로 배정된 값인지(`合計 承認番号：4,938 JPY`, `承認番号： | 4,938 JPY`). 세액 문구 유무와 관계없다. 스캔
+         * 안에서는 보류값으로 남아 뒤의 환산액을 밀어내지 않지만, 최종 합계로는 쓰지 않는다([total]).
          */
         var assignedFallback = false
             private set
@@ -357,6 +602,7 @@ object ProposalBuilder {
             raw: String,
             afterKeyword: Boolean = false,
             beside: Beside = Beside.NONE,
+            maskNext: String? = null,
         ): Total? {
             namedField = false
             taxes += taxOrCount.findAll(raw).map { it.value }
@@ -369,6 +615,8 @@ object ProposalBuilder {
             val doubtful = mutableListOf<IntRange>()
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
+            numbers += numberShapes(text)
+            maskNext?.let { splitCard(text, it) }?.let { numbers += it }
             // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
             // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
             val assigned =
@@ -377,6 +625,10 @@ object ProposalBuilder {
                     .filter { it.value in raw }
                     .map { it.groups[1]!!.range.first }
                     .toMutableSet()
+            for (value in pricedAssignment(text, raw)) {
+                doubtful += value
+                assigned += value.first
+            }
             when (beside) {
                 Beside.NUMBER, Beside.MASK, Beside.ASSIGNED -> {
                     leadingRun.find(labelled)?.let {
@@ -437,6 +689,13 @@ object ProposalBuilder {
                 val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
                 val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
                 val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
+                if (!jpy && !krw &&
+                    (letterAfter.containsMatchIn(after) || (letterBefore.containsMatchIn(before) && !totalBefore.containsMatchIn(before)))
+                ) {
+                    guarded = true
+                    from = token.range.last + 1
+                    continue
+                }
                 if (!guarded || jpy || krw) {
                     val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
                     val found =
@@ -459,7 +718,7 @@ object ProposalBuilder {
                     }
                     if (fallback == null) {
                         fallback = found
-                        assignedFallback = doubt.first in assigned && taxes.isNotEmpty()
+                        assignedFallback = doubt.first in assigned
                     }
                     guarded = true
                     numberEnd = doubt.last + 1
@@ -537,6 +796,21 @@ object ProposalBuilder {
         private val pixelWidth = ocr.pixelWidth.toDouble()
         private val pixelHeight = ocr.pixelHeight.toDouble()
         private val geometry by lazy { ItemRowGeometry.boxes(ocr) }
+
+        /** 예약번호 라벨 아래 값 상자([BookingValues.ids]). 합계와 가게명으로 쓰지 않는다. */
+        val booked by lazy { BookingValues.ids(ocr.lines, ocr.pixelWidth, ocr.pixelHeight) }
+
+        /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자가 가림 표기만 있고([maskFragment]) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그 원문. */
+        fun maskNext(
+            value: OcrLine,
+            row: List<OcrLine>,
+        ): String? {
+            val next = row.filter { it.id != value.id && it.x > value.x }.minByOrNull { it.x } ?: return null
+            if (!maskFragment.matches(next.text)) return null
+            val gap = (next.x - value.x - value.width) * pixelWidth
+            val height = max(value.height, next.height) * pixelHeight
+            return next.text.takeIf { gap >= -height && gap <= 2 * height }
+        }
 
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2

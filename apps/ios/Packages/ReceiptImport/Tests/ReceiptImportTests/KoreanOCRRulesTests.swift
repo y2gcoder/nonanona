@@ -39,7 +39,21 @@ struct KoreanOCRRulesTests {
     let date: String?
     let failure: String?
     let needsTotalReview: Bool?
-    let merchant: String?
+    /// 키가 없으면 가게명을 보지 않고, `null`이면 가게명이 없어야 한다(`.some(nil)`).
+    let merchant: String??
+
+    private enum CodingKeys: String, CodingKey { case amount, currency, date, failure, needsTotalReview, merchant }
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      amount = try container.decodeIfPresent(Int.self, forKey: .amount)
+      currency = try container.decodeIfPresent(String.self, forKey: .currency)
+      date = try container.decodeIfPresent(String.self, forKey: .date)
+      failure = try container.decodeIfPresent(String.self, forKey: .failure)
+      needsTotalReview = try container.decodeIfPresent(Bool.self, forKey: .needsTotalReview)
+      merchant =
+        container.contains(.merchant) ? .some(try container.decodeIfPresent(String.self, forKey: .merchant)) : .none
+    }
   }
 
   private struct FieldCase: Decodable {
@@ -100,7 +114,7 @@ struct KoreanOCRRulesTests {
       let expected =
         entry.expect.failure
         ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "") \(entry.expect.needsTotalReview == true)"
-        + (entry.expect.merchant.map { " \($0)" } ?? "")
+        + (entry.expect.merchant.map { " \($0 ?? "nil")" } ?? "")
       if actual != expected { wrong.append("\(entry.id): expected \(expected), got \(actual)") }
     }
     #expect(wrong.isEmpty, "\(wrong)")

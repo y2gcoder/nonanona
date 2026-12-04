@@ -1844,6 +1844,90 @@
         {"text": "가상 이름", "box": [190, 600, 275, 620]}
       ],
       "expect": {"masked": {"nameOverStoreBox": [192, 603, 218, 617], "name": [190, 600, 275, 620]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "cardno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "CARDNO 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authcode-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "AUTHCODE 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "apprno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "APPRNO 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "memberno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "MEMBERNO A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "traditional-number-word",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "號碼 A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-label-then-approved-status-value",
+      "reviews": ["issue:88"],
+      "note": "#75 교차 8차 감소 반례. 승인 상태 낱말(APPROVED)은 라벨이 아니라 승인번호 값의 소유자를 바꾸지 않는다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "APPROVED", "box": [260, 600, 350, 620]},
+        {"text": "4938", "box": [360, 600, 410, 620]}
+      ],
+      "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "standalone-number-word-slip-value",
+      "reviews": ["issue:88"],
+      "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",
+      "lines": [
+        {"text": "伝票番号", "box": [40, 600, 140, 620]},
+        {"text": "17830", "box": [200, 600, 260, 620]}
+      ],
+      "expect": {"masked": {"value": [202, 603, 258, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "card-sequence-two-digit-value-keeps-review",
+      "reviews": ["issue:88"],
+      "note": "#18 실제 영수증의 안내 소실 반례를 가상화했다. 단독 番号 뒤 두 자리 값은 짝의 근거가 아니어서(Android와 같다) 확인 안내가 남는다.",
+      "lines": [
+        {"text": "カードシーケンス番号 00", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "terminal-number-stays-visible",
+      "reviews": ["issue:88"],
+      "note": "정상 대조. 단말 번호는 가게 정보라 단독 番号 라벨에서 뺀다.",
+      "lines": [
+        {"text": "端末番号 0312", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [45, 603, 365, 617]}, "needsReview": false, "reasons": []}
     }
   ]
 }

@@ -2,8 +2,10 @@ import Foundation
 
 /// 가림 전용 문자 판정. 품목 추출의 OCR 전문과 문자열은 바꾸지 않는다.
 struct SensitiveText {
+  /// Android `SensitiveText.label`과 같은 라벨이다. 붙여 쓴 영문 라벨은 정해진 꼬리(`AUTHCODE`, `APPRNO`, `MEMBERNO`)만 받아
+  /// 승인 상태 낱말(`APPROVED`)이나 상호(`MEMBERS`)는 라벨이 아니다. 단독 `番号`는 가게 정보(レジ·登録·端末·POS 번호)를 뺀다.
   private static let labels = expression(
-    #"(?<![A-Z])(?:TEL|phone|card|reservation|booking|PIN|approval|authori[sz]ation|member(?:ship)?|AUTH|APPR)(?![A-Z])|電話|カ[ー一\-]ド|会員|承認|予約\s*(?:番号|ID|コード|No)|お客様\s*番号|會員\s*(?:號碼|编号)|카드\s*번호|승인\s*번호|회원\s*번호|예약\s*번호|전화(?:\s*번호)?|연락처"#
+    #"(?<![A-Z])(?:TEL(?:EPHONE)?|phone|card(?:NO)?|reservation|booking|PIN|approval|authori[sz]ation|member(?:ship)?|(?:AUTH|APPR|MEMBER)(?:NO|CODE|CD|ID|NUM(?:BER)?)?)(?![A-Z])|電話|カ[ー一\-]ド|会員|承認|予約\s*(?:番号|ID|コード|No)|お客様\s*番号|會員\s*(?:號碼|编号)|(?<!レジ|登録|端末|POS)番号|號碼|카드\s*번호|승인\s*번호|회원\s*번호|예약\s*번호|전화(?:\s*번호)?|연락처"#
   )
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
   /// - 바로 뒤에 번호 값(숫자 2자리 이상이 든 영문·숫자)이 붙으면 라벨이다(`승인 4938`, `승인 46`, `예약: AB12`).
@@ -44,6 +46,9 @@ struct SensitiveText {
   let isWeakStandaloneLabel: Bool
   let labelRanges: [NSRange]
   let valueRanges: [NSRange]
+  /// 라벨 뒤 값이 짝의 근거다(Android `hasPayload`와 같다): 약한 라벨의 값, 숫자 3자리 이상, 가림 기호가 든 카드 표기, 영문·숫자 4자
+  /// 이상에 숫자 2자리 이상. `カードシーケンス番号 00`의 두 자리 값은 가리지만 짝으로 보지 않고 확인을 안내한다.
+  let hasPayload: Bool
   private let strongNumberRanges: [NSRange]
   private let bookingRanges: [NSRange]
   private let containsBookingForm: Bool
@@ -100,7 +105,7 @@ struct SensitiveText {
     strongNumberRanges = (cards + bareNumbers).filter { number in
       (!businessField || !labelRanges.isEmpty) && !boundaries.contains { NSIntersectionRange($0, number).length > 0 }
     }
-    valueRanges = labelRanges.enumerated().compactMap { index, label in
+    let values = labelRanges.enumerated().map { index, label -> NSRange? in
       let start = NSMaxRange(label)
       let nextLabel = index + 1 < labelRanges.count ? labelRanges[index + 1].location : range.length
       let end = boundaries.lazy.map(\.location).filter { $0 >= start }.min().map { min($0, nextLabel) } ?? nextLabel
@@ -114,6 +119,17 @@ struct SensitiveText {
       else { return nil }
       return NSRange(location: start + prefix, length: hit.range.length)
     }
+    valueRanges = values.compactMap { $0 }
+    hasPayload = zip(labelRanges, values).contains { label, value in
+      guard let value else { return false }
+      return weakLabels.contains(label) || Self.isPayload(units.substring(with: value))
+    }
+  }
+
+  private static func isPayload(_ value: String) -> Bool {
+    let digits = value.filter(\.isNumber).count
+    return digits >= 3 || hasMaskedCard(value) || value.filter { "*●•".contains($0) }.count >= 3
+      || (digits >= 2 && canonical(value).count >= 4)
   }
 
   var hasLabel: Bool { !labelRanges.isEmpty }

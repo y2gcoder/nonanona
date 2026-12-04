@@ -55,7 +55,7 @@ struct SensitiveLines {
       }
       // 약한 라벨 뒤에 따로 읽힌 "번호 4938"은 이 라벨의 값이다.
       let numberWordValue = same.contains {
-        $0.text.hasLabel && $0.text.startsWithNumberWord && !$0.text.valueRanges.isEmpty && label.isNear($0)
+        $0.text.hasLabel && $0.text.startsWithNumberWord && $0.text.hasPayload && label.isNear($0)
           && $0.left.x >= label.left.x
       }
       // 가장 가까운 다음 행이 다른 항목이면 그 너머의 숫자를 끌어오지 않는다.
@@ -128,7 +128,7 @@ struct SensitiveLines {
       // 결제 화면의 "라벨 ……… 값" 행처럼 같은 행의 먼 칸이 이미 강한 번호로 가려지면 짝이 있는 라벨이다(ADR-0013).
       // 다른 라벨 줄 안의 번호(승인번호 334522)는 그 라벨의 값이라 이 라벨의 짝이 아니다(Android와 같다).
       let strongOnRow = same.contains { $0.text.hasStrongNumber && !$0.text.hasLabel && $0.left.x >= label.right.x }
-      if label.text.valueRanges.isEmpty && fragments.isEmpty && !foundDigit && !strongOnRow && !numberWordValue {
+      if !label.text.hasPayload && fragments.isEmpty && !foundDigit && !strongOnRow && !numberWordValue {
         hasUnpairedLabel = true
       }
       // 보호 상자 뒤라도 라벨 오른쪽 가까이 남은 한 자리 숫자 조각은 확인을 안내한다(Android와 같다).

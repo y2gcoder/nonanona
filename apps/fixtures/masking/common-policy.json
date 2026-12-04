@@ -1902,6 +1902,44 @@
       "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "member-label-then-members-word-value",
+      "reviews": ["issue:111"],
+      "note": "MEMBERS는 붙여 쓴 꼬리 목록(NO·CODE·CD·ID·NUM·NUMBER)에 없어 라벨이 아니다. 회원번호 값의 소유자를 바꾸지 않는다.",
+      "lines": [
+        {"text": "회원번호 안내", "box": [40, 600, 250, 620]},
+        {"text": "MEMBERS", "box": [260, 600, 350, 620]},
+        {"text": "4938", "box": [360, 600, 410, 620]}
+      ],
+      "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authentic-store-word-stays-visible",
+      "reviews": ["issue:111"],
+      "note": "AUTH로 시작하는 상호 낱말(AUTHENTIC)은 라벨이 아니다.",
+      "lines": [
+        {"text": "AUTHENTIC CAFE", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [45, 603, 365, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "memberid-glued",
+      "reviews": ["issue:111"],
+      "note": "붙여 쓴 꼬리 ID는 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "MEMBERID A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authorization-word-label",
+      "reviews": ["issue:111"],
+      "note": "꼬리를 좁혀도 AUTHORIZATION은 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "AUTHORIZATION 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "standalone-number-word-slip-value",
       "reviews": ["issue:88"],
       "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",

@@ -380,9 +380,8 @@ internal object SensitiveText {
                 "${NL}RESERVATION",
                 "${NL}BOOKING",
                 "${NL}PIN$NR",
-                "${NL}AUTH",
-                "${NL}APPR",
-                "${NL}MEMBER",
+                // 붙여 쓴 꼬리는 iOS와 같은 목록만 받는다. APPROVED·MEMBERS·AUTHENTIC 같은 낱말은 라벨이 아니다(#111).
+                "$NL(?:AUTH(?:ORI[SZ]ATION)?|APPR(?:OVAL)?|MEMBER(?:SHIP)?)(?:NO|CODE|CD|ID|NUM(?:BER)?)?$NR",
                 // 한국어 라벨은 "번호"와 묶어 본다(iOS와 같다). 한국어 화면의 "예약 확정"·"가상카드 일시불" 같은 글자를 가리지 않는다(ADR-0013).
                 "카드\\s*번호",
                 "승인\\s*번호",

@@ -67,7 +67,7 @@ for name in head base; do
     done
   done
   for entry in .build .swiftpm Package.resolved; do
-    [[ ! -L $work/$name/$package/$entry ]] || refuse "$name" "$package/$entry가 링크다"
+    [[ ! -L $work/$name/$package/$entry ]] || refuse "$name" "$package/${entry}가 링크다"
   done
   find "$work/$name/apps/android" -type l -print0 >"$work/links"
   while IFS= read -r -d '' link; do

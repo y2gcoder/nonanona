@@ -4,10 +4,11 @@
 가상 영수증 3장 공유 → ML Kit OCR → 테스트 로그인·참여 → 검토 화면 "확인하고 다음"으로
 1장(제안 가림 그대로, 실제 Canvas 굽기) · 2장(가림 제안을 비워 가림 0곳) 확인 → 3장(확인할 때 가림을 칠하지 않게 한 debug 훅)은
 "가림이 사본에 칠해지지 않아…" 알림, 확인 전 그대로, 사본 없음 → 호스트에서 1장 사본의 민감 글자 픽셀이 검정인지,
-2장 사본 픽셀이 원본과 같은지 → 1장을 이전 판이 남긴 확인(픽셀 검증 표시 없음, 칠하지 않은 사본)으로 바꾸고 앱을 다시 열면
-올리기 요청이 "올리지 못했어요"를 보이고 확인 창을 열지 않는다 → 되돌리면 올리기 최종 확인이 2장이고 올림 2장.
+2장 사본 픽셀이 원본과 같은지 → 1장을 이전 판(main)이 남긴 확인(픽셀 검증 표시 없음, 정상 가림 사본)으로 바꾸고 앱을 다시
+열면 그 장은 확인 전으로 돌아가고(사본 삭제) "다시 확인할 사진 1장"이 보인다 → 제안한 가림 그대로 다시 확인하면 알림이 사라지고
+올리기 최종 확인이 2장이고 올림 2장.
 고정하는 조건: 실제 Canvas·Skia PNG 사본이 픽셀 검증을 지난다(기울어진 띠·되돌림 포함), 가림 0곳 장은 정상 장과 함께 올라간다,
-칠하지 않은 사본은 확인에서 막히고 올라가지 않는다, 픽셀 검증 표시 없이 저장된 이전 확인분도 올라가지 않는다.
+칠하지 않은 사본은 확인에서 막히고 올라가지 않는다, 픽셀 검증 표시 없이 저장된 이전 확인분은 다시 확인해야 올라간다.
 사용: python3 -I apps/android/scripts/e2e_mask_check.py <debug.apk> [증거 폴더]  (실행 중인 에뮬레이터 하나)
 """
 
@@ -64,17 +65,6 @@ def pull(remote, local):
 def put(data, remote):
     subprocess.run([u.ADB, "exec-in", f"run-as {PKG} sh -c 'cat > {remote}'"], input=data, check=True)
     assert u.adb("exec-out", "run-as", PKG, "cat", remote, binary=True) == data, f"wrote {remote}"
-
-
-def critical_chunks(png):
-    """IHDR·IDAT·IEND만 남긴다. 픽셀은 원본과 같고 메타데이터만 빠진, 가림을 굽지 않은 사본."""
-    out, i = bytearray(png[:8]), 8
-    while i + 8 <= len(png):
-        length = int.from_bytes(png[i : i + 4], "big")
-        if png[i + 4 : i + 8] in (b"IHDR", b"IDAT", b"IEND"):
-            out += png[i : i + 12 + length]
-        i += 12 + length
-    return bytes(out)
 
 
 def reopen_draft():
@@ -191,28 +181,38 @@ def main():
     assert (w, h) == (aw, ah) and changed == 0
 
     path = f"{d}/processing.json"
-    saved_manifest = u.adb("exec-out", "run-as", PKG, "cat", path, binary=True)
-    legacy = json.loads(saved_manifest)
-    confirmed = next(i for i in legacy["items"] if i["id"] == items[0]["id"])["confirmed"]
-    assert confirmed.pop("maskVerified") is True, "확인할 때 픽셀 검증 표시를 남긴다"
-    unpainted = critical_chunks(pairs[0][0])
-    confirmed["artifactSha256"] = hashlib.sha256(unpainted).hexdigest()
-    log("photo 1 -> earlier-version confirmation: no maskVerified, copy = original pixels without metadata")
+    legacy = json.loads(u.adb("exec-out", "run-as", PKG, "cat", path, binary=True))
+    earlier = next(i for i in legacy["items"] if i["id"] == items[0]["id"])
+    assert earlier["confirmed"].pop("maskVerified") is True, "확인할 때 픽셀 검증 표시를 남긴다"
+    earlier.pop("needsReconfirm", None)
+    copy_name = earlier["confirmed"]["artifactFileName"]
+    log("photo 1 -> earlier-version confirmation: no maskVerified, copy = the painted copy")
     u.sh(f"am force-stop {PKG}")
-    put(unpainted, f"{d}/confirmed/{confirmed['artifactFileName']}")
     put(json.dumps(legacy).encode(), path)
     reopen_draft()
-    u.tap(u.scroll_to(id="upload_start"))
-    until(lambda: u.texts_within("upload_status") == ["올리지 못했어요. 다시 시도해 주세요."], 15, "earlier confirmation refused")
-    assert not u.find(id="upload_final"), "최종 확인 창을 열지 않는다"
-    log(f"earlier confirmation: upload status {u.texts_within('upload_status')}, no confirmation dialog")
-    base.shot("android-mask-earlier-confirmation-refused")
+    notice = until(lambda: u.find(id="processing_reconfirm"), 15, "reconfirm notice")
+    log(f"after reopening: notice {notice.text!r}, states {[i['state'] for i in manifest()[1]]}")
+    assert notice.text == "가림 검사가 바뀌어 다시 확인할 사진 1장", notice.text
+    assert [i["state"] for i in manifest()[1]] == ["Ready", "Confirmed", "Ready"]
+    assert copy_name not in base.run_as(f"ls {d}/confirmed").split(), "이전 사본은 버린다"
+    base.shot("android-mask-reconfirm-notice")
 
-    u.sh(f"am force-stop {PKG}")
-    put(pairs[0][1], f"{d}/confirmed/{confirmed['artifactFileName']}")
-    put(saved_manifest, path)
-    log("restored photo 1 confirmation")
-    reopen_draft()
+    u.tap(u.scroll_to(id="item_1_open"))
+    until(lambda: title() == "사진 1", 15, "reopen photo 1")
+    masks = u.find(id="mask_count") or u.scroll_to(id="mask_count")
+    log(f"photo 1 mask count after returning: {masks.text}")
+    assert masks.text != "가림 0곳", "제안한 가림을 다시 고른다"
+    press_confirm()
+    until(lambda: title() == "사진 3", 15, "photo 1 reconfirmed, photo 3 opens")
+    u.back()
+    u.scroll_to(id="review_summary")
+    assert not u.find(id="processing_reconfirm"), "다시 확인하면 알림이 사라진다"
+    draft, items = manifest()
+    assert not any(i.get("needsReconfirm") for i in items)
+    reverified = next(i for i in items if i["id"] == earlier["id"])["confirmed"]
+    log(f"photo 1 reconfirmed: states {[i['state'] for i in items]}, maskVerified {reverified.get('maskVerified')}")
+    assert [i["state"] for i in items] == ["Confirmed", "Confirmed", "Ready"] and reverified["maskVerified"] is True
+
     u.tap(u.scroll_to(id="upload_start"))
     confirmation = u.wait(contains="에 영수증 2장을 올릴까요?", timeout=10)
     log(f"upload confirmation: {confirmation.text}")

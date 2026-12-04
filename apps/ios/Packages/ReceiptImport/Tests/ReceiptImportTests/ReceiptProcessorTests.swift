@@ -457,39 +457,97 @@ struct ReceiptProcessorTests {
     #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == ids)
   }
 
-  /// 이 판 전에 확인돼 저장된 장은 사본 픽셀로 가림을 확인한 적이 없다. 그 사본이 칠해지지 않은 원본이어도 해시만 맞으면
-  /// 나갈 수 있었다. 검증 표시가 없으면 경계가 거절한다(Android와 같은 판정).
-  @Test func earlierConfirmedCopyWithoutPixelCheckDoesNotLeave() async throws {
+  /// 확인한 장을 이전 판(main)이 저장한 형식으로 바꾼다: 검증 표시가 없고, 사본은 `copy`, 해시는 그 바이트에 맞다.
+  private func storeAsEarlierConfirmation(
+    _ store: ReceiptDraftStore, _ draftID: String, _ receipt: ConfirmedReceipt, copy: Data
+  ) throws {
+    try copy.write(to: store.artifactURL(draftID, try #require(receipt.artifactFileName)))
+    let url = store.draftURL(draftID).appending(path: "processing.json")
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    var items = try #require(json["items"] as? [[String: Any]])
+    let index = try #require(items.firstIndex { $0["id"] as? String == receipt.itemID })
+    var confirmed = try #require(items[index]["confirmed"] as? [String: Any])
+    confirmed["maskVerified"] = nil
+    confirmed["artifactSHA256"] = sha256Hex(copy)
+    items[index]["confirmed"] = confirmed
+    items[index]["needsReconfirm"] = nil
+    json["items"] = items
+    try JSONSerialization.data(withJSONObject: json).write(to: url)
+  }
+
+  /// 이 판 전에 정상으로 가려 확인한 장은 사본 픽셀 검증 표시가 없다. 그 장 때문에 새로 확인한 장까지 묶음이 막히지 않도록
+  /// 처리기를 열 때 확인 전으로 되돌리고(사본은 버리고, 확인한 값은 검토 입력으로 남기고, 가림은 제안대로) 다시 확인받는다.
+  /// 다시 확인하면 새 픽셀 검증을 지나 묶음 전체가 나간다(Android와 같은 판정).
+  @Test func earlierConfirmationReturnsForReviewAndTheBatchLeavesAfterReconfirming() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let ids = await processor.snapshot().items.map(\.id)
+    let (earlier, fresh) = (ids[0], ids[1])
+    let proposal = try await processor.proposal(earlier)
+    let f = proposal.fields
+    let edited = AllowedReceiptFields(
+      date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: "가상 고친 가게")
+    let old = try await processor.confirm(earlier, fields: edited, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    let painted = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: painted)
+
+    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    let returned = try #require(await reopened.snapshot().items.first { $0.id == earlier })
+    #expect(returned.state == .ready && returned.needsReconfirm)
+    #expect(await reopened.snapshot().reconfirmCount == 1)
+    #expect(
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path),
+      "이전 사본은 버린다")
+    let review = try #require(try await reopened.review(earlier))
+    #expect(review.merchant == "가상 고친 가게")
+    let resolved = review.resolved(with: try await reopened.proposal(earlier))
+    #expect(!resolved.maskLineIDs.isEmpty, "가림 0곳으로 넘어가지 않고 제안한 가림을 다시 고른다")
+    #expect(resolved.maskLineIDs == Set(proposal.suggestedMaskLineIDs))
+
+    let freshProposal = try await reopened.proposal(fresh)
+    try await reopened.confirm(
+      fresh, fields: freshProposal.fields, maskLineIDs: Set(freshProposal.suggestedMaskLineIDs))
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [fresh], "되돌린 장이 묶음을 막지 않는다")
+
+    let again = try await reopened.confirm(earlier, fields: edited, maskLineIDs: resolved.maskLineIDs)
+    #expect(again.maskVerified)
+    // 같은 가림 선택(제안 그대로)으로 다시 확인하면 사본이 이전과 같다. 요청 키는 (여행방, 사본 해시)라 그대로다(ADR-0019).
+    #expect(again.artifactSHA256 == old.artifactSHA256, "같은 사본 해시")
+    #expect(await reopened.snapshot().reconfirmCount == 0)
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [earlier, fresh])
+    let later = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    #expect(try await later.outboundReceipts().map(\.receipt.itemID) == [earlier, fresh])
+  }
+
+  /// 이 판 전에 확인돼 저장된 사본이 칠해지지 않은 원본이어도(바이트 비교를 지운 뒤 그대로 나갈 수 있던 경우), 같은 경로로
+  /// 확인 전으로 돌아가고 그 사본은 지워져 나가지 않는다.
+  @Test func earlierUnpaintedConfirmationReturnsForReviewAndNeverLeaves() async throws {
     let store = ReceiptDraftStore(root: tempRoot())
     let draft = try store.create(source: .share, photos: [try photo(truths[0])])
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
     let id = try #require(await processor.snapshot().items.first?.id)
     let proposal = try await processor.proposal(id)
-    let receipt = try await processor.confirm(
-      id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
-    #expect(receipt.maskVerified)
-    #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == [id])
-
-    // 이전 판이 남긴 확인: 검증 표시가 없고, 사본은 가림을 굽지 않고 메타데이터만 뺀 원본이다(해시는 그 바이트에 맞다).
+    let old = try await processor.confirm(id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
     let unpainted = try Masking.flatten(
       original: store.photoURL(draft.id, draft.photoFileNames[0]), plan: MaskPlan(black: [])
     ).pngData
-    let fileName = try #require(receipt.artifactFileName)
-    try unpainted.write(to: store.artifactURL(draft.id, fileName))
-    let manifestURL = store.draftURL(draft.id).appending(path: "processing.json")
-    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
-    var items = try #require(json["items"] as? [[String: Any]])
-    var confirmed = try #require(items[0]["confirmed"] as? [String: Any])
-    confirmed["maskVerified"] = nil
-    confirmed["artifactSHA256"] = sha256Hex(unpainted)
-    items[0]["confirmed"] = confirmed
-    json["items"] = items
-    try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: unpainted)
 
     let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
-    #expect(await reopened.snapshot().items.first?.state == .confirmed)
-    await #expect(throws: BoundaryViolation.maskUnverified) { try await reopened.outboundReceipts() }
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .ready && item.needsReconfirm)
+    #expect(
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
+    #expect(try await reopened.outboundReceipts().isEmpty)
+
+    let resolved = try #require(try await reopened.review(id)).resolved(with: try await reopened.proposal(id))
+    let again = try await reopened.confirm(id, fields: proposal.fields, maskLineIDs: resolved.maskLineIDs)
+    let bytes = try #require(try await reopened.outboundReceipts().first?.artifactPNG)
+    #expect(sha256Hex(bytes) == again.artifactSHA256)
+    #expect(bytes != unpainted)
   }
 
   /// 가림을 칠하지 않은 사본은 원본과 메타데이터만 다르다(픽셀은 같다). 바이트로는 달라도 확인에서 거절한다.

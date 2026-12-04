@@ -73,6 +73,34 @@ public struct ProcessingItem: Codable, Equatable, Identifiable, Sendable {
   public internal(set) var attempts: Int
   public internal(set) var failure: ProcessingFailure?
   public internal(set) var confirmed: ConfirmedReceipt?
+  /// 사본 픽셀 검증 없이 저장된 이전 판 확인분을 확인 전으로 되돌린 사진(#129). 다시 확인하면 지운다.
+  public internal(set) var needsReconfirm: Bool
+
+  init(
+    id: String, position: Int, photoFileName: String, state: State, attempts: Int, failure: ProcessingFailure?,
+    confirmed: ConfirmedReceipt?, needsReconfirm: Bool = false
+  ) {
+    self.id = id
+    self.position = position
+    self.photoFileName = photoFileName
+    self.state = state
+    self.attempts = attempts
+    self.failure = failure
+    self.confirmed = confirmed
+    self.needsReconfirm = needsReconfirm
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    position = try c.decode(Int.self, forKey: .position)
+    photoFileName = try c.decode(String.self, forKey: .photoFileName)
+    state = try c.decode(State.self, forKey: .state)
+    attempts = try c.decode(Int.self, forKey: .attempts)
+    failure = try c.decodeIfPresent(ProcessingFailure.self, forKey: .failure)
+    confirmed = try c.decodeIfPresent(ConfirmedReceipt.self, forKey: .confirmed)
+    needsReconfirm = try c.decodeIfPresent(Bool.self, forKey: .needsReconfirm) ?? false
+  }
 }
 
 /// 초안 하나의 사진별 처리 상태. 모든 변화는 화면에 알리기 전에 디스크에 먼저 쓴다.
@@ -83,6 +111,8 @@ public struct ProcessingManifest: Codable, Equatable, Sendable {
   public internal(set) var recoveredCount: Int
 
   public var processedCount: Int { items.filter { [.ready, .failed, .confirmed].contains($0.state) }.count }
+  /// 가림 검증 방식이 바뀌어 다시 확인해야 하는 사진 수.
+  public var reconfirmCount: Int { items.filter(\.needsReconfirm).count }
   public var hasPendingWork: Bool { items.contains { $0.state == .queued || $0.state == .processing } }
 }
 

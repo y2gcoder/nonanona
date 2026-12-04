@@ -42,7 +42,25 @@ public actor ReceiptProcessor {
       recovered += 1
     }
     manifest.recoveredCount += recovered
+    // 가림이 사본 픽셀에 칠해졌는지 확인한 적 없는 이전 판 확인분은 사본을 버리고 다시 확인받는다(#129). 확인한 값은 검토 입력으로
+    // 남기고, 가림 선택은 저장돼 있지 않아 비워 둔다(nil이면 검토 화면이 제안한 가림을 다시 고른다).
+    var discarded: [URL] = []
+    for index in manifest.items.indices {
+      guard manifest.items[index].state == .confirmed, let receipt = manifest.items[index].confirmed,
+        let fileName = receipt.artifactFileName, !receipt.maskVerified
+      else { continue }
+      let fields = receipt.fields
+      let review = ReviewDraft(
+        date: fields.date, amount: ReviewForm.amountText(minor: fields.amountMinor, currency: fields.currency),
+        currency: fields.currency, merchant: fields.merchant)
+      try store.writeProtected(JSONEncoder().encode(review), to: store.reviewURL(draft.id, manifest.items[index].id))
+      manifest.items[index].state = .ready
+      manifest.items[index].confirmed = nil
+      manifest.items[index].needsReconfirm = true
+      discarded.append(store.artifactURL(draft.id, fileName))
+    }
     try store.saveProcessing(manifest)
+    for url in discarded { try? FileManager.default.removeItem(at: url) }
     self.manifest = manifest
   }
 
@@ -128,6 +146,7 @@ public actor ReceiptProcessor {
     var next = manifest
     next.items[index].state = .confirmed
     next.items[index].confirmed = receipt
+    next.items[index].needsReconfirm = false
     do {
       try commit(next)
     } catch {
@@ -233,8 +252,9 @@ public actor ReceiptProcessor {
       plan: proposal.maskPlan(lineIDs: maskLineIDs, regions: regions))
   }
 
-  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고(`maskVerified`),
-  /// 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+  /// 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고(`maskVerified`, 표시 없는
+  /// 이전 판 확인분은 만들 때 되돌리지만 여기서도 거절한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다.
+  /// 하나라도 어긋나면 아무것도 돌려주지 않는다.
   public func outboundReceipts() throws -> [OutboundReceipt] {
     try manifest.items.compactMap { item -> OutboundReceipt? in
       guard item.state == .confirmed, let receipt = item.confirmed else { return nil }

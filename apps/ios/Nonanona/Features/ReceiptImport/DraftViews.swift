@@ -89,6 +89,11 @@ struct DraftView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("processing-recovered")
             }
+            if processing.reconfirmCount > 0 {
+              Text("가림 검사가 바뀌어 다시 확인할 사진 \(processing.reconfirmCount)장")
+                .textRole(.supporting)
+                .accessibilityIdentifier("processing-reconfirm")
+            }
           }
         }
         if let processing {

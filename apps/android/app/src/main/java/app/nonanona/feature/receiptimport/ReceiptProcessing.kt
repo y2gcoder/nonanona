@@ -105,6 +105,8 @@ data class ProcessingItem(
     val attempts: Int = 0,
     val failure: ProcessingFailure? = null,
     val confirmed: ConfirmedReceipt? = null,
+    /** 사본 픽셀 검증 없이 저장된 이전 판 확인분을 확인 전으로 되돌린 사진(#129). 다시 확인하면 지운다. */
+    val needsReconfirm: Boolean = false,
 ) {
     fun toJson(): JSONObject =
         JSONObject()
@@ -115,6 +117,7 @@ data class ProcessingItem(
             .put("attempts", attempts)
             .put("failure", failure?.name)
             .put("confirmed", confirmed?.toJson())
+            .put("needsReconfirm", needsReconfirm)
 
     companion object {
         fun fromJson(o: JSONObject) =
@@ -126,6 +129,7 @@ data class ProcessingItem(
                 attempts = o.getInt("attempts"),
                 failure = if (o.isNull("failure")) null else ProcessingFailure.valueOf(o.getString("failure")),
                 confirmed = o.optJSONObject("confirmed")?.let(ConfirmedReceipt::fromJson),
+                needsReconfirm = o.optBoolean("needsReconfirm", false),
             )
     }
 }
@@ -138,6 +142,9 @@ data class ProcessingManifest(
     val recoveredCount: Int = 0,
 ) {
     val processedCount: Int get() = items.count { it.state in setOf(ItemState.Ready, ItemState.Failed, ItemState.Confirmed) }
+
+    /** 가림 검증 방식이 바뀌어 다시 확인해야 하는 사진 수. */
+    val reconfirmCount: Int get() = items.count { it.needsReconfirm }
 
     fun toJson(): String =
         JSONObject()

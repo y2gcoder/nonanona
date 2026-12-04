@@ -13,7 +13,8 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 초안 하나의 사진들을 기기 안에서 읽는다. 동시에 최대 [limit]장(기본 2)만 처리하고,
- * 상태 변화는 디스크에 먼저 쓴 뒤 [onChange]로 알린다. 만들 때 처리 도중 끝난 사진을 대기열로 되돌린다.
+ * 상태 변화는 디스크에 먼저 쓴 뒤 [onChange]로 알린다. 만들 때 처리 도중 끝난 사진을 대기열로 되돌리고,
+ * 사본 픽셀 검증 없이 저장된 이전 판 확인분은 확인 전으로 되돌린다(#129).
  * native-batch-import 실험의 BatchEngine을 초안 저장소와 코루틴에 맞게 옮겼다.
  */
 class ReceiptProcessor(
@@ -50,12 +51,37 @@ class ReceiptProcessor(
                     },
             )
         val recovered = loaded.items.count { it.state == ItemState.Processing }
+        // 가림이 사본 픽셀에 칠해졌는지 확인한 적 없는 사본은 버리고 다시 확인받는다. 확인한 값은 검토 입력으로 남기고,
+        // 가림 선택은 저장돼 있지 않아 비워 둔다(null이면 검토 화면이 제안한 가림을 다시 고른다).
+        val unverified =
+            loaded.items.filter { item ->
+                item.state == ItemState.Confirmed && item.confirmed?.let { !it.isManualEntry && !it.maskVerified } == true
+            }
+        for (item in unverified) {
+            val fields = item.confirmed!!.fields
+            val review =
+                ReviewDraft(
+                    date = fields.date,
+                    amount = ReviewForm.amountText(fields.amountMinor, fields.currency),
+                    currency = fields.currency,
+                    merchant = fields.merchant,
+                )
+            store.writeAtomic(store.reviewFile(draft.id, item.id), review.toJson().toByteArray())
+        }
         manifest =
             loaded.copy(
-                items = loaded.items.map { if (it.state == ItemState.Processing) it.copy(state = ItemState.Queued) else it },
+                items =
+                    loaded.items.map {
+                        when {
+                            it.state == ItemState.Processing -> it.copy(state = ItemState.Queued)
+                            it in unverified -> it.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
+                            else -> it
+                        }
+                    },
                 recoveredCount = loaded.recoveredCount + recovered,
             )
         store.saveProcessing(manifest)
+        for (item in unverified) store.artifactFile(draft.id, item.confirmed!!.artifactFileName!!).delete()
     }
 
     suspend fun snapshot(): ProcessingManifest = mutex.withLock { manifest }
@@ -211,7 +237,7 @@ class ReceiptProcessor(
             store.writeAtomic(artifactFile, artifact.pngBytes)
             val receipt = ConfirmedReceipt(id, fields, fileName, artifact.sha256, maskVerified = true)
             try {
-                commit(item.copy(state = ItemState.Confirmed, confirmed = receipt))
+                commit(item.copy(state = ItemState.Confirmed, confirmed = receipt, needsReconfirm = false))
             } catch (e: ReceiptStorageException) {
                 // 확인 상태를 디스크에 쓰지 못했다. 사본을 지우고 확인 전 상태(검토 입력 포함)를 그대로 둔다.
                 artifactFile.delete()
@@ -320,8 +346,9 @@ class ReceiptProcessor(
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고([ConfirmedReceipt.maskVerified]),
-     * 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 확인할 때 사본 픽셀로 가림을 확인했고([ConfirmedReceipt.maskVerified],
+     * 표시 없는 이전 판 확인분은 만들 때 되돌리지만 여기서도 거절한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다.
+     * 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
         mutex.withLock {

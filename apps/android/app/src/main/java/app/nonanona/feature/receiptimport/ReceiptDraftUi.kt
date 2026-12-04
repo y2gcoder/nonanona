@@ -229,6 +229,13 @@ private fun QueueSummary(
             modifier = Modifier.testTag("processing_recovered"),
         )
     }
+    if (processing.reconfirmCount > 0) {
+        Text(
+            pluralStringResource(R.plurals.processing_reconfirm, processing.reconfirmCount, processing.reconfirmCount),
+            style = TextRoles.supporting,
+            modifier = Modifier.testTag("processing_reconfirm"),
+        )
+    }
     val ready = processing.count(ItemState.Ready)
     val pending = processing.count(ItemState.Processing) + processing.count(ItemState.Queued)
     if (review.finished && ready == 0) {

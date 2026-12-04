@@ -1928,6 +1928,75 @@
         {"text": "端末番号 0312", "box": [40, 600, 370, 620]}
       ],
       "expect": {"masked": {}, "visible": {"line": [45, 603, 365, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-value-beyond-new-cardno-reach",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "새 라벨은 자기 거리 안의 값만 가진다. 닿지 않는 값은 기존 승인번호 라벨의 것으로 남아 가려지고, 값이 없는 새 라벨은 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "CARDNO", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [455, 600, 495, 620]}
+      ],
+      "expect": {"masked": {"value": [457, 603, 493, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approval-value-beyond-new-number-word-reach",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "새 라벨은 자기 거리 안의 값만 가진다. 닿지 않는 값은 기존 승인번호 라벨의 것으로 남아 가려지고, 값이 없는 새 라벨은 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "伝票番号", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [455, 600, 495, 620]}
+      ],
+      "expect": {"masked": {"value": [457, 603, 493, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "near-new-cardno-owns-value",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "반대 대조. 새 라벨이 닿는 값은 새 라벨의 것이고, 값을 잃은 승인번호 라벨은 확인을 안내한다(Android와 같다).",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "CARDNO", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [300, 600, 340, 620]}
+      ],
+      "expect": {"masked": {"value": [302, 603, 338, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "card-sequence-three-digit-value-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "같은 상자의 뒤 라벨(番号)에 값이 있어도 앞 라벨(カード)의 짝 없는 안내는 남는다. Android는 줄 전체의 숫자로 짝을 정해 안내하지 않는다.",
+      "lines": [
+        {"text": "カードシーケンス番号 123", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "terminal-number-with-space-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "정상 대조. 가게 정보 낱말과 番号 사이의 공백(ASCII)도 가게 정보 제외를 유지한다. Android는 붙여 쓴 것만 뺀다.",
+      "lines": [
+        {"text": "端末 番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "registration-number-with-ideographic-space-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "정상 대조. 전각 공백도 같다.",
+      "lines": [
+        {"text": "登録　番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "number-word-after-store-value-is-label",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "가게 정보 낱말 뒤에 다른 값이 끼면 番号는 독립 라벨이다.",
+      "lines": [
+        {"text": "端末 01 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     }
   ]
 }

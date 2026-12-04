@@ -2222,6 +2222,33 @@
         {"text": "TELEPHONE 4402 ¥3,280", "box": [40, 600, 300, 620]}
       ],
       "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
+    },
+    {
+      "id": "approval-number-with-space-stays-masked",
+      "reviews": ["issue:113"],
+      "note": "반대 대조. 가게 정보 낱말이 아닌 라벨(承認)과 番号 사이의 공백은 가게 정보가 아니다. 번호 접미사로 이은 한 라벨이라 값 하나로 짝이 된다.",
+      "lines": [
+        {"text": "承認 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-word-before-member-number-stays-masked",
+      "reviews": ["issue:113"],
+      "note": "반대 대조. 가게 정보 낱말(POS) 뒤에 다른 라벨(会員)이 끼면 番号는 가게 정보 번호가 아니라 회원번호다.",
+      "lines": [
+        {"text": "POS 会員番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "slip-number-with-space-stays-masked",
+      "reviews": ["issue:113"],
+      "note": "반대 대조. 가게 정보 낱말이 아닌 낱말(伝票)과 番号 사이의 공백도 가게 정보가 아니다.",
+      "lines": [
+        {"text": "伝票 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     }
   ]
 }

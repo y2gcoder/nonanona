@@ -371,7 +371,7 @@ internal object SensitiveText {
 
     /**
      * 라벨(정규화한 글자에 대소문자 무시). 일본어·한국어·영문·번체. `番号`는 OCR이 앞 글자를 놓쳐도(承認番号 → 番号) 라벨로 두되,
-     * 가게 정보(レジ·登録·端末·POS 번호)는 뺀다.
+     * 가게 정보 번호([storeNumber])는 라벨을 찾기 전에 지운다.
      */
     private val label =
         Regex(
@@ -384,7 +384,7 @@ internal object SensitiveText {
                 "会員",
                 "會員",
                 "承認",
-                "(?<!レジ|登録|端末|POS)番号",
+                "番号",
                 "號碼",
                 "予約\\s*(?:番号|ID|コード|No)",
                 "${NL}RESERVATION",
@@ -408,10 +408,12 @@ internal object SensitiveText {
      * - 줄이 그 낱말로 끝나면(`승인`, `결제 카드`) 값이 따로 읽힌 독립 라벨이다. [MaskSelector]가 강한 라벨처럼 같은 행·다음 행에서
      *   값을 찾고, 못 찾으면 확인을 안내한다.
      * - 문구 속 낱말(`예약 확정`, `가상카드 일시불`, `예약 2명`)은 라벨이 아니다.
-     * 사업자(등록)·등록·가맹점 번호는 가게 정보라 띄어쓰기와 상관없이 뺀다.
      */
     private const val WEAK = "카드|승인|회원|예약|번호"
-    private val storeNumber = Regex("(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호")
+
+    /** 가게 정보 번호(사업자·등록·가맹점 번호, レジ·登録·端末·POS 番号). 사이 공백 수와 상관없다(iOS와 같다). 라벨에서 빼고 가림 여백에서 되돌린다. */
+    private const val STORE_NUMBER = "(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호|(?:レジ|登録|端末|POS)\\s*番号"
+    private val storeNumber = Regex(STORE_NUMBER, RegexOption.IGNORE_CASE)
     private val weakValue =
         Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*(?:번호\\s*[:：.#\\-]?\\s*)?([A-Z0-9*●•#×][A-Z0-9*●•#×\\-‐–−|_]*)", RegexOption.IGNORE_CASE)
     private val weakEnding = Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*$")
@@ -463,9 +465,10 @@ internal object SensitiveText {
     /** 가게 정보 상자(주소·레지·단말·등록·사업자·가맹점 번호). 가림 띠가 넘어가지 않는다. */
     fun isStoreBox(text: String) =
         !isLabel(text) && (
-            storeLine.containsMatchIn(prepared(text)) || storeNumber.containsMatchIn(normalized(text)) ||
-                Regex("登録番号|레지").containsMatchIn(normalized(text))
+            storeLine.containsMatchIn(prepared(text)) || storeBox.containsMatchIn(normalized(text))
         )
+
+    private val storeBox = Regex("$STORE_NUMBER|레지", RegexOption.IGNORE_CASE)
 
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
@@ -579,7 +582,8 @@ internal object SensitiveText {
             (masks >= 4 && m.value.count { it in '0'..'9' } >= 2) || (masks >= 2 && cardTail.containsMatchIn(m.value))
         }
 
-    fun isLabel(text: String) = prepared(text).let { label.containsMatchIn(it) || phone.containsMatchIn(it) } || hasWeakInlineValue(text)
+    fun isLabel(text: String) =
+        prepared(text).let { label.containsMatchIn(withoutStoreNumbers(it)) || phone.containsMatchIn(it) } || hasWeakInlineValue(text)
 
     private fun isStoreLine(text: String) = storeLine.containsMatchIn(prepared(text)) && !isLabel(text)
 
@@ -633,11 +637,60 @@ internal object SensitiveText {
     /** 그 조각 자체가 가격·날짜인 상자(같은 행이어도 덮지 않는다). */
     fun isProtectedBox(text: String): Boolean = !isSensitive(text) && hasPriceOrDate(text)
 
-    /** 라벨에 딸린 번호가 같은 줄에 있다(가격·날짜 밖 숫자 3자리 이상, 영문·숫자 값, 카드 표기나 별표 3개 이상). */
+    /**
+     * 라벨에 딸린 번호가 같은 줄에 있다(가격·날짜 밖 숫자 3자리 이상, 영문·숫자 값, 카드 표기나 별표 3개 이상). 번호 라벨이 있는
+     * 줄은 붙은 라벨 묶음마다 값을 본다([labelsOwnValues]).
+     */
     fun hasPayload(text: String): Boolean {
-        if (isCardNotation(text) || stars(text) >= 3 || digits(text) >= 3 || hasWeakInlineValue(text)) return true
-        return alphanumericValue.containsMatchIn(label.replace(withoutPricesAndDates(text), " "))
+        val found =
+            isCardNotation(text) || stars(text) >= 3 || digits(text) >= 3 || hasWeakInlineValue(text) ||
+                alphanumericValue.containsMatchIn(label.replace(withoutPricesAndDates(text), " "))
+        return found && labelsOwnValues(text)
     }
+
+    /** 자기 바로 뒤에 값이 있어야 하는 번호 라벨(iOS `SensitiveText.addedLabels`). AUTH·APPR·MEMBER 꼬리는 #111이 맞춘다. */
+    private val numberLabel = Regex("番号|號碼|$NL(?:CARDNO|TELEPHONE)$NR", RegexOption.IGNORE_CASE)
+
+    /** 라벨 바로 뒤의 번호 접미사와 구분 기호(`会員 番号 4938`의 ` 番号 `). */
+    private val qualifier = Regex("^\\s*(?:番号|號碼|번호|CODE|NO\\.?|ID)?[\\s:：.#\\-]*", RegexOption.IGNORE_CASE)
+
+    /** 라벨 바로 뒤의 값 토큰(가림 기호로 시작하는 카드 표기, 영문·숫자 조각, 공백 뒤 숫자 묶음). 숫자가 있어야 값이다. */
+    private val leadingValue =
+        Regex("^(?:[*●•#×][*●•#×\\s\\-‐–−|_/]*\\d+|[A-Z0-9*●•#×]+(?:[-‐–−|_][A-Z0-9*●•#×]+|\\s+\\d{2,})*)", RegexOption.IGNORE_CASE)
+
+    /**
+     * 같은 상자의 라벨 묶음마다 값을 본다(iOS `SensitiveText.hasPayload`와 같다). 번호 라벨([numberLabel])이 없는 줄은 그대로 둔다.
+     * - 다른 라벨은 그중 하나라도 바로 뒤(번호 접미사 다음, 다음 다른 라벨 앞)에 숫자가 든 값이 있어야 한다.
+     * - 번호 라벨은 다른 라벨의 값 안에 든 것(`AUTH AB12CARDNO`)이 아니면 각자 바로 뒤(다음 라벨 앞)에 번호 값이 있어야 한다.
+     * `カードシーケンス番号 123`의 123은 番号의 값이라 앞 カード는 짝이 없고, `승인번호 CARDNO AB12`의 승인번호도 그렇다.
+     */
+    private fun labelsOwnValues(text: String): Boolean {
+        val t = withoutStoreNumbers(withoutPricesAndDates(text))
+        val (numbers, others) = label.findAll(t).map { it.range }.partition { numberLabel.matches(t.substring(it)) }
+        if (numbers.isEmpty()) return true
+
+        fun valueAfter(
+            label: IntRange,
+            next: List<IntRange>,
+        ): IntRange? {
+            val start = label.last + 1
+            val end = next.map { it.first }.filter { it >= start }.minOrNull() ?: t.length
+            val tail = t.substring(start, end)
+            val skip = qualifier.find(tail)?.value?.length ?: 0
+            val value = leadingValue.find(tail.substring(skip))?.value ?: return null
+            if (value.none { it.isDigit() }) return null
+            return (start + skip) until (start + skip + value.length)
+        }
+        val otherValues = others.mapNotNull { valueAfter(it, others) }
+        if (others.isNotEmpty() && otherValues.isEmpty()) return false
+        val own = numbers.filter { n -> otherValues.none { it.first <= n.last && n.first <= it.last } }
+        val all = others + own
+        return own.all { n -> valueAfter(n, all)?.let { isNumberValue(t.substring(it)) } == true }
+    }
+
+    /** 번호 라벨의 값: 숫자 3자리 이상, 카드 표기, 별표 3개 이상, 영문·숫자 4자 이상에 숫자 2자리 이상. */
+    private fun isNumberValue(value: String) =
+        value.count { it in '0'..'9' } >= 3 || isCardNotation(value) || stars(value) >= 3 || alphanumericValue.containsMatchIn(value)
 
     /** 라벨과 같은 행·다음 행에 따로 읽힌 번호 조각: 가나·한자·한글·가격 표시 없이 숫자 [minDigits]자리 이상, 카드 표기나 별표 3개 이상. */
     fun isNumberFragment(

@@ -371,7 +371,7 @@ internal object SensitiveText {
 
     /**
      * 라벨(정규화한 글자에 대소문자 무시). 일본어·한국어·영문·번체. `番号`는 OCR이 앞 글자를 놓쳐도(承認番号 → 番号) 라벨로 두되,
-     * 가게 정보(レジ·登録·端末·POS 번호)는 뺀다.
+     * 가게 정보(レジ·登録·端末·POS 번호)는 뺀다. 공백 낀 가게 번호는 상자 전체가 가게 번호일 때만 뺀다([isStoreNumberBox]).
      */
     private val label =
         Regex(
@@ -411,7 +411,8 @@ internal object SensitiveText {
      * 사업자(등록)·등록·가맹점 번호는 가게 정보라 띄어쓰기와 상관없이 뺀다.
      */
     private const val WEAK = "카드|승인|회원|예약|번호"
-    private val storeNumber = Regex("(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호")
+    private const val STORE_NUMBER = "(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호"
+    private val storeNumber = Regex(STORE_NUMBER)
     private val weakValue =
         Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*(?:번호\\s*[:：.#\\-]?\\s*)?([A-Z0-9*●•#×][A-Z0-9*●•#×\\-‐–−|_]*)", RegexOption.IGNORE_CASE)
     private val weakEnding = Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*$")
@@ -462,10 +463,26 @@ internal object SensitiveText {
 
     /** 가게 정보 상자(주소·레지·단말·등록·사업자·가맹점 번호). 가림 띠가 넘어가지 않는다. */
     fun isStoreBox(text: String) =
-        !isLabel(text) && (
-            storeLine.containsMatchIn(prepared(text)) || storeNumber.containsMatchIn(normalized(text)) ||
-                Regex("登録番号|레지").containsMatchIn(normalized(text))
+        isStoreNumberBox(text) || (
+            !isLabel(text) && (
+                storeLine.containsMatchIn(prepared(text)) || storeNumber.containsMatchIn(normalized(text)) ||
+                    Regex("登録番号|레지").containsMatchIn(normalized(text))
+            )
         )
+
+    /**
+     * 상자 전체가 일본어 가게 번호 하나다: 라벨(レジ·登録·端末·POS 番号, 사이 공백 수 제한 없음)과 공백 뒤 숫자 4자리 이하(시험 자료의
+     * 가게 번호는 2~4자리다), 또는 값 없는 라벨. 다른 글자가 하나라도 있으면 아니다. 그런 상자는 가게 번호를 따로 빼지 않고 예전 규칙대로 본다.
+     */
+    fun isStoreNumberBox(text: String) = storeNumberBox.matches(normalized(text).trim())
+
+    private val storeNumberBox = Regex("(?:レジ|登録|端末|POS)\\s*番号(?:\\s+\\d{1,4})?", RegexOption.IGNORE_CASE)
+
+    /** 값이 없는 가게 정보 상자(`端末 番号`, iOS `isStoreInfo`). 같은 행 뒤 값의 소유자다. 값이 든 상자 뒤의 값은 다른 라벨의 몫일 수 있다. */
+    fun isValuelessStoreInfo(text: String) =
+        !isLabel(text) && storeInfoWord.containsMatchIn(normalized(text)) && normalized(text).none { it.isDigit() }
+
+    private val storeInfoWord = Regex("$STORE_NUMBER|(?:レジ|登録|端末|POS)\\s*番号|레지", RegexOption.IGNORE_CASE)
 
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
@@ -579,7 +596,9 @@ internal object SensitiveText {
             (masks >= 4 && m.value.count { it in '0'..'9' } >= 2) || (masks >= 2 && cardTail.containsMatchIn(m.value))
         }
 
-    fun isLabel(text: String) = prepared(text).let { label.containsMatchIn(it) || phone.containsMatchIn(it) } || hasWeakInlineValue(text)
+    fun isLabel(text: String) =
+        !isStoreNumberBox(text) &&
+            (prepared(text).let { label.containsMatchIn(it) || phone.containsMatchIn(it) } || hasWeakInlineValue(text))
 
     private fun isStoreLine(text: String) = storeLine.containsMatchIn(prepared(text)) && !isLabel(text)
 
@@ -772,9 +791,13 @@ internal object MaskSelector {
                             (SensitiveText.isLabel(o.line.text) || SensitiveText.isWeakStandaloneLabel(o.line.text)) &&
                             !SensitiveText.isStatusWord(o.line.text)
                     }.map { it.uRange(theta) }
-            // 다른 필드명(수량·결제 금액 등)도 값의 소유자다. 그 필드의 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
+            // 다른 필드명(수량·결제 금액 등)과 값 없는 가게 정보 번호(端末 番号)도 값의 소유자다. 그 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
             val fields =
-                geometry.filter { o -> o !== g && sameRow(g, o, theta) && SensitiveText.isFieldName(o.line.text) }.map { it.uRange(theta) }
+                geometry
+                    .filter { o ->
+                        o !== g && sameRow(g, o, theta) &&
+                            o.line.text.let { SensitiveText.isFieldName(it) || SensitiveText.isValuelessStoreInfo(it) }
+                    }.map { it.uRange(theta) }
 
             /** 값 중심보다 시작점이 앞서는 라벨·필드명 중 가장 가까운 것(없으면 null). 이 라벨이면 0, 다른 민감 라벨이면 1, 필드명이면 2. */
             fun owner(mid: Double): Int? {

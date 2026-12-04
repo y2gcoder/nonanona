@@ -66,8 +66,11 @@ struct SensitiveLines {
       // 같은 행의 다른 라벨은 이 라벨의 값이 닿는 범위의 경계다. 값은 시작점이 그 값의 중심보다 앞서는 라벨 중 가장 가까운 라벨의
       // 것이다(상자가 겹쳐도 같다). 가격·날짜 상자는 경계가 아니다(값 뒤 조각을 계속 묶고, 가격 자체는 묶지 않는다).
       let walls = row.filter { $0.text.hasLabel || $0.text.isWeakStandaloneLabel }
-      // 다른 필드명(수량·결제 금액 등)도 값의 소유자다. 그 필드의 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
-      let fields = row.filter { $0.text.isFieldName }
+      // 다른 필드명(수량·결제 금액 등)과 값 없는 가게 정보(端末 番号)도 값의 소유자다. 그 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
+      // 값이 든 가게 정보 상자(端末番号 0312) 뒤의 값은 이 라벨의 것일 수 있다.
+      let fields = row.filter {
+        $0.text.isFieldName || ($0.text.isStoreInfo && !$0.text.text.contains(where: \.isNumber))
+      }
       // 값 중심보다 시작점이 앞서는 라벨·필드명 중 가장 가까운 것: 이 라벨이면 0, 다른 민감 라벨이면 1, 필드명이면 2, 없으면 nil.
       func owner(_ candidate: Row) -> Int? {
         let mid = (candidate.left.x + candidate.right.x) / 2

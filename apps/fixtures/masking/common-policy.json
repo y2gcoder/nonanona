@@ -1844,6 +1844,227 @@
         {"text": "가상 이름", "box": [190, 600, 275, 620]}
       ],
       "expect": {"masked": {"nameOverStoreBox": [192, 603, 218, 617], "name": [190, 600, 275, 620]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "cardno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "CARDNO 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "authcode-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "AUTHCODE 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "apprno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "APPRNO 0A12B3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "memberno-glued",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "MEMBERNO A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "traditional-number-word",
+      "reviews": ["issue:88"],
+      "note": "붙여 쓴 영문 라벨·번체 號碼. Android는 처음부터 가렸고 iOS 라벨을 맞춰 두 앱이 같다.",
+      "lines": [
+        {"text": "號碼 A12345", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-label-then-approved-status-value",
+      "reviews": ["issue:88"],
+      "note": "#75 교차 8차 감소 반례. 승인 상태 낱말(APPROVED)은 라벨이 아니라 승인번호 값의 소유자를 바꾸지 않는다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "APPROVED", "box": [260, 600, 350, 620]},
+        {"text": "4938", "box": [360, 600, 410, 620]}
+      ],
+      "expect": {"masked": {"value": [362, 603, 408, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "standalone-number-word-slip-value",
+      "reviews": ["issue:88"],
+      "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",
+      "lines": [
+        {"text": "伝票番号", "box": [40, 600, 140, 620]},
+        {"text": "17830", "box": [200, 600, 260, 620]}
+      ],
+      "expect": {"masked": {"value": [202, 603, 258, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "card-sequence-two-digit-value-keeps-review",
+      "reviews": ["issue:88"],
+      "note": "#18 실제 영수증의 안내 소실 반례를 가상화했다. 단독 番号 뒤 두 자리 값은 짝의 근거가 아니어서(Android와 같다) 확인 안내가 남는다.",
+      "lines": [
+        {"text": "カードシーケンス番号 00", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "terminal-number-stays-visible",
+      "reviews": ["issue:88"],
+      "note": "정상 대조. 단말 번호는 가게 정보라 단독 番号 라벨에서 뺀다.",
+      "lines": [
+        {"text": "端末番号 0312", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [45, 603, 365, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-value-beyond-new-cardno-reach",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "새 라벨은 자기 거리 안의 값만 가진다. 닿지 않는 값은 기존 승인번호 라벨의 것으로 남아 가려지고, 값이 없는 새 라벨은 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "CARDNO", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [455, 600, 495, 620]}
+      ],
+      "expect": {"masked": {"value": [457, 603, 493, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approval-value-beyond-new-number-word-reach",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "새 라벨은 자기 거리 안의 값만 가진다. 닿지 않는 값은 기존 승인번호 라벨의 것으로 남아 가려지고, 값이 없는 새 라벨은 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "伝票番号", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [455, 600, 495, 620]}
+      ],
+      "expect": {"masked": {"value": [457, 603, 493, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "near-new-cardno-owns-value",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "반대 대조. 새 라벨이 닿는 값은 새 라벨의 것이고, 값을 잃은 승인번호 라벨은 확인을 안내한다(Android와 같다).",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [40, 600, 250, 620]},
+        {"text": "CARDNO", "box": [260, 600, 290, 620]},
+        {"text": "4938", "box": [300, 600, 340, 620]}
+      ],
+      "expect": {"masked": {"value": [302, 603, 338, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "card-sequence-three-digit-value-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "같은 상자의 뒤 라벨(番号)에 값이 있어도 앞 라벨(カード)의 짝 없는 안내는 남는다. Android는 줄 전체의 숫자로 짝을 정해 안내하지 않는다.",
+      "lines": [
+        {"text": "カードシーケンス番号 123", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "terminal-number-with-space-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "정상 대조. 가게 정보 낱말과 番号 사이의 공백(ASCII)도 가게 정보 제외를 유지한다. Android는 붙여 쓴 것만 뺀다.",
+      "lines": [
+        {"text": "端末 番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "registration-number-with-ideographic-space-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "정상 대조. 전각 공백도 같다.",
+      "lines": [
+        {"text": "登録　番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "number-word-after-store-value-is-label",
+      "reviews": ["issue:88", "review:codex-pr112-1"],
+      "note": "가게 정보 낱말 뒤에 다른 값이 끼면 番号는 독립 라벨이다.",
+      "lines": [
+        {"text": "端末 01 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "existing-labels-far-value-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "기존 라벨 둘의 값 소속과 안내는 새 라벨 규칙과 무관하게 그대로다. 오른쪽 라벨의 거리 밖 값도 기존처럼 가리고 승인번호 라벨의 확인을 안내한다.",
+      "lines": [
+        {"text": "승인번호 거래 정보 참고", "box": [20, 600, 270, 620]},
+        {"text": "회원번호 7281", "box": [275, 600, 345, 620]},
+        {"text": "739138", "box": [506, 600, 571, 620]}
+      ],
+      "expect": {"masked": {"value": [508, 603, 569, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "existing-labels-far-value-reversed-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "같은 배치를 OCR 배열 역순으로 준다.",
+      "lines": [
+        {"text": "739138", "box": [506, 600, 571, 620]},
+        {"text": "회원번호 7281", "box": [275, 600, 345, 620]},
+        {"text": "승인번호 거래 정보 참고", "box": [20, 600, 270, 620]}
+      ],
+      "expect": {"masked": {"value": [508, 603, 569, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approval-then-new-cardno-in-one-box-keeps-review",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "한 상자의 서로 다른 라벨. 카드번호 값은 가리고, 값이 없는 승인번호 라벨의 확인 안내는 남는다.",
+      "lines": [
+        {"text": "승인번호 CARDNO AB12", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "new-number-suffix-joins-existing-label",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "정상 대조. 공백으로 이은 번호 접미사(会員 番号)는 한 라벨이라 값 하나로 짝이 된다.",
+      "lines": [
+        {"text": "会員 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-beside-new-label-keeps-margin-off",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "새 라벨 줄의 가림 여백이 옆의 가게 번호 상자(공백 낀 端末 番号)에 닿아도 그 상자는 보존 상자로 되돌린다.",
+      "lines": [
+        {"text": "TELEPHONE 4402", "box": [40, 600, 200, 620]},
+        {"text": "端末 番号 0312", "box": [201, 600, 330, 620]}
+      ],
+      "expect": {"masked": {"value": [42, 603, 198, 617]}, "visible": {"store": [203, 603, 328, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "store-number-many-spaces-stays-visible",
+      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "note": "같은 상자에서 가게 정보 낱말과 番号 사이가 공백뿐이면 공백 수와 상관없이 가게 정보다.",
+      "lines": [
+        {"text": "POS      番号 0312", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {}, "visible": {"line": [42, 603, 298, 617]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "new-label-mixed-line-without-number-box-masks-line",
+      "reviews": ["issue:88", "review:codex-pr112-3"],
+      "note": "새 라벨 값과 금액이 한 상자로 읽혔는데 번호 글자 상자를 얻지 못하면(numberBox 없음) 기존 혼합 줄 규칙대로 줄 전체를 가리고 안내한다.",
+      "lines": [
+        {"text": "TELEPHONE 4402 ¥3,280", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
     }
   ]
 }

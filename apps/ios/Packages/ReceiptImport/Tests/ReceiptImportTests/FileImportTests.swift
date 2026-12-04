@@ -18,6 +18,11 @@ struct FileImportTests {
 
   private func pdf(_ name: String) -> IncomingFile { .pdf(Self.pdfs.appending(path: name)) }
 
+  /// 가져오기가 쪽을 그려 두는 임시 폴더에 남은 것.
+  private func leftovers(in store: ReceiptDraftStore) -> [String] {
+    (try? FileManager.default.contentsOfDirectory(atPath: store.root.appending(path: "incoming").path)) ?? []
+  }
+
   private func photo() throws -> IncomingFile {
     .photo(
       IncomingPhoto(
@@ -71,7 +76,8 @@ struct FileImportTests {
   }
 
   @Test func filesThatAreNeitherPhotoNorPDFAreReported() throws {
-    let outcome = try store().importFiles([try photo(), .unsupported, pdf("broken.pdf"), .unsupported], source: .share)
+    let outcome = try store().importFiles(
+      [try photo(), .skipped(.unsupported), pdf("broken.pdf"), .skipped(.unsupported)], source: .share)
     #expect(outcome.pageCount == 1)
     #expect(outcome.skippedNotice == "열 수 없는 PDF 1개는 담지 못했어요. 사진이나 PDF가 아닌 파일 2개는 담지 못했어요.")
   }
@@ -118,6 +124,116 @@ struct FileImportTests {
     let thirty = Self.pdfs.appending(path: "long-30.pdf")
     #expect(throws: ReceiptStorageError.writeFailed) { try store.importFiles([.pdf(thirty)], source: .share) }
     #expect(store.list().isEmpty)
+    #expect(leftovers(in: store).isEmpty, "그린 쪽은 실패해도 지운다")
+  }
+
+  /// 둘째 쪽 크기가 0인 PDF. 그 PDF만 열 수 없는 것으로 알리고 함께 받은 사진은 담는다(Android와 같다).
+  @Test func aPageThatCannotBeDrawnSkipsOnlyItsPDF() throws {
+    let document = try #require(PDFDocument(url: Self.pdfs.appending(path: "text-receipts.pdf")))
+    document.page(at: 1)?.setBounds(.zero, for: .mediaBox)
+    document.page(at: 1)?.setBounds(.zero, for: .cropBox)
+    let url = FileManager.default.temporaryDirectory.appending(path: "zero-page-\(UUID().uuidString).pdf")
+    #expect(document.write(to: url))
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = store()
+    let outcome = try store.importFiles([try photo(), .pdf(url)], source: .share)
+    #expect(outcome.skipped == [.unreadable])
+    #expect(outcome.drafts.map(\.photoFileNames.count) == [1])
+    #expect(outcome.skippedNotice == "열 수 없는 PDF 1개는 담지 못했어요.")
+    #expect(leftovers(in: store).isEmpty, "그리던 쪽은 남기지 않는다")
+  }
+
+  /// 날짜·가게·합계만 있는 쪽은 가릴 것이 없어 사본이 쪽 그림과 바이트까지 같다. 그래도 사진처럼 보낼 수 있다.
+  @Test func pageWithNothingToMaskCrossesTheDeviceBoundary() async throws {
+    let store = store()
+    let draft = try #require(try store.importFiles([pdf("text-receipts.pdf")], source: .share).drafts.first)
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: PlainRecognizer())
+    await processor.run()
+    for item in await processor.snapshot().items {
+      let proposal = try await processor.proposal(item.id)
+      #expect(proposal.suggestedMaskLineIDs.isEmpty)
+      try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+    }
+    let outbound = try await processor.outboundReceipts()
+    let pages = try store.photoURLs(of: draft).map { try Data(contentsOf: $0) }
+    #expect(outbound.map(\.artifactPNG) == pages)
+  }
+
+  /// 칠할 것이 있는데 사본이 원본과 같으면(가림이 구워지지 않음) 확인을 거절해 아무것도 내보내지 않는다.
+  /// 온통 검은 쪽은 검게 칠해도 바뀌지 않아 그 경우를 만든다.
+  @Test func maskThatLeavesThePageUnchangedIsRefused() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "black-\(UUID().uuidString).pdf")
+    var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+    let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+    context.beginPDFPage(nil)
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(box)
+    context.endPDFPage()
+    context.closePDF()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = store()
+    let draft = try #require(try store.importFiles([.pdf(url)], source: .share).drafts.first)
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: PlainRecognizer())
+    await processor.run()
+    let item = try #require(await processor.snapshot().items.first)
+    let proposal = try await processor.proposal(item.id)
+    await #expect(throws: BoundaryViolation.artifactEqualsOriginal) {
+      try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [PlainRecognizer.totalLine])
+    }
+    #expect(try await processor.outboundReceipts().isEmpty)
+  }
+
+  /// 공유 확장이 받은 첨부: 읽지 못한 PDF와 사진·PDF가 아닌 첨부는 알리고, 나머지는 복사본으로 넘긴다.
+  @MainActor
+  @Test func sharedAttachmentThatCannotBeReadSkipsOnlyItself() async throws {
+    let parent = FileManager.default.temporaryDirectory.appending(path: "shared-\(UUID().uuidString)")
+    let photo = NSItemProvider()
+    photo.registerFileRepresentation(for: .png) { completion in
+      completion(PDFResolutionTests.fixtures.appending(path: "receipts/receipt-r04.png"), false, nil)
+      return nil
+    }
+    let failing = NSItemProvider()
+    failing.registerFileRepresentation(for: .pdf) { completion in
+      completion(nil, false, CocoaError(.fileReadNoPermission))
+      return nil
+    }
+    let good = NSItemProvider()
+    good.registerFileRepresentation(for: .pdf) { completion in
+      completion(Self.pdfs.appending(path: "text-receipts.pdf"), false, nil)
+      return nil
+    }
+    let text = NSItemProvider(object: "메모" as NSString)
+    var copies: URL?
+    let kinds = try await TransientFolder.using(in: parent) { folder in
+      copies = folder
+      return try await SharedAttachments.files(from: [photo, failing, text, good], copyingInto: folder).map { file in
+        switch file {
+        case .photo(let photo):
+          guard case .file(let url) = photo.content else { return "photo-bytes" }
+          return url.deletingLastPathComponent() == folder ? "photo" : "photo-elsewhere"
+        case .pdf(let url): return url.deletingLastPathComponent() == folder ? "pdf" : "pdf-elsewhere"
+        case .skipped(let reason): return "\(reason)"
+        }
+      }
+    }
+    #expect(kinds == ["photo", "unreadable", "unsupported", "pdf"])
+    #expect(!FileManager.default.fileExists(atPath: try #require(copies).path), "돌아가기 전에 복사본을 지운다")
+  }
+
+  /// 확장이 끝나기 전에 멈춰 남은 복사본은 다음에 지운다. 지금 쓰는 다른 가져오기의 폴더는 둔다.
+  @Test func leftoversFromAStoppedRunAreRemovedNextTime() throws {
+    let parent = FileManager.default.temporaryDirectory.appending(path: "transient-\(UUID().uuidString)")
+    let stale = parent.appending(path: "stale")
+    let fresh = parent.appending(path: "fresh")
+    for folder in [stale, fresh] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    try Data("%PDF-1.7".utf8).write(to: stale.appending(path: "copy.pdf"))
+    try FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: stale.path)
+    struct Stop: Error {}
+    #expect(throws: Stop.self) { try TransientFolder.using(in: parent) { _ in throw Stop() } }
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+    #expect(remaining == ["fresh"])
   }
 
   @Test func rotatedPageRendersUpright() throws {
@@ -283,5 +399,20 @@ private final class FootprintSampler: @unchecked Sendable {
 
   private final class WeakBox: @unchecked Sendable {
     weak var value: FootprintSampler?
+  }
+}
+
+/// 가게·날짜·합계만 읽히는 쪽(카드 번호 같은 가릴 것이 없는 예약 확인서).
+private struct PlainRecognizer: ReceiptRecognizer {
+  static let totalLine = 2
+
+  func recognize(_ url: URL) throws -> OCRResult {
+    OCRResult(
+      pixelWidth: 1240, pixelHeight: 1754,
+      lines: [
+        OCRLine(id: 0, text: "ナノ食堂", x: 0.1, y: 0.1, width: 0.3, height: 0.02),
+        OCRLine(id: 1, text: "2026/11/03", x: 0.1, y: 0.15, width: 0.3, height: 0.02),
+        OCRLine(id: Self.totalLine, text: "合計 ¥1,200", x: 0.1, y: 0.2, width: 0.4, height: 0.02),
+      ])
   }
 }

@@ -18,8 +18,6 @@ public struct IncomingPhoto: Sendable {
   public enum Content: Sendable {
     case data(Data)
     case file(URL)
-    /// PDF의 한 쪽(0부터). 초안에 쓸 때 그 쪽만 그린다.
-    case pdfPage(PDFPages, Int)
   }
 
   public let fileExtension: String
@@ -96,8 +94,9 @@ public struct ReceiptDraftStore: Sendable {
         let target = staging.appending(path: name)
         switch photo.content {
         case .data(let data): try writeProtected(data, to: target)
-        case .file(let url): try fileManager.copyItem(at: url, to: target)
-        case .pdfPage(let pdf, let page): try writeProtected(pdf.png(page: page), to: target)
+        case .file(let url):
+          if let writeFault, writeFault(target) { throw ReceiptStorageError.writeFailed }
+          try fileManager.copyItem(at: url, to: target)
         }
         names.append(name)
       }

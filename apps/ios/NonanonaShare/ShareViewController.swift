@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 /// PDF는 여기서 쪽마다 사진으로 그려 담고 원본은 남기지 않는다. 로그인과 네트워크 없이 끝난다. 읽기(OCR)는 앱에서 한다.
 final class ShareViewController: UIViewController {
   private static let appGroup = "group.app.nonanona"
+  /// 받은 파일의 복사본을 담는 동안만 두는 곳. 담기가 끝나면 완료를 알리기 전에 지운다.
+  private static let copies = FileManager.default.temporaryDirectory.appending(
+    path: "shared", directoryHint: .isDirectory)
   private let status = UILabel()
   /// 담지 못한 파일을 알린 뒤에는 단추가 "닫기"가 된다.
   private var finished = false
@@ -23,6 +26,8 @@ final class ShareViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    // 지난번 확장이 담는 도중 끝나 남긴 복사본(PDF 원본일 수 있다)을 지운다.
+    TransientFolder.removeLeftovers(in: Self.copies)
     view.backgroundColor = .systemBackground
     let heading = UILabel()
     heading.text = "영수증 초안에 담기"
@@ -59,18 +64,9 @@ final class ShareViewController: UIViewController {
       .flatMap { $0.attachments ?? [] }
   }
 
-  private static func isPDF(_ provider: NSItemProvider) -> Bool {
-    !isPhoto(provider) && provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
-  }
-
-  /// 사진 표현이 있으면 사진으로 담는다(PDF 표현을 같이 주는 스크린샷 편집기 등). PDF만 있을 때 PDF로 담는다.
-  private static func isPhoto(_ provider: NSItemProvider) -> Bool {
-    provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
-  }
-
   private static func intro(_ providers: [NSItemProvider]) -> String {
-    let pdfs = providers.filter(isPDF).count
-    let photos = providers.filter(isPhoto).count
+    let pdfs = providers.filter(SharedAttachments.isPDF).count
+    let photos = providers.filter(SharedAttachments.isPhoto).count
     guard pdfs > 0 else { return "사진 \(photos)장을 이 기기의 초안에 저장해요. 로그인하지 않아도 돼요." }
     let what = photos > 0 ? "사진 \(photos)장과 PDF \(pdfs)개" : "PDF \(pdfs)개"
     return "\(what)를 이 기기의 초안에 저장해요. PDF는 쪽마다 사진 한 장이 돼요. 로그인하지 않아도 돼요."
@@ -82,42 +78,22 @@ final class ShareViewController: UIViewController {
     save.isEnabled = false
     status.text = "초안에 담는 중…"
     Task {
-      var copies: [URL] = []
-      defer { for copy in copies { try? FileManager.default.removeItem(at: copy) } }
       do {
-        // 사진도 파일로 복사해 넘긴다. 30장을 바이트로 들고 있으면 공유 확장의 메모리 한도를 넘을 수 있다.
-        var files: [IncomingFile] = []
-        for provider in providers {
-          guard Self.isPhoto(provider) || Self.isPDF(provider) else {
-            files.append(.unsupported)
-            continue
-          }
-          let photo = Self.isPhoto(provider)
-          let type = photo ? provider.registeredContentTypes.first { $0.conforms(to: .image) } ?? .image : .pdf
-          let copy = try await Self.copy(provider, as: type)
-          copies.append(copy)
-          files.append(
-            photo
-              ? .photo(IncomingPhoto(fileExtension: type.preferredFilenameExtension ?? "img", content: .file(copy)))
-              : .pdf(copy))
-        }
         let store = try ReceiptDraftStore.inAppGroup(Self.appGroup)
-        // 쪽을 그리는 동안 화면이 멈추지 않게 주 스레드 밖에서 담는다.
-        let outcome = try await Task.detached { try store.importFiles(files, source: .share) }.value
+        // 복사본은 이 안에서만 있고, 완료를 알리기 전에 지워진다.
+        let outcome = try await TransientFolder.using(in: Self.copies) { folder in
+          let files = try await SharedAttachments.files(from: providers, copyingInto: folder)
+          // 쪽을 그리는 동안 화면이 멈추지 않게 주 스레드 밖에서 담는다.
+          return try await Task.detached { try store.importFiles(files, source: .share) }.value
+        }
         guard let notice = outcome.skippedNotice else {
           extensionContext?.completeRequest(returningItems: nil)
           return
         }
         let saved = outcome.pageCount > 0 ? "사진 \(outcome.pageCount)장을 초안에 담았어요. " : ""
-        status.text = saved + notice
-        finished = true
-        save.configuration?.title = "닫기"
-        save.isEnabled = true
+        finish(saved + notice)
       } catch ReceiptDraftError.photoCount {
-        status.text = "사진은 한 번에 \(ReceiptDraftStore.maxImportPages)장까지 담을 수 있어요."
-        finished = true
-        save.configuration?.title = "닫기"
-        save.isEnabled = true
+        finish("사진은 한 번에 \(ReceiptDraftStore.maxImportPages)장까지 담을 수 있어요.")
       } catch {
         status.text = "초안에 담지 못했어요. 다시 시도해 주세요."
         save.isEnabled = true
@@ -125,20 +101,11 @@ final class ShareViewController: UIViewController {
     }
   }
 
-  /// 확장의 임시 폴더로 복사한다(시스템이 준 파일은 콜백이 끝나면 사라진다). 초안에 담은 뒤 지운다.
-  private static func copy(_ provider: NSItemProvider, as type: UTType) async throws -> URL {
-    try await withCheckedThrowingContinuation { continuation in
-      _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
-        guard let url else { return continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
-        let copy = FileManager.default.temporaryDirectory.appending(
-          path: UUID().uuidString + "." + (type.preferredFilenameExtension ?? "data"))
-        do {
-          try FileManager.default.copyItem(at: url, to: copy)
-          continuation.resume(returning: copy)
-        } catch {
-          continuation.resume(throwing: error)
-        }
-      }
-    }
+  /// 담지 못한 것을 알리고 단추를 "닫기"로 바꾼다.
+  private func finish(_ message: String) {
+    status.text = message
+    finished = true
+    save.configuration?.title = "닫기"
+    save.isEnabled = true
   }
 }

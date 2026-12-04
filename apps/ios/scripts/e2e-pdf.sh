@@ -97,6 +97,14 @@ sys.exit(1 if hits or not files else 0)
 PY
 }
 
+# 공유 확장은 받은 파일의 복사본(PDF 원본 포함)을 완료를 알리기 전에 지운다.
+check_no_share_copies() {
+  local left
+  left="$(find "${LOCAL%%/Containers/*}/Containers/Data/PluginKitPlugin" -path "*/tmp/shared/*" -type f 2> /dev/null | wc -l | tr -d ' ')"
+  log "share extension copies left: $left"
+  [[ $left == 0 ]]
+}
+
 draft_sizes() {  # 초안별 사진 수(작은 것부터). 한 번에 만든 초안은 만든 시각(초 단위)이 같을 수 있어 순서로 비교하지 않는다.
   python3 -I -c '
 import json, pathlib, sys
@@ -119,6 +127,7 @@ log "share notice: $(attachment testP1_ShareMixedFromFiles share-notice)"
 log "share extension peak footprint (mixed 12): $(cat "$WORK/share-peak" 2> /dev/null || echo "?") MB"
 expect_sizes "2 10"
 check_no_pdf_traces
+check_no_share_copies
 
 run_test testP2_PagesAreReadAndConfirmedLikePhotos
 python3 -I - "$DRAFTS" <<'PY' | tee "$OUT/ios-pdf-artifacts.json" | tee -a "$OUT/ios-e2e-pdf.log"
@@ -153,6 +162,7 @@ run_test testP3_SharePhotosOnlyOverTen
 stop_sampler
 log "share extension peak footprint (photos 14): $(cat "$WORK/share-photos-peak" 2> /dev/null || echo "?") MB"
 expect_sizes "2 4 10 10"
+check_no_share_copies
 
 sample_footprint Nonanona "$WORK/app-peak" &
 SAMPLER=$!

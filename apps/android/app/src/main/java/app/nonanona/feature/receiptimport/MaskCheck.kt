@@ -371,7 +371,7 @@ internal object SensitiveText {
 
     /**
      * 라벨(정규화한 글자에 대소문자 무시). 일본어·한국어·영문·번체. `番号`는 OCR이 앞 글자를 놓쳐도(承認番号 → 番号) 라벨로 두되,
-     * 가게 정보 번호([storeNumber])는 라벨을 찾기 전에 지운다.
+     * 가게 정보(レジ·登録·端末·POS 번호)는 뺀다. 공백 낀 가게 번호는 상자 전체가 가게 번호일 때만 뺀다([isStoreNumberBox]).
      */
     private val label =
         Regex(
@@ -384,7 +384,7 @@ internal object SensitiveText {
                 "会員",
                 "會員",
                 "承認",
-                "番号",
+                "(?<!レジ|登録|端末|POS)番号",
                 "號碼",
                 "予約\\s*(?:番号|ID|コード|No)",
                 "${NL}RESERVATION",
@@ -408,12 +408,11 @@ internal object SensitiveText {
      * - 줄이 그 낱말로 끝나면(`승인`, `결제 카드`) 값이 따로 읽힌 독립 라벨이다. [MaskSelector]가 강한 라벨처럼 같은 행·다음 행에서
      *   값을 찾고, 못 찾으면 확인을 안내한다.
      * - 문구 속 낱말(`예약 확정`, `가상카드 일시불`, `예약 2명`)은 라벨이 아니다.
+     * 사업자(등록)·등록·가맹점 번호는 가게 정보라 띄어쓰기와 상관없이 뺀다.
      */
     private const val WEAK = "카드|승인|회원|예약|번호"
-
-    /** 가게 정보 번호(사업자·등록·가맹점 번호, レジ·登録·端末·POS 番号). 사이 공백 수와 상관없다(iOS와 같다). 라벨에서 빼고 가림 여백에서 되돌린다. */
-    private const val STORE_NUMBER = "(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호|(?:レジ|登録|端末|POS)\\s*番号"
-    private val storeNumber = Regex(STORE_NUMBER, RegexOption.IGNORE_CASE)
+    private const val STORE_NUMBER = "(?:사업자\\s*(?:등록\\s*)?|등록\\s*|가맹점\\s*)번호"
+    private val storeNumber = Regex(STORE_NUMBER)
     private val weakValue =
         Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*(?:번호\\s*[:：.#\\-]?\\s*)?([A-Z0-9*●•#×][A-Z0-9*●•#×\\-‐–−|_]*)", RegexOption.IGNORE_CASE)
     private val weakEnding = Regex("(?:$WEAK)\\s*[:：.#\\-]?\\s*$")
@@ -463,21 +462,27 @@ internal object SensitiveText {
     fun isFieldName(text: String) = normalized(text).let { t -> fieldName.containsMatchIn(t) && t.none { it.isDigit() } } && !isLabel(text)
 
     /** 가게 정보 상자(주소·레지·단말·등록·사업자·가맹점 번호). 가림 띠가 넘어가지 않는다. */
-    fun isStoreBox(text: String) = isStoreInfo(text) || (!isLabel(text) && storeLine.containsMatchIn(prepared(text)))
-
-    /** 가게 정보 번호나 레지 상자(iOS `isStoreInfo`). */
-    fun isStoreInfo(text: String) = !isLabel(text) && storeInfoBox.containsMatchIn(normalized(text))
-
-    /** 값이 없는 가게 정보 상자(`端末 番号`). 같은 행 뒤 값의 소유자다. 값이 든 상자 뒤의 값은 다른 라벨의 몫일 수 있다. */
-    fun isValuelessStoreInfo(text: String) = isStoreInfo(text) && normalized(text).none { it.isDigit() }
-
-    private val storeInfoBox = Regex("$STORE_NUMBER|레지", RegexOption.IGNORE_CASE)
+    fun isStoreBox(text: String) =
+        isStoreNumberBox(text) || (
+            !isLabel(text) && (
+                storeLine.containsMatchIn(prepared(text)) || storeNumber.containsMatchIn(normalized(text)) ||
+                    Regex("登録番号|레지").containsMatchIn(normalized(text))
+            )
+        )
 
     /**
-     * 일본어 가게 정보 번호와 바로 뒤 값(`端末 番号 0312`). 같은 상자의 다른 번호 형식은 이 범위를 뺀 나머지로 본다. 값은 공백이나
-     * 줄 끝으로 닫힌 숫자 4자리 이하만 보존한다(시험 자료의 가게 번호는 2~4자리다). 붙어 읽힌 카드 표기(`0312XXXX-…`)는 남겨 검사한다.
+     * 상자 전체가 일본어 가게 번호 하나다: 라벨(レジ·登録·端末·POS 番号, 사이 공백 수 제한 없음)과 공백 뒤 숫자 4자리 이하(시험 자료의
+     * 가게 번호는 2~4자리다), 또는 값 없는 라벨. 다른 글자가 하나라도 있으면 아니다. 그런 상자는 가게 번호를 따로 빼지 않고 예전 규칙대로 본다.
      */
-    private val storeField = Regex("(?:レジ|登録|端末|POS)\\s*番号(?:[\\s:：.#\\-]*\\d{1,4}(?=\\s|$))?", RegexOption.IGNORE_CASE)
+    fun isStoreNumberBox(text: String) = storeNumberBox.matches(normalized(text).trim())
+
+    private val storeNumberBox = Regex("(?:レジ|登録|端末|POS)\\s*番号(?:\\s+\\d{1,4})?", RegexOption.IGNORE_CASE)
+
+    /** 값이 없는 가게 정보 상자(`端末 番号`, iOS `isStoreInfo`). 같은 행 뒤 값의 소유자다. 값이 든 상자 뒤의 값은 다른 라벨의 몫일 수 있다. */
+    fun isValuelessStoreInfo(text: String) =
+        !isLabel(text) && storeInfoWord.containsMatchIn(normalized(text)) && normalized(text).none { it.isDigit() }
+
+    private val storeInfoWord = Regex("$STORE_NUMBER|(?:レジ|登録|端末|POS)\\s*番号|레지", RegexOption.IGNORE_CASE)
 
     /** "번호 4938"처럼 약한 라벨 뒤에 따로 읽힌 "번호…" 조각. */
     fun startsWithNumberWord(text: String) = normalized(text).trimStart().startsWith("번호")
@@ -592,7 +597,8 @@ internal object SensitiveText {
         }
 
     fun isLabel(text: String) =
-        prepared(text).let { label.containsMatchIn(withoutStoreNumbers(it)) || phone.containsMatchIn(it) } || hasWeakInlineValue(text)
+        !isStoreNumberBox(text) &&
+            (prepared(text).let { label.containsMatchIn(it) || phone.containsMatchIn(it) } || hasWeakInlineValue(text))
 
     private fun isStoreLine(text: String) = storeLine.containsMatchIn(prepared(text)) && !isLabel(text)
 
@@ -616,12 +622,11 @@ internal object SensitiveText {
 
     /**
      * 라벨 없이도 민감한 형식: 카드 표기, 별표 3개 이상, 가격·날짜 조각을 뺀 6자리 이상 번호(품목 코드 제외).
-     * 가게 정보 줄(주소·레지·단말, 민감 라벨 없음)은 제외한다. 가게 정보 번호와 그 값은 빼고 같은 상자의 나머지를 본다.
+     * 가게 정보 줄(주소·레지·단말, 민감 라벨 없음)은 제외한다.
      */
     fun isNumberFormat(text: String): Boolean {
-        val rest = storeField.replace(prepared(text), " ")
-        if (isStoreLine(rest)) return false
-        return isCardNotation(rest) || stars(rest) >= 3 || (longestDigits(rest) >= 6 && !isItemCode(rest))
+        if (isStoreLine(text)) return false
+        return isCardNotation(text) || stars(text) >= 3 || (longestDigits(text) >= 6 && !isItemCode(text))
     }
 
     /** 라벨 없는 예약 코드(RSV-12345, A-12345). 가격이 있는 줄·행은 고르는 쪽([MaskSelector])에서 뺀다. */

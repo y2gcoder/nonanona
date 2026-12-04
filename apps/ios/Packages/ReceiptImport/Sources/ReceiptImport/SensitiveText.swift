@@ -27,9 +27,13 @@ struct SensitiveText {
   /// - 문구 속 낱말(`예약 확정`, `가상카드 일시불`, `예약 2명`)은 라벨이 아니다.
   /// 사업자(등록)·등록·가맹점 번호는 가게 정보라 띄어쓰기와 상관없이 뺀다.
   private static let weakLabels = expression(#"카드|승인|회원|예약|번호"#)
-  /// 가게 정보 번호(사업자·등록·가맹점 번호, レジ·登録·端末·POS 番号). 사이 공백 수와 상관없다. 라벨에서 빼고 가림 여백에서 되돌린다.
+  /// 가게 정보 번호(사업자·등록·가맹점 번호, レジ·登録·端末·POS 番号). 라벨에서 빼고 가림 여백에서 되돌린다(Android와 같다).
+  /// 한국어 번호와 붙여 쓴 일본어 번호(`端末番号`)는 어디서나 뺀다. 공백 낀 일본어 번호(`端末 番号`)는 상자 전체가 그 번호와 공백 뒤
+  /// 숫자 4자리 이하(시험 자료의 가게 번호는 2~4자리다)일 때만 뺀다. 다른 글자가 섞인 상자(`端末 番号 0312 VISA 4938`)의 番号는 라벨이다.
   private static let storeNumberPattern = #"(?:사업자\s*(?:등록\s*)?|등록\s*|가맹점\s*)번호|(?:レジ|登録|端末|POS)\s*番号"#
-  private static let storeNumber = expression(storeNumberPattern)
+  private static let storeNumber = expression(#"(?:사업자\s*(?:등록\s*)?|등록\s*|가맹점\s*)번호|(?:レジ|登録|端末|POS)番号"#)
+  private static let spacedStoreNumber = expression(#"(?:レジ|登録|端末|POS)\s*番号"#)
+  private static let storeNumberBox = expression(#"^\s*(?:レジ|登録|端末|POS)\s*番号(?:\s+\d{1,4})?\s*$"#)
   private static let weakEnding = expression(#"^\s*[:：.#\-]?\s*$"#)
   private static let weakValue = expression(
     #"^\s*[:：.#\-]?\s*(?:번호\s*[:：.#\-]?\s*)?([A-Z0-9*●•#×][A-Z0-9*●•#×\-‐–−|_]*)"#)
@@ -89,7 +93,9 @@ struct SensitiveText {
     let strongLabels = Self.labels.matches(in: normalized, range: range).map(\.range)
     let amounts = Self.amounts.matches(in: normalized, range: range)
     let boundaries = (Self.dates.matches(in: normalized, range: range) + amounts).map(\.range)
-    let stores = Self.storeNumber.matches(in: normalized, range: range).map(\.range)
+    let wholeStoreBox = Self.storeNumberBox.firstMatch(in: normalized, range: range) != nil
+    let storePattern = wholeStoreBox ? Self.spacedStoreNumber : Self.storeNumber
+    let stores = storePattern.matches(in: normalized, range: range).map(\.range)
     let weakWords = Self.weakLabels.matches(in: normalized, range: range).map(\.range).filter { weak in
       !(strongLabels + stores).contains { NSIntersectionRange($0, weak).length > 0 }
     }

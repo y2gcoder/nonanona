@@ -370,9 +370,11 @@ object ProposalBuilder {
      * 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨 자리에서 다시 본다. 콜론 없이 값 바로
      * 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은
      * 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말 라벨([wordLabel], `MEMBER`)은 콜론 배정, 줄 끝이나 `｜`로 앞뒤가 닫힌
-     * 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`), 필드 처음이나 끝에 선 번호 표시 값(`Sample Member #12345678`,
-     * `MEMBER #12345678 ACTIVE`)일 때만 값을 가진다. 번호 표시 뒤가 주소·층 표기(`#2F`, `#221B`)이거나 상호 낱말이 이어지면
-     * (`Sample Member #221B Market Street`) 상호다. `Sample Member 12345678`과 `Sample Member Cafe5-Phone 2nd Street`의 수도 상호 낱말이다.
+     * 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`), 번호 표시 값일 때만 값을 가진다. 필드 처음에 선 라벨의 번호 표시 값은 모양과
+     * 상관없이 번호다(`MEMBER #12345678AB ACTIVE`, `MEMBER #221B STATUS: ACTIVE`). 이름 안 라벨의 번호 표시 값은 필드 끝에 서고 주소·층 표기
+     * ([addressNumber], `#2F`, `#２F`, `#B1`, `#221B`)가 아닐 때만 번호다(`Sample Member #12345678`은 번호, `Sample Member #221B Market Street`는
+     * 상호). 전화 라벨 값도 주소·층 표기면 전화번호가 아니다(`Sample Cafe|Phone: 2F`). `Sample Member 12345678`과
+     * `Sample Member Cafe5-Phone 2nd Street`의 수도 상호 낱말이다.
      */
     private fun labelledValue(text: String) =
         freeLabel.findAll(text).any { label ->
@@ -383,14 +385,19 @@ object ProposalBuilder {
             val assigned = gap.any { it in ":：" }
             val starts = fieldStart.matches(text.substring(0, label.range.first))
             val ends = fieldEnd.matches(after)
-            val marked = numberMark.containsMatchIn(gap) && !addressNumber.matches(run.value) && (starts || ends)
+            val address = addressNumber.matches(run.value)
+            val marked = numberMark.containsMatchIn(gap) && (starts || (ends && !address))
             val owned = !branchAfter.containsMatchIn(after) && (!wordLabel.matches(label.value) || marked || (starts && ends))
-            digit.containsMatchIn(run.value) && (assigned || owned)
+            val fits = !(address && phoneWord.matches(label.value))
+            digit.containsMatchIn(run.value) && fits && (assigned || owned)
         }
 
     private val wordLabel = Regex("(?i)MEMBER")
+    private val phoneWord = Regex(PHONE_LABEL)
     private val numberMark = Regex("[#＃№]")
-    private val addressNumber = Regex("[0-9]+[A-Za-z]{1,2}")
+
+    /** 주소·층 표기: 숫자 앞뒤에 영문 한두 자가 붙은 값(`2F`, `２F`, `B1`, `221B`, `2nd`). */
+    private val addressNumber = Regex("[0-9０-９]+[A-Za-z]{1,2}|[A-Za-z]{1,2}[0-9０-９]+")
     private val fieldStart = Regex("(?:.*[|｜])?$WS*")
     private val fieldEnd = Regex("$WS*(?:[|｜].*)?")
 

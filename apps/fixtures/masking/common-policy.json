@@ -1967,6 +1967,43 @@
       "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "appro-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치). 잘린 APPRO도 승인 라벨이다.",
+      "lines": [
+        {"text": "APPRO CODE: Q3K9T", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "appro-code-mixed-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치).",
+      "lines": [
+        {"text": "APPRO CODE: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "appro-code-letter-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례. 숫자 없는 승인값은 짝의 근거가 아니어서 줄을 가리고 확인을 안내한다.",
+      "lines": [
+        {"text": "APPRO CODE: KFTQDG", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-status-then-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 재검토 감소 반례(카드 영수증 배치). 승인 상태 낱말은 라벨이 아니지만 값을 찾으면 그 값과 함께 가린다.",
+      "lines": [
+        {"text": "Resp: APPROVED", "box": [40, 600, 155, 620]},
+        {"text": "Code: A1B2C3", "box": [40, 623, 160, 643]}
+      ],
+      "expect": {"masked": {"status": [42, 603, 153, 617], "value": [42, 626, 158, 640]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "standalone-number-word-slip-value",
       "reviews": ["issue:88"],
       "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",

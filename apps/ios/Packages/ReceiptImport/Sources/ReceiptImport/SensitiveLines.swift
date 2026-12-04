@@ -59,8 +59,9 @@ struct SensitiveLines {
     // 다른 라벨의 칸 또는 거리 때문에 건너뛴 번호 조각. 끝까지 아무 라벨도 가리지 않으면 확인을 안내한다.
     var skipped: Set<Int> = []
     // 독립 약한 라벨(승인 | 4938, 승인 / 다음 행 4938)은 강한 라벨과 같이 값을 찾고, 못 찾으면 안내한다(ADR-0013).
-    for label in rows where label.text.hasLabel || label.text.isWeakStandaloneLabel {
-      selected.insert(label.line.id)
+    for label in rows where label.text.hasLabel || label.text.isWeakStandaloneLabel || label.text.isStatusWord {
+      let isStatus = label.text.isStatusWord
+      if !isStatus { selected.insert(label.line.id) }
       let neighbors = rows.filter { $0.line.id != label.line.id }
       let row = neighbors.filter { label.sameRow(as: $0) }
       // 같은 행의 다른 라벨은 이 라벨의 값이 닿는 범위의 경계다. 값은 시작점이 그 값의 중심보다 앞서는 라벨 중 가장 가까운 라벨의
@@ -162,9 +163,12 @@ struct SensitiveLines {
       // 결제 화면의 "라벨 ……… 값" 행처럼 같은 행의 먼 칸이 이미 강한 번호로 가려지면 짝이 있는 라벨이다(ADR-0013).
       // 다른 라벨 줄 안의 번호(승인번호 334522)는 그 라벨의 값이라 이 라벨의 짝이 아니다(Android와 같다).
       let strongOnRow = same.contains { $0.text.hasStrongNumber && !$0.text.hasLabel && $0.left.x >= label.right.x }
-      if !label.text.hasPayload && fragments.isEmpty && !foundDigit && !strongOnRow && !numberWordValue {
-        hasUnpairedLabel = true
+      let paired = label.text.hasPayload || !fragments.isEmpty || foundDigit || strongOnRow || numberWordValue
+      if isStatus {
+        if paired { selected.insert(label.line.id) }
+        continue
       }
+      if !paired { hasUnpairedLabel = true }
       // 보호 상자 뒤라도 라벨 오른쪽 가까이 남은 한 자리 숫자 조각은 확인을 안내한다(Android와 같다).
       let trailing = following.filter { candidate in
         owned(candidate) && candidate.left.x - label.right.x <= label.height * 12

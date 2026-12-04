@@ -360,6 +360,12 @@ internal object SensitiveText {
     private const val NR = "(?![A-Z])"
 
     /**
+     * 라벨 접두(AUTH·APPR·MEMBER)로 시작하지만 승인 상태·상호인 낱말(#111). 라벨이 아니라 [isStatusWord]다.
+     */
+    private const val STATUS_WORDS = "(?:APPROVED|MEMBERS|AUTHENTIC)"
+    private val statusWord = Regex("$NL$STATUS_WORDS$NR", RegexOption.IGNORE_CASE)
+
+    /**
      * 라벨(정규화한 글자에 대소문자 무시). 일본어·한국어·영문·번체. `番号`는 OCR이 앞 글자를 놓쳐도(承認番号 → 番号) 라벨로 두되,
      * 가게 정보(レジ·登録·端末·POS 번호)는 뺀다.
      */
@@ -380,9 +386,7 @@ internal object SensitiveText {
                 "${NL}RESERVATION",
                 "${NL}BOOKING",
                 "${NL}PIN$NR",
-                // 붙여 쓴 꼬리는 iOS와 같은 목록만 받는다. APPROVED·MEMBERS·AUTHENTIC 같은 낱말은 라벨이 아니다(#111).
-                // 구분자 없이 값이 붙어 읽힌 줄(AUTHNO0A12B3은 숫자 보정 뒤 AUTHN00A12B3, AUTHN0: 0A12B3)은 뒤에 숫자가 든 토큰이 이어지면 라벨이다.
-                "$NL(?:AUTH(?:ORI[SZ]ATION)?|APPR(?:OVAL)?|MEMBER(?:SHIP)?)(?:NO|CODE|CD|ID|NUM(?:BER)?)?(?:$NR|(?=[A-Z]*\\d))",
+                "$NL(?!$STATUS_WORDS$NR)(?:AUTH|APPR|MEMBER)",
                 // 한국어 라벨은 "번호"와 묶어 본다(iOS와 같다). 한국어 화면의 "예약 확정"·"가상카드 일시불" 같은 글자를 가리지 않는다(ADR-0013).
                 "카드\\s*번호",
                 "승인\\s*번호",
@@ -415,6 +419,12 @@ internal object SensitiveText {
             val value = m.groupValues[1]
             value.count { it in '0'..'9' } >= 2
         }
+
+    /**
+     * 승인 상태·상호 낱말 줄(`Resp: APPROVED`, `MEMBERS`, `AUTHENTIC CAFE`). [MaskSelector]가 라벨처럼 같은 행·다음 행 값을 찾아
+     * 함께 가리지만, 다른 라벨의 값 경계가 아니고 값을 못 찾으면 가리지도 안내하지도 않는다.
+     */
+    fun isStatusWord(text: String): Boolean = !isLabel(text) && statusWord.containsMatchIn(prepared(text))
 
     /** 값이 따로 읽힌 독립 약한 라벨(줄이 약한 라벨 낱말로 끝난다). 강한 라벨 줄은 아니다. */
     fun isWeakStandaloneLabel(text: String): Boolean =
@@ -716,8 +726,9 @@ internal object MaskSelector {
         for (g in geometry) {
             val text = g.line.text
             // 독립 약한 라벨(승인 | 4938, 승인 / 다음 행 4938)은 강한 라벨과 같이 값을 찾고, 못 찾으면 안내한다.
-            if (!SensitiveText.isLabel(text) && !SensitiveText.isWeakStandaloneLabel(text)) continue
-            chosen += g.line.id
+            val status = SensitiveText.isStatusWord(text)
+            if (!SensitiveText.isLabel(text) && !SensitiveText.isWeakStandaloneLabel(text) && !status) continue
+            if (!status) chosen += g.line.id
             val theta = directionOf(g, skew)
             val (top, bottom) = g.vRange(theta)
             val (left, right) = g.uRange(theta)
@@ -804,6 +815,10 @@ internal object MaskSelector {
                     chosen += o.line.id
                     paired = true
                 }
+            }
+            if (status) {
+                if (paired) chosen += g.line.id
+                continue
             }
             if (!paired) unpaired = true
             // 라벨 오른쪽 가까이(글자 높이 12배 안)의 한 자리 숫자 조각은 가림 띠가 덮는다. 그 사이에 띠가 멈추는 상자(가격·날짜·가게

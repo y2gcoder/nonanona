@@ -81,6 +81,13 @@ class ReceiptDraftStore(
         }
     }
 
+    /** 초안을 지운다. 먼저 숨긴 이름으로 바꿔, 지우는 도중 끝나도 반쯤 지운 초안이 목록에 보이지 않게 한다. */
+    fun delete(id: String) {
+        val folder = File(draftsDir, id)
+        val hidden = File(draftsDir, ".$id.deleted")
+        if (folder.renameTo(hidden)) hidden.deleteRecursively() else folder.deleteRecursively()
+    }
+
     /** 다 쓴 초안만 최신순으로 돌려준다. */
     fun list(): List<ReceiptDraft> =
         draftsDir

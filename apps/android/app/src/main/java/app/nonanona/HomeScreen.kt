@@ -52,6 +52,7 @@ fun HomeScreen(
     /** 넓은 창에서 목록 옆에 열린 초안. 그 행을 고른 상태로 그린다. */
     selectedDraftId: String?,
     onPickPhotos: () -> Unit,
+    onPickPdfs: () -> Unit,
     onOpenDraft: (String) -> Unit,
     onOpenInvite: () -> Unit,
     trips: List<TripSummary> = emptyList(),
@@ -66,6 +67,14 @@ fun HomeScreen(
                 buttonText = stringResource(R.string.pick_photos),
                 onClick = onPickPhotos,
                 buttonModifier = Modifier.testTag("pick_photos"),
+                leadingContent = {
+                    Button(
+                        text = stringResource(R.string.pick_pdfs),
+                        onClick = onPickPdfs,
+                        modifier = Modifier.fillMaxWidth().testTag("pick_pdfs"),
+                        variant = ButtonVariant.Secondary,
+                    )
+                },
             )
         },
         snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },

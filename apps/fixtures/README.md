@@ -14,3 +14,9 @@
   - `korean/proposal-fields.json`: 두 앱의 합계·통화·날짜 공통 예제(OCR 줄 → 금액·통화·날짜 또는 실패).
 - `check_artifact.py`: 기기에서 꺼낸 원본과 가림 사본을 정답과 비교한다(표준 라이브러리 PNG 디코더). `receipts/`와 `korean/`의 정답을 원본 바이트로 찾는다. 원본을 사본으로 넣으면 실패하는 것으로 검사기 자체를 확인했다.
 - `items/`: 품목별 나누기 자료([ADR-0010](../../docs/adr/0010-on-device-item-split.md)). `receipt-i01.png`(가상 居酒屋, 품목 5개·내세 합계 3,500엔·수량 표시 1줄)와 `receipt-i02.png`(가상 マート, 품목 3개·할인 -50·소계 648·세금 51·합계 699엔)는 `make_item_receipts.swift`(macOS CoreText, Hiragino Sans)로 만든 가상 영수증이다. 사진 앱 설명에 `SYNTHETIC-ITEMS-METADATA iNN` 표지가 있다. `examples.json`은 두 앱이 같이 읽는 공통 예제다: `extraction`(OCR 줄 → 품목·요약·표시), `real_ocr`(실제 OCR로 읽은 두 장의 정답), `allocation`(사람마다 원 몫·남은 원·문제, 기대값은 손으로 계산). `check_apple_translation.swift`는 macOS 호스트에서 Apple Translation 기기 번역을 앱과 같은 API로 확인한다.
+- `pdf/`: PDF 가져오기 자료(이슈 #73). `make_pdf_fixtures.swift`(macOS CoreGraphics·CoreText)가 만든 가상 PDF와 정답(`ground-truth.json`)이다. `swift apps/fixtures/pdf/make_pdf_fixtures.swift apps/fixtures`로 다시 만든다. 두 앱이 같이 쓴다.
+  - `scanned-receipts.pdf`: A4 4쪽. `receipts/`의 r01·r02와 `korean/`의 k02·k03 사진을 너비 80mm(약 228dpi)로 놓은 스캔형이다.
+  - `text-receipts.pdf`: A4 2쪽의 텍스트형. t01 숙소 예약 확인서(¥46,200), t02 한국어 카드 영수증(38,000원)이다. 글자는 저장소의 Pretendard(OFL) 부분집합으로 넣어 실제 텍스트 층이 있다.
+  - `long-30.pdf`: 30쪽(텍스트형 20쪽, 스캔형 10쪽). 메모리·처리 시간 측정용이다. `encrypted.pdf`는 사용자 암호가 걸린 1쪽, `broken.pdf`는 머리글만 맞고 열리지 않는 파일이다.
+  - 모든 쪽에 보이지 않는 글자 층(`SYNTHETIC-PDF-TEXT-LAYER`, 쪽 이름, 그 쪽의 민감 글자)이 있고, 문서 정보에는 `SYNTHETIC-PDF-METADATA` 표지가 있다. 두 표지는 기기 밖으로 나가는 바이트와 OCR 결과에 없어야 한다.
+  - 정답은 파일 이름 → 쪽 목록이다. 쪽마다 `ref`, `kind`(`scanned`·`text`), `date`, `total`, `currency`, `merchant`, `sensitive`·`protected`(각 `text`와 `box`)가 있다. 텍스트형은 `lines`도 있고, 스캔형은 `source`(원본 사진)가 있다. `box`는 페이지 비율 `[왼, 위, 오른, 아래]`(원점 왼쪽 위)라서 렌더 해상도와 상관없이 가린 사본의 픽셀을 검사할 수 있다.

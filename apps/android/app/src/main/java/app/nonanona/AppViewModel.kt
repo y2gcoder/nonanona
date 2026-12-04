@@ -15,6 +15,7 @@ import app.nonanona.feature.receiptimport.AllowedReceiptFields
 import app.nonanona.feature.receiptimport.BoundaryViolation
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.FieldProblem
+import app.nonanona.feature.receiptimport.ImportOutcome
 import app.nonanona.feature.receiptimport.ItemAllocation
 import app.nonanona.feature.receiptimport.ItemAllocationResult
 import app.nonanona.feature.receiptimport.ItemAllocator
@@ -33,16 +34,17 @@ import app.nonanona.feature.receiptimport.ProcessingManifest
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
 import app.nonanona.feature.receiptimport.ReceiptDraft
-import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ResolvedReview
 import app.nonanona.feature.receiptimport.ReviewDraft
 import app.nonanona.feature.receiptimport.ReviewEdit
 import app.nonanona.feature.receiptimport.ReviewForm
+import app.nonanona.feature.receiptimport.SkippedFile
 import app.nonanona.feature.receiptimport.Validation
-import app.nonanona.feature.receiptimport.incomingPhoto
+import app.nonanona.feature.receiptimport.importFiles
+import app.nonanona.feature.receiptimport.incomingFile
 import app.nonanona.feature.receiptimport.nextToReview
-import app.nonanona.feature.receiptimport.sharedImageUris
+import app.nonanona.feature.receiptimport.sharedFileUris
 import app.nonanona.feature.settlement.ExpenseTarget
 import app.nonanona.feature.settlement.LedgerExpense
 import app.nonanona.feature.settlement.MemberId
@@ -206,8 +208,10 @@ data class SharedReceipt(
 }
 
 sealed interface Notice {
+    /** 담은 장수(PDF는 쪽마다 한 장)와 담지 못한 파일. */
     data class DraftSaved(
         val photoCount: Int,
+        val skipped: List<SkippedFile> = emptyList(),
     ) : Notice
 
     data object DraftFailed : Notice
@@ -415,32 +419,32 @@ class AppViewModel(
             InviteCode.fromLink(intent.dataString.orEmpty())?.let(::openInvite)
             return
         }
-        val uris = intent.sharedImageUris()
-        if (uris.isNotEmpty()) importPhotos(uris, DraftSource.Share)
+        val uris = intent.sharedFileUris()
+        if (uris.isNotEmpty()) importFiles(uris, DraftSource.Share)
     }
 
-    fun importPhotos(
+    /** 사진과 PDF를 초안에 담는다. PDF는 기기 안에서 쪽마다 사진 한 장으로 바꾼다. */
+    fun importFiles(
         uris: List<Uri>,
         source: DraftSource,
     ) {
         viewModelScope.launch {
             loading.join()
-            if (uris.size > ReceiptDraftStore.MAX_PHOTOS) {
-                mutableState.update { it.copy(notice = Notice.TooManyPhotos) }
+            val outcome =
+                io { graph.drafts.importFiles(source, uris.map { graph.contentResolver.incomingFile(it, graph.pdfScratch) }) }
+            val notice =
+                when (outcome) {
+                    is ImportOutcome.Saved -> Notice.DraftSaved(outcome.photoCount, outcome.skipped)
+                    ImportOutcome.TooManyPhotos -> Notice.TooManyPhotos
+                    ImportOutcome.StorageFailed -> Notice.DraftFailed
+                }
+            if (outcome !is ImportOutcome.Saved || outcome.drafts.isEmpty()) {
+                mutableState.update { it.copy(notice = notice) }
                 return@launch
             }
-            val saved =
-                runCatching {
-                    io { graph.drafts.create(source, uris.map(graph.contentResolver::incomingPhoto)) }
-                }
             val drafts =
                 draftProcessors.refresh { drafts ->
-                    mutableState.update {
-                        it.copy(
-                            drafts = drafts,
-                            notice = saved.fold({ draft -> Notice.DraftSaved(draft.photos.size) }, { Notice.DraftFailed }),
-                        )
-                    }
+                    mutableState.update { it.copy(drafts = drafts, notice = notice) }
                 }
             startProcessing(drafts)
             if (source == DraftSource.Share) showOnly(Route.Home)

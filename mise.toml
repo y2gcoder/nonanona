@@ -100,6 +100,16 @@ description = "접히는 기기 에뮬레이터 E2E(적응형 화면, 테스트 
 dir = "apps/android"
 run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_adaptive.py app/build/outputs/apk/debug/app-debug.apk"
 
+[tasks."android:e2e-pdf"]
+description = "에뮬레이터 E2E(PDF 가져오기, 테스트 구현체): 가상 PDF 4개 공유 → 쪽마다 사진 한 장·암호·깨진 PDF 알림 → ML Kit OCR 제안이 정답과 같은지 → 가린 사본 픽셀·표지 검사 → 앱 저장소에 PDF가 없는지 → 2쪽·30쪽 최대 메모리와 시간. 실행 중인 에뮬레이터 하나가 필요하다. 인자: [증거 폴더]"
+dir = "apps/android"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_pdf.py app/build/outputs/apk/debug/app-debug.apk"
+
+[tasks."android:pdf-check"]
+description = "에뮬레이터에서 실제 PdfRenderer·ML Kit으로 PDF 가져오기를 확인한다(암호·깨진 PDF, 쪽 PNG만 남는지). 인자: [--sweep 100,150,200] [증거 폴더]. --sweep은 해상도마다 OCR 제안을 정답·원본 사진과 비교한다"
+dir = "apps/android"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Pnonanona.backend=test && python3 -I scripts/pdf_check.py"
+
 [tasks."android:e2e-headings"]
 description = "홈·장부의 섹션 제목이 Android 접근성 트리에서 heading으로 노출되는지 에뮬레이터에서 확인한다"
 dir = "apps/android"

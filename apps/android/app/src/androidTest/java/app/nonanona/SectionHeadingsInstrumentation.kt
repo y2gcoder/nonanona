@@ -123,6 +123,7 @@ class SectionHeadingsInstrumentation : Instrumentation() {
                             snackbarHostState = null,
                             selectedDraftId = null,
                             onPickPhotos = {},
+                            onPickPdfs = {},
                             onOpenDraft = {},
                             onOpenInvite = {},
                         )

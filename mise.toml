@@ -155,6 +155,11 @@ description = "시뮬레이터 E2E(영수증 처리): 가상 영수증 10장 공
 dir = "apps/ios"
 run = "scripts/e2e-receipts.sh"
 
+[tasks."ios:e2e-pdf"]
+description = "시뮬레이터 E2E(PDF 가져오기, 테스트 구현체): 파일 앱에서 사진 6장 + 공통 가상 PDF(스캔형·텍스트형·암호·깨진) + 글 파일 공유 → 암호·깨진 PDF와 글 파일만 알리고 12장을 초안 [10, 2]로 담기 → 초안 폴더에 PDF·글자 층·문서 정보 흔적 없음 → 사진·쪽마다 OCR·개발용 확인으로 가린 사본 검사 → 사진만 14장 공유 → [10, 4] → 앱 안 PDF 고르기로 30쪽 → 초안 3개, 담기·읽기 시간과 앱·공유 확장 최대 메모리 기록. 인자: <시뮬레이터 UDID> [증거 폴더]"
+dir = "apps/ios"
+run = "scripts/e2e-pdf.sh"
+
 [tasks."ios:e2e-adaptive"]
 description = "시뮬레이터 E2E(적응형 화면, 테스트 구현체): 읽는 중 회전 → 같은 초안·처리 상태, 중복 OCR 없음 → 최종 확인 창이 회전 뒤에도 남고 한 번만 올림 → 큰 글자+가로. 가로가 regular 폭인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
 dir = "apps/ios"

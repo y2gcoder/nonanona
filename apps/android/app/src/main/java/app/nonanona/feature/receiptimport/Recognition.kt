@@ -204,8 +204,9 @@ object ProposalBuilder {
     }
 
     private fun sensitiveLine(text: String) =
-        labelledValue(storeNumber.replace(text, " ")) ||
-            pricedAssignment(text, text, danglingNumber).isNotEmpty() ||
+        storeNumber.replace(text, " ").let { fields ->
+            labelledValue(fields) || pricedAssignment(fields, fields, pricedLabel).isNotEmpty()
+        } ||
             standaloneLabel.matches(text) ||
             maskOnly.matches(text) ||
             numberShapes(text).isNotEmpty() ||
@@ -365,24 +366,25 @@ object ProposalBuilder {
     }
 
     /**
-     * 번호 라벨에 딸린 값([labelledRun], 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는 낱말(`MEMBER Cafe`)은 값이 아니다.
-     * 콜론 없이 값 바로 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된 값(`承認番号：4938号店`,
-     * `승인번호: 4938 지점: 2`)은 뒤 문구와 상관없이 번호다.
+     * 번호 라벨마다 그 자리에서 읽은 값([leadingRun], 합계와 같은 값 범위: `AB-4938`, `AB|4938`)이 숫자를 품은 것. 숫자 없는 낱말(`MEMBER Cafe`)은
+     * 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨 자리에서 다시 본다. 콜론 없이 값 바로
+     * 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은
+     * 뒤 문구와 상관없이 번호다.
      */
     private fun labelledValue(text: String) =
-        labelledRun.findAll(text).any { match ->
-            val label = match.groups[1]!!.range
-            val value = match.groups[2]!!.range
-            digit.containsMatchIn(match.groupValues[2]) &&
-                (
-                    text.substring(label.last + 1, value.first).any { it in ":：" } ||
-                        !branchAfter.containsMatchIn(text.substring(value.last + 1))
-                )
+        numberLabel.findAll(text).any { label ->
+            val rest = text.substring(label.range.last + 1)
+            val run = leadingRun.find(rest)?.groups?.get(1) ?: return@any false
+            digit.containsMatchIn(run.value) &&
+                (rest.substring(0, run.range.first).any { it in ":：" } || !branchAfter.containsMatchIn(rest.substring(run.range.last + 1)))
         }
 
+    /** 가게명에서 통화 표시 값이 직접 딸리는 완전한 번호 라벨(`承認番号 ¥4,938`, `승인번호: KRW4938`). 구분자(`/`, `(`) 뒤 독립 가격은 아니다. */
+    private val pricedLabel = Regex("(?:$ASSIGNED)$WS*[:：]?$WS*$")
+
     /**
-     * 같은 원문 [raw]에서 [label]에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 번호 라벨 뒤
-     * 값(`承認番号 ¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
+     * 같은 원문 [raw]에서 [label]에 바로 붙은 통화 표시 값. 합계는 콜론 배정(`承認番号：¥4,938`, `승인번호: KRW4938`)만, 가게명은 콜론 없는
+     * 완전한 번호 라벨 뒤 값([pricedLabel], `承認番号 ¥4,938`)도 본다. 통화 표시는 합계와 같은 접두 판정으로 찾는다.
      */
     private fun pricedAssignment(
         text: String,

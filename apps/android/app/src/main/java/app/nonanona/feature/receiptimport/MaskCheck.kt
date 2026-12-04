@@ -360,10 +360,14 @@ internal object SensitiveText {
     private const val NR = "(?![A-Z])"
 
     /**
-     * 라벨 접두(AUTH·APPR·MEMBER)로 시작하지만 승인 상태·상호인 낱말(#111). 라벨이 아니라 [isStatusWord]다.
+     * 라벨 접두(AUTH·APPR·MEMBER)로 시작하는 승인 상태·상호 낱말(#111). 라벨이지만 [MaskSelector]가 값 후보가 전혀 없을 때만 다르게
+     * 다룬다([isStatusWord]). 라벨 꼬리(`APPROVED CODE`, `APPROVED #`)가 이어지면 보통 라벨이다.
      */
-    private const val STATUS_WORDS = "(?:APPROVED|MEMBERS|AUTHENTIC)"
-    private val statusWord = Regex("$NL$STATUS_WORDS$NR", RegexOption.IGNORE_CASE)
+    private val statusWord =
+        Regex("$NL(APPROVED|MEMBERS|AUTHENTIC)$NR(?!\\s*[:：]?\\s*(?:(?:CODE|NO|NUM|ID|CD)$NR|#))", RegexOption.IGNORE_CASE)
+
+    /** 상호 낱말(상태 낱말 중 뒤 영문을 값 후보로 보지 않는 것). */
+    private val nameWord = Regex("MEMBERS|AUTHENTIC", RegexOption.IGNORE_CASE)
 
     /**
      * 라벨(정규화한 글자에 대소문자 무시). 일본어·한국어·영문·번체. `番号`는 OCR이 앞 글자를 놓쳐도(承認番号 → 番号) 라벨로 두되,
@@ -386,7 +390,7 @@ internal object SensitiveText {
                 "${NL}RESERVATION",
                 "${NL}BOOKING",
                 "${NL}PIN$NR",
-                "$NL(?!$STATUS_WORDS$NR)(?:AUTH|APPR|MEMBER)",
+                "$NL(?:AUTH|APPR|MEMBER)",
                 // 한국어 라벨은 "번호"와 묶어 본다(iOS와 같다). 한국어 화면의 "예약 확정"·"가상카드 일시불" 같은 글자를 가리지 않는다(ADR-0013).
                 "카드\\s*번호",
                 "승인\\s*번호",
@@ -421,10 +425,30 @@ internal object SensitiveText {
         }
 
     /**
-     * 승인 상태·상호 낱말 줄(`Resp: APPROVED`, `MEMBERS`, `AUTHENTIC CAFE`). [MaskSelector]가 라벨처럼 같은 행·다음 행 값을 찾아
-     * 함께 가리지만, 다른 라벨의 값 경계가 아니고 값을 못 찾으면 가리지도 안내하지도 않는다.
+     * 라벨이 승인 상태·상호 낱말뿐인 줄(`Resp: APPROVED`, `MEMBERS`, `AUTHENTIC CAFE`). 다른 라벨의 값 경계가 아니다. 값 후보가 전혀
+     * 없으면([hasStatusInlineCandidate]와 [MaskSelector]의 같은 행·다음 행 후보) 짝 없는 라벨 안내를 하지 않고, 상호 낱말이면 가리지도 않는다.
      */
-    fun isStatusWord(text: String): Boolean = !isLabel(text) && statusWord.containsMatchIn(prepared(text))
+    fun isStatusWord(text: String): Boolean {
+        val p = prepared(text)
+        val words = statusWord.findAll(p).map { it.range }.toList()
+        if (words.isEmpty() || phone.containsMatchIn(p) || hasWeakInlineValue(text)) return false
+        return label.findAll(p).all { m -> words.any { m.range.first >= it.first && m.range.last <= it.last } }
+    }
+
+    /** 상태 낱말 줄의 상호 낱말 여부(가림 대상이 아니다). */
+    fun isNameWord(text: String): Boolean = statusWord.find(prepared(text))?.let { nameWord.matches(it.groupValues[1]) } == true
+
+    /** 상태 낱말 뒤 같은 상자의 값 후보: 숫자·가림 기호, 상호 낱말이 아니면 영문도. 가격·날짜는 후보가 아니다. */
+    fun hasStatusInlineCandidate(text: String): Boolean {
+        val p = withoutPricesAndDates(text)
+        val m = statusWord.find(p) ?: return false
+        val rest = p.substring(m.range.last + 1)
+        val letters = !nameWord.matches(m.groupValues[1]) && rest.any { it in 'A'..'Z' || it in 'a'..'z' }
+        return letters || rest.any { it.isDigit() || it in MASKS }
+    }
+
+    /** 다시 읽기 대조에서 빼는 줄: 값 후보 없는 상호 낱말 줄(`AUTHENTIC CAFE`, 처음부터 가리지 않는다). */
+    fun isBareNameLine(text: String) = isStatusWord(text) && isNameWord(text) && !hasStatusInlineCandidate(text)
 
     /** 값이 따로 읽힌 독립 약한 라벨(줄이 약한 라벨 낱말로 끝난다). 강한 라벨 줄은 아니다. */
     fun isWeakStandaloneLabel(text: String): Boolean =
@@ -726,9 +750,10 @@ internal object MaskSelector {
         for (g in geometry) {
             val text = g.line.text
             // 독립 약한 라벨(승인 | 4938, 승인 / 다음 행 4938)은 강한 라벨과 같이 값을 찾고, 못 찾으면 안내한다.
+            if (!SensitiveText.isLabel(text) && !SensitiveText.isWeakStandaloneLabel(text)) continue
+            chosen += g.line.id
             val status = SensitiveText.isStatusWord(text)
-            if (!SensitiveText.isLabel(text) && !SensitiveText.isWeakStandaloneLabel(text) && !status) continue
-            if (!status) chosen += g.line.id
+            var candidate = status && SensitiveText.hasStatusInlineCandidate(text)
             val theta = directionOf(g, skew)
             val (top, bottom) = g.vRange(theta)
             val (left, right) = g.uRange(theta)
@@ -744,7 +769,8 @@ internal object MaskSelector {
                 geometry
                     .filter { o ->
                         o !== g && sameRow(g, o, theta) &&
-                            (SensitiveText.isLabel(o.line.text) || SensitiveText.isWeakStandaloneLabel(o.line.text))
+                            (SensitiveText.isLabel(o.line.text) || SensitiveText.isWeakStandaloneLabel(o.line.text)) &&
+                            !SensitiveText.isStatusWord(o.line.text)
                     }.map { it.uRange(theta) }
             // 다른 필드명(수량·결제 금액 등)도 값의 소유자다. 그 필드의 값은 이 라벨이 묶지 않고 안내도 하지 않는다.
             val fields =
@@ -779,6 +805,8 @@ internal object MaskSelector {
                     val owner = owner(mid)
                     val short = near && SensitiveText.isNumberFragment(other)
                     if (owner == 2) continue
+                    val valueLike = !SensitiveText.isProtectedBox(other) && !SensitiveText.isFieldName(other)
+                    if ((owner == null || owner == 0) && near && ol >= left && valueLike) candidate = true
                     if (owner == 1) {
                         if (short && !SensitiveText.isNumberFormat(other)) skipped += o.line.id
                         continue
@@ -810,14 +838,15 @@ internal object MaskSelector {
                 val ownedByRowLabel =
                     leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } }
                 if (ownedByRowLabel) continue
+                if (!SensitiveText.isProtectedBox(other)) candidate = true
                 val aligned = below.any { it.first === o }
                 if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {
                     chosen += o.line.id
                     paired = true
                 }
             }
-            if (status) {
-                if (paired) chosen += g.line.id
+            if (status && !paired && !candidate) {
+                if (SensitiveText.isNameWord(text) && !SensitiveText.isNumberFormat(text)) chosen -= g.line.id
                 continue
             }
             if (!paired) unpaired = true
@@ -875,7 +904,8 @@ internal object MaskSelector {
 }
 
 /** 가린 사본을 다시 읽은 결과에 민감 형식 문자열이 있는지(기기 안 재확인). */
-fun rereadFindsSensitive(reread: OcrResult): Boolean = reread.lines.any { SensitiveText.isSensitive(it.text) }
+fun rereadFindsSensitive(reread: OcrResult): Boolean =
+    reread.lines.any { SensitiveText.isSensitive(it.text) && !SensitiveText.isBareNameLine(it.text) }
 
 /**
  * 가린 사본 다시 읽기 판정(계약 7·11, 1차 선택 규칙과 독립). 하나라도 맞으면 안내한다.
@@ -899,7 +929,7 @@ fun rereadLeaks(
     // 1차 값과 그 줄의 모양(같은 행 판정용).
     val sources =
         first.ocr.lines
-            .filter { it.id in picked || SensitiveText.isSensitive(it.text) }
+            .filter { it.id in picked || (SensitiveText.isSensitive(it.text) && !SensitiveText.isBareNameLine(it.text)) }
             .map { LineGeometry.of(it, w, h) to SensitiveText.secretText(it.text) }
     val values = sources.map { it.second }.filter { it.length >= 4 }
     val grams = values.flatMap { it.windowed(4) }.toSet()

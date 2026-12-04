@@ -2004,6 +2004,61 @@
       "expect": {"masked": {"status": [42, 603, 153, 617], "value": [42, 626, 158, 640]}, "visible": {}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "approved-code-letter-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 상태 낱말 뒤에 라벨 꼬리(CODE)가 오면 라벨이다. 숫자 없는 값은 짝이 아니어서 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFTQDG", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-code-one-digit-value-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 숫자 하나인 승인값도 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFTQ7G", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-code-two-digit-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 대조군. 숫자 두 자리 승인값은 짝이다.",
+      "lines": [
+        {"text": "APPROVED CODE: KFT27G", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approved-status-then-letter-code-keeps-review",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 감소 반례. 다음 행에 값 후보(숫자 없는 승인값)가 있으면 상태 낱말도 main처럼 줄을 가리고 안내한다.",
+      "lines": [
+        {"text": "Resp: APPROVED", "box": [40, 600, 155, 620]},
+        {"text": "Code: KFTQDG", "box": [40, 623, 160, 643]}
+      ],
+      "expect": {"masked": {"status": [42, 603, 153, 617]}, "visible": {}, "needsReview": true, "reasons": ["unpairedLabel"]}
+    },
+    {
+      "id": "approved-status-code-and-total-in-one-box",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "PR #117 3차 검토 안내 소실 반례. 승인값과 합계가 한 상자에 섞이면 줄을 가리고 섞인 줄 안내를 한다.",
+      "lines": [
+        {"text": "Resp: APPROVED Code: A1B2C3 TOTAL $18.00", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
+    },
+    {
+      "id": "apprvl-code-value",
+      "reviews": ["issue:111", "pr:117"],
+      "note": "APPR로 시작하는 약어(APPRVL)도 승인 라벨이다(두 앱 같다).",
+      "lines": [
+        {"text": "APPRVL CODE: A1B2C3", "box": [40, 600, 370, 620]}
+      ],
+      "expect": {"masked": {"line": [45, 603, 365, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "standalone-number-word-slip-value",
       "reviews": ["issue:88"],
       "note": "단독 番号 라벨(Android와 같다). 같은 행의 값을 가린다.",

@@ -7,13 +7,16 @@ struct SensitiveText {
   )
   /// Android가 더 아는 라벨(#88). 기존 라벨·기존 값·가게 정보 번호와 겹치지 않을 때만 라벨이고(`AUTH AB12CARDNO`의 CARDNO는
   /// 기존 값의 일부다), 기존 라벨의 값 범위와 짝은 바꾸지 않는다. AUTH·APPR·MEMBER로 시작하는 영문 낱말은 Android처럼 라벨이다
-  /// (`APPRO CODE`, `APPROVALNO`, O를 0으로 읽은 `AUTHN0`). 승인 상태·상호 낱말(`statusWords`)은 라벨이 아니다(#111).
+  /// (`APPRO CODE`, `APPROVALNO`, O를 0으로 읽은 `AUTHN0`). 승인 상태·상호 낱말(`statusWord`)은 라벨 꼬리(`APPROVED CODE`)가
+  /// 이어질 때만 라벨이다(#111).
   private static let addedLabels = expression(
-    #"(?<![A-Z])(?:TELEPHONE|CARDNO|(?!"# + statusWords
-      + #"(?![A-Z]))(?:AUTH|APPR|MEMBER)(?:N0|[A-Z]*))(?![A-Z])|番号|號碼"#)
-  /// 라벨 접두로 시작하지만 승인 상태·상호인 낱말(Android와 같다).
-  private static let statusWords = "(?:APPROVED|MEMBERS|AUTHENTIC)"
-  private static let statusWord = expression(#"(?<![A-Z])"# + statusWords + #"(?![A-Z])"#)
+    #"(?<![A-Z])(?:TELEPHONE|CARDNO|(?!(?:APPROVED|MEMBERS|AUTHENTIC)(?![A-Z])(?!"# + labelTail
+      + #"))(?:AUTH|APPR|MEMBER)(?:N0|[A-Z]*))(?![A-Z])|番号|號碼"#)
+  private static let labelTail = #"\s*[:：]?\s*(?:(?:CODE|NO|NUM|ID|CD)(?![A-Z])|#)"#
+  /// 라벨 접두로 시작하는 승인 상태·상호 낱말(Android와 같다). 1번 묶음이 낱말이다.
+  private static let statusWord = expression(#"(?<![A-Z])(APPROVED|MEMBERS|AUTHENTIC)(?![A-Z])"#)
+  /// 상호 낱말(상태 낱말 중 뒤 영문을 값 후보로 보지 않는 것).
+  private static let nameWord = expression(#"^(?:MEMBERS|AUTHENTIC)$"#)
   /// "번호" 없이 읽힌 한국어 라벨 낱말(OCR이 "번호"를 빠뜨렸거나 따로 읽은 경우, ADR-0013, Android와 같다).
   /// - 바로 뒤에 번호 값(숫자 2자리 이상이 든 영문·숫자)이 붙으면 라벨이다(`승인 4938`, `승인 46`, `예약: AB12`).
   /// - 줄이 그 낱말로 끝나면(`승인`, `결제 카드`) 값이 따로 읽힌 독립 라벨이다. `SensitiveLines`가 강한 라벨처럼 같은 행·다음 행에서
@@ -53,9 +56,14 @@ struct SensitiveText {
   let text: String
   /// 값이 따로 읽힌 독립 약한 라벨(줄이 약한 라벨 낱말로 끝난다). 강한 라벨 줄은 아니다.
   let isWeakStandaloneLabel: Bool
-  /// 승인 상태·상호 낱말 줄(`Resp: APPROVED`, `MEMBERS`, `AUTHENTIC CAFE`, 추가 라벨을 볼 때만). `SensitiveLines`가 라벨처럼
-  /// 같은 행·다음 행 값을 찾아 함께 가리지만, 다른 라벨의 값 경계가 아니고 값을 못 찾으면 가리지도 안내하지도 않는다(Android와 같다).
+  /// 승인 상태·상호 낱말 줄(`Resp: APPROVED`, `MEMBERS`, `AUTHENTIC CAFE`, 추가 라벨을 볼 때만). `SensitiveLines`가 Android
+  /// main의 라벨처럼 같은 행·다음 행 값을 찾는다. 다른 라벨의 값 경계가 아니고, 값 후보가 전혀 없으면 짝 없는 라벨 안내를 하지 않으며
+  /// 상호 낱말이면 가리지도 않는다(Android와 같다).
   let isStatusWord: Bool
+  /// 상태 낱말이 상호 낱말(`MEMBERS`, `AUTHENTIC`)이다.
+  let isNameWord: Bool
+  /// 상태 낱말 뒤 같은 상자의 값 후보: 숫자·가림 기호, 상호 낱말이 아니면 영문도. 가격·날짜는 후보가 아니다.
+  let hasStatusInlineCandidate: Bool
   let labelRanges: [NSRange]
   let valueRanges: [NSRange]
   /// 라벨 뒤 값이 짝의 근거다. 기존 라벨은 그중 하나라도 값이 있으면 짝이다(main과 같다). 추가 라벨은 각자 Android `hasPayload`의
@@ -124,8 +132,20 @@ struct SensitiveText {
         let tail = units.substring(from: NSMaxRange(last))
         return Self.weakEnding.firstMatch(in: tail, range: NSRange(location: 0, length: tail.utf16.count)) != nil
       } == true
-    isStatusWord =
-      addedLabels && labelRanges.isEmpty && Self.statusWord.firstMatch(in: normalized, range: range) != nil
+    let status = Self.statusWord.firstMatch(in: normalized, range: range)
+    isStatusWord = addedLabels && labelRanges.isEmpty && status != nil
+    let word = status.map { units.substring(with: $0.range(at: 1)) } ?? ""
+    let name = Self.nameWord.firstMatch(in: word, range: NSRange(location: 0, length: word.utf16.count)) != nil
+    isNameWord = name
+    hasStatusInlineCandidate =
+      status.map { hit in
+        let rest = NSRange(location: NSMaxRange(hit.range), length: range.length - NSMaxRange(hit.range))
+        let cut = boundaries.reduce(units.substring(with: rest)) { text, boundary in
+          guard let part = Range(NSIntersectionRange(boundary, rest), in: normalized) else { return text }
+          return text.replacingOccurrences(of: normalized[part], with: " ")
+        }
+        return cut.contains { $0.isNumber || "*●•#×".contains($0) } || (!name && cut.contains { $0.isLetter })
+      } ?? false
     let item = Self.itemCode.firstMatch(in: normalized, range: range) != nil
     let businessField = item || Self.business.firstMatch(in: normalized, range: range) != nil
     let commercial = item || !amounts.isEmpty || Self.firstPassField.firstMatch(in: normalized, range: range) != nil

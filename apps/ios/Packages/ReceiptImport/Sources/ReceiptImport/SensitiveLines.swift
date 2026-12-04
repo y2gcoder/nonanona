@@ -61,7 +61,6 @@ struct SensitiveLines {
     // 독립 약한 라벨(승인 | 4938, 승인 / 다음 행 4938)은 강한 라벨과 같이 값을 찾고, 못 찾으면 안내한다(ADR-0013).
     for label in rows where label.text.hasLabel || label.text.isWeakStandaloneLabel || label.text.isStatusWord {
       let isStatus = label.text.isStatusWord
-      if !isStatus { selected.insert(label.line.id) }
       let neighbors = rows.filter { $0.line.id != label.line.id }
       let row = neighbors.filter { label.sameRow(as: $0) }
       // 같은 행의 다른 라벨은 이 라벨의 값이 닿는 범위의 경계다. 값은 시작점이 그 값의 중심보다 앞서는 라벨 중 가장 가까운 라벨의
@@ -164,10 +163,20 @@ struct SensitiveLines {
       // 다른 라벨 줄 안의 번호(승인번호 334522)는 그 라벨의 값이라 이 라벨의 짝이 아니다(Android와 같다).
       let strongOnRow = same.contains { $0.text.hasStrongNumber && !$0.text.hasLabel && $0.left.x >= label.right.x }
       let paired = label.text.hasPayload || !fragments.isEmpty || foundDigit || strongOnRow || numberWordValue
-      if isStatus {
-        if paired { selected.insert(label.line.id) }
+      if isStatus && !paired {
+        // 상태 낱말은 값 후보가 전혀 없을 때만 안내하지 않고, 상호 낱말이면 가리지도 않는다(Android와 같다).
+        let candidate =
+          label.text.hasStatusInlineCandidate
+          || same.contains {
+            label.isNear($0) && $0.left.x >= label.left.x && !$0.text.hasLabel && !$0.text.isProtected
+              && !$0.text.isFieldName
+          }
+          || continuation.contains { !$0.text.hasLabel && !$0.text.isProtected }
+        if candidate || !label.text.isNameWord { selected.insert(label.line.id) }
+        if candidate { hasUnpairedLabel = true }
         continue
       }
+      selected.insert(label.line.id)
       if !paired { hasUnpairedLabel = true }
       // 보호 상자 뒤라도 라벨 오른쪽 가까이 남은 한 자리 숫자 조각은 확인을 안내한다(Android와 같다).
       let trailing = following.filter { candidate in

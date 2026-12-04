@@ -518,9 +518,10 @@ enum ProposalBuilder {
   /// 낱말(`MEMBER Cafe`)은 값이 아니고, 그 낱말이 다음 라벨이면(`承認番号 AUTH 4938`, `Sample Member TEL 0312345678受付`) 그 라벨
   /// 자리에서 다시 본다. 콜론 없이 값 바로 뒤에 지점 표기가 붙은 수(`MEMBER 2号店`, `架空承認番号 2호점`)는 상호의 일부이고, 콜론으로
   /// 배정된 값(`承認番号：4938号店`, `승인번호: 4938 지점: 2`)은 뒤 문구와 상관없이 번호다. 이름이 번호 필드를 뜻하지 않는 낱말
-  /// 라벨(`wordLabel`, `MEMBER`)은 콜론 배정, 번호 표시(`MEMBER #12345678`), 줄 끝이나 `|`로 앞뒤가 닫힌 필드(`MEMBER AB-4938`,
-  /// `MEMBER 12345678 | STATUS: ACTIVE`)일 때만 값을 가진다. `Sample Member 12345678`과 `Sample Member Cafe5-Phone 2nd Street`의
-  /// 수는 상호 낱말이다.
+  /// 라벨(`wordLabel`, `MEMBER`)은 콜론 배정, 줄 끝이나 `｜`로 앞뒤가 닫힌 필드(`MEMBER AB-4938`, `MEMBER 12345678 | STATUS: ACTIVE`),
+  /// 필드 처음이나 끝에 선 번호 표시 값(`Sample Member #12345678`, `MEMBER #12345678 ACTIVE`)일 때만 값을 가진다. 번호 표시 뒤가
+  /// 주소·층 표기(`#2F`, `#221B`)이거나 상호 낱말이 이어지면(`Sample Member #221B Market Street`) 상호다. `Sample Member 12345678`과
+  /// `Sample Member Cafe5-Phone 2nd Street`의 수도 상호 낱말이다.
   private static func labelledValue(_ text: String) -> Bool {
     let units = text as NSString
     let labels =
@@ -536,40 +537,49 @@ enum ProposalBuilder {
       let gap = restUnits.substring(to: run.location)
       let after = restUnits.substring(from: NSMaxRange(run))
       let assigned = gap.contains(where: { ":：".contains($0) })
-      let closed = contains(fieldStart, units.substring(to: label.range.location)) && contains(fieldEnd, after)
-      let field = contains(numberMark, gap) || closed
-      let owned =
-        !contains(branchAfter, after) && (!contains(wordLabel, units.substring(with: label.range)) || field)
-      return contains(digit, restUnits.substring(with: run)) && (assigned || owned)
+      let value = restUnits.substring(with: run)
+      let starts = contains(fieldStart, units.substring(to: label.range.location))
+      let ends = contains(fieldEnd, after)
+      let marked = contains(numberMark, gap) && !contains(addressNumber, value) && (starts || ends)
+      let word = contains(wordLabel, units.substring(with: label.range))
+      let owned = !contains(branchAfter, after) && (!word || marked || (starts && ends))
+      return contains(digit, value) && (assigned || owned)
     }
   }
 
   static let wordLabel = "^(?i:MEMBER)$"
   static let numberMark = "[#＃№]"
+  static let addressNumber = "^[0-9]+[A-Za-z]{1,2}$"
   static let fieldStart = "^(?:.*[|｜])?\(whitespace)*$"
   static let fieldEnd = "^\(whitespace)*(?:[|｜].*)?$"
 
   /// 원문 토큰 밖에 선 번호 라벨. 글자·숫자 뒤에 값 구분자로 이어진 자리(`I-Phone`, `Cafe-Phone: 2F`)는 앞 낱말의 일부다(`fieldBreaks`).
   static let freeLabel = "(?<![\\p{L}\\p{N}][\\-‐–−|_])(?:\(numberLabel))"
 
-  /// 값 구분자 뒤 라벨이 자기 콜론으로 값을 배정하면서, 앞 토큰이 번호 라벨이거나(`承認番号|AUTH: 4938`, `Sample Member|TEL: …`) 전화
-  /// 라벨 값이 전화번호 모양이면(`I-Phone|TEL: 0312345678`) 그 구분자를 필드 경계(공백)로 바꾼다. 콜론만으로는 경계가
-  /// 아니다(`Sample I-Phone: 2F`).
+  /// 필드 경계를 `｜`로 정한다. 파이프 뒤에서 다음 필드가 명시적으로 시작하면(콜론 붙은 라벨 `|AUTH: 4938`, `|STATUS: ACTIVE`, 값으로
+  /// 닫힌 번호 필드 `|MEMBER 12345678｜`) 그 파이프는 값 구분자가 아니라 필드 구분자다. 공백·전각 파이프와 같은 구조로 본다. 값 안의
+  /// 파이프(`AB|4938`)는 그대로다. 하이픈·밑줄 뒤 라벨은 자기 콜론이 있고, 앞 토큰이 번호 라벨이거나(`承認番号-AUTH: 4938`) 전화 라벨
+  /// 값이 전화번호 모양일 때만 경계다. 콜론만으로는 경계가 아니다(`Sample I-Phone: 2F`).
+  static let pipeField = "\\|(?=\(whitespace)*\\p{L}(?:\\p{L}|\(whitespace))*[:：])"
+  static let pipeNumberField = "\\|(?=\(whitespace)*(?:\(numberLabel))\(numberGap)\(numberRun)\(whitespace)*(?:$|｜))"
   static let joinedLabel = "(?<=[\\p{L}\\p{N}])[\\-‐–−|_](?=(?:\(numberLabel))\(whitespace)*[:：])"
   static let labelBefore = "(?:\(numberLabel))\(whitespace)*$"
   static let phoneField =
     "^(?:\(phoneLabel))\(whitespace)*[:：]\(whitespace)*(?:\(phone)|(?<![0-9])0[0-9]{9,10}(?![0-9]))"
 
   private static func fieldBreaks(_ text: String) -> String {
-    let result = NSMutableString(string: text)
+    let piped = [pipeField, pipeNumberField].reduce(text) { line, pattern in
+      line.replacingOccurrences(of: pattern, with: "｜", options: .regularExpression)
+    }
+    let result = NSMutableString(string: piped)
     let joiners =
       (try? NSRegularExpression(pattern: joinedLabel))?
-      .matches(in: text, range: NSRange(location: 0, length: result.length)) ?? []
-    let units = text as NSString
+      .matches(in: piped, range: NSRange(location: 0, length: result.length)) ?? []
+    let units = piped as NSString
     for joiner in joiners {
       let at = joiner.range.location
       if contains(labelBefore, units.substring(to: at)) || contains(phoneField, units.substring(from: at + 1)) {
-        result.replaceCharacters(in: joiner.range, with: " ")
+        result.replaceCharacters(in: joiner.range, with: "｜")
       }
     }
     return result as String
@@ -581,14 +591,15 @@ enum ProposalBuilder {
   static let pricedLabel =
     "(?:(?:\(assignedName))\(whitespace)*[:：]?|\(freeLabel)\(whitespace)*[:：])\(whitespace)*$"
 
-  /// 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호·상태 필드·끝
-  /// 문장부호 포함: `承認 ¥4,938 承認済。`, `承認 ¥4,938 | 状態: 承認済`)만 있다.
+  /// 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호, 끝 문장부호, 콜론으로
+  /// 명시한 상태 필드 포함: `承認 ¥4,938 承認済。`, `承認 ¥4,938 状態: 承認済`, `承認 ¥4,938 | 状態: 承認済`)만 있다. 상태 필드 앞
+  /// 구분자는 공백·`｜`·`/` 모두 같은 필드 경계다.
   static let approved = "承認済み?|승인\(whitespace)*완료|(?i:APPROVED)"
   static let approvalLead = "^\(whitespace)*(?:承認|승인)\(whitespace)*[:：]?\(whitespace)*$"
   static let approvalTail =
     "^\(whitespace)*(?:円|원(?!\\p{L})|(?:JPY|KRW)(?![A-Za-z0-9]))?\(whitespace)*"
-    + "(?:(?:[|｜]\(whitespace)*(?:状態|상태|(?i:STATUS))\(whitespace)*[:：]\(whitespace)*)?"
-    + "(?:\(approved)|[(（]\(whitespace)*(?:\(approved))\(whitespace)*[)）]))?\(whitespace)*[。．.]?\(whitespace)*$"
+    + "(?:(?:[|｜/／]\(whitespace)*)?(?:状態|상태|(?i:STATUS))\(whitespace)*[:：]\(whitespace)*)?"
+    + "(?:\(approved)|[(（]\(whitespace)*(?:\(approved))\(whitespace)*[)）])?\(whitespace)*[。．.|｜/／]?\(whitespace)*$"
 
   private static func approvalField(_ text: String) -> Bool {
     let units = text as NSString

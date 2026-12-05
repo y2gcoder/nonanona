@@ -128,7 +128,7 @@ struct ItemRetranslationTests {
     await processor.run()
     let item = try #require(await processor.snapshot().items.first)
     let proposal = try await processor.proposal(item.id)
-    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+    try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [])
     return (store, draft)
   }
 
@@ -576,7 +576,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let target = ReviewTarget(draftID: draft.id, itemID: item.id)
 
     let translator = HeldTranslator()
@@ -652,7 +653,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let translator = HeldTranslator()
     let launch = try await Launch(store: store, draft: draft, translator: translator)
     let line = try #require(launch.lines.first)
@@ -691,7 +693,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let first = try await Launch(store: store, draft: draft, translator: HeldTranslator(), restore: false)
     let line = try #require(first.lines.first)
     let saved = ItemRetranslationRecord(
@@ -758,7 +761,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let translator = HeldTranslator()
     let launch = try await Launch(store: store, draft: draft, translator: translator)
     let line = try #require(launch.lines.first)
@@ -809,7 +813,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let target = ReviewTarget(draftID: draft.id, itemID: item.id)
     let file = root.appending(path: "drafts/\(draft.id)/retranslations/\(item.id).json")
     func corrupt() throws {
@@ -872,7 +877,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let target = ReviewTarget(draftID: draft.id, itemID: item.id)
     let file = root.appending(path: "drafts/\(draft.id)/retranslations/\(item.id).json")
 
@@ -943,7 +949,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let target = ReviewTarget(draftID: draft.id, itemID: item.id)
     let file = root.appending(path: "drafts/\(draft.id)/retranslations/\(item.id).json")
 
@@ -997,7 +1004,8 @@ struct ItemRetranslationTests {
     let seed = try ReceiptProcessor(store: store, draft: draft, recognizer: RowsRecognizer())
     await seed.run()
     let item = try #require(await seed.snapshot().items.first)
-    try await seed.confirm(item.id, fields: try await seed.proposal(item.id).fields, maskLineIDs: [])
+    try await seed.confirm(
+      item.id, fields: try #require(try await seed.proposal(item.id).fields.allowed), maskLineIDs: [])
     let target = ReviewTarget(draftID: draft.id, itemID: item.id)
     let file = root.appending(path: "drafts/\(draft.id)/retranslations/\(item.id).json")
     let line = try #require(try await seed.itemPlan(item.id)?.retranslatableLines.first)

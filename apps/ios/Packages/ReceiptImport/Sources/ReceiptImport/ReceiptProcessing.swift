@@ -5,6 +5,7 @@ public enum ProcessingFailure: String, Error, Codable, Equatable, Sendable {
   /// 글자를 하나도 읽지 못했다(초점이 나간 사진 등).
   case unreadable
   case missingTotal
+  /// 이전 판이 남긴 실패(합계는 찾았지만 날짜가 없었다). 지금은 날짜를 비운 제안으로 검토 화면에 보내므로 만들지 않는다(#139).
   case missingDate
   case invalidImage
   /// OCR 엔진 오류나 일시적 실패. 다시 시도할 수 있다.
@@ -129,16 +130,19 @@ public struct ProcessingHooks: Sendable {
   public var failFirstAttemptAtPosition: Int?
   /// 이 위치 사진의 가림 제안을 비운다(제안이 민감한 줄을 놓친 경우를 재현).
   public var dropSuggestionsAtPosition: Int?
+  /// 이 위치 사진의 제안 날짜를 비운다(결제일이 없는 캡처를 재현, #139).
+  public var dropDateAtPosition: Int?
   /// 이 위치 사진을 확인할 때 가림을 칠하지 않고 굽는다(가림이 사본에 칠해지지 않은 경우를 재현).
   public var unpaintedMaskAtPosition: Int?
 
   public init(
     delayPerItem: Duration = .zero, failFirstAttemptAtPosition: Int? = nil, dropSuggestionsAtPosition: Int? = nil,
-    unpaintedMaskAtPosition: Int? = nil
+    dropDateAtPosition: Int? = nil, unpaintedMaskAtPosition: Int? = nil
   ) {
     self.delayPerItem = delayPerItem
     self.failFirstAttemptAtPosition = failFirstAttemptAtPosition
     self.dropSuggestionsAtPosition = dropSuggestionsAtPosition
+    self.dropDateAtPosition = dropDateAtPosition
     self.unpaintedMaskAtPosition = unpaintedMaskAtPosition
   }
 }

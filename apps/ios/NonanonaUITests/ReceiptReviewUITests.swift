@@ -69,7 +69,8 @@ final class ReceiptReviewUITests: XCTestCase {
     XCTAssertEqual(app.staticTexts["review-progress"].label, "확인 1/10")
   }
 
-  /// 읽은 값을 고치고 확인하면 다음 사진으로 간다. 고친 값은 디스크와 서버에서 스크립트가 확인한다.
+  /// 날짜가 빈 제안(스크립트가 이 사진의 제안 날짜를 비운다, #139): 이유를 보이고 날짜를 넣기 전에는 확인할 수 없다.
+  /// 날짜를 넣고 읽은 값을 고쳐 확인하면 다음 사진으로 간다. 넣은 날짜와 고친 값은 디스크와 서버에서 스크립트가 확인한다.
   func testV4_EditValuesThenConfirmAndNext() throws {
     app.activate()
     // 보통은 방금 열린 다음 사진이다. 가림 제안을 비운 사진이면 스크립트가 그 뒤 사진을 고른다.
@@ -77,14 +78,26 @@ final class ReceiptReviewUITests: XCTestCase {
     let title = currentTitle()
     XCTAssertTrue(app.segmentedControls["review-view-mode"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["review-mask-warning"].exists, "선명한 기준 사진의 가림 안내는 숨긴다")
+    let confirm = app.buttons["review-confirm-next"]
+    XCTAssertTrue(scrollTo(app.staticTexts["review-date-missing"]).exists, "사진에서 날짜를 찾지 못했다고 보인다")
+    XCTAssertTrue(scrollTo(app.staticTexts["review-date-problem"]).exists, "날짜 칸에 무엇이 필요한지 보인다")
+    XCTAssertFalse(confirm.isEnabled, "날짜가 비어 있으면 확인할 수 없다")
+    XCTAssertEqual(app.staticTexts["review-confirm-hint"].label, "날짜를 입력해야 확인할 수 있어요.")
+    snapshot("ios-review-dateless")
     let amount = scrollTo(app.textFields["review-amount"])
     let original = Int((amount.value as? String ?? "").filter(\.isNumber))!
     replaceText(amount, String(original + 10))
     let merchant = app.textFields["review-merchant"]
     replaceText(merchant, (merchant.value as? String ?? "") + "(수정)")
     dismissKeyboard()
+    XCTAssertFalse(confirm.isEnabled, "금액·가게를 고쳐도 날짜 없이는 확인할 수 없다")
+    replaceText(scrollTo(app.textFields["review-date"]), "20261109")
+    dismissKeyboard()
+    waitFor(timeout: 5) { confirm.isEnabled }
+    XCTAssertFalse(app.staticTexts["review-date-problem"].exists)
+    XCTAssertFalse(app.staticTexts["review-date-missing"].exists, "날짜를 넣으면 날짜를 넣으라는 안내가 사라진다")
     snapshot("ios-review-edited")
-    app.buttons["review-confirm-next"].tap()
+    confirm.tap()
     waitFor(timeout: 15) { self.currentTitle() != title }
     XCTAssertEqual(app.staticTexts["review-progress"].label, "확인 2/10")
   }

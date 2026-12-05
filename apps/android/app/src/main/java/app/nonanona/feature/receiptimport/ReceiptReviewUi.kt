@@ -592,6 +592,15 @@ private fun Fields(
             yearRange = ReviewForm.dateYears,
             buttonModifier = Modifier.testTag("review_date"),
         )
+        val blankDate = content.proposal?.let { it.fields.date == null } == true && content.review.date.isBlank()
+        if (item.state == ItemState.Ready && blankDate) {
+            Text(
+                stringResource(R.string.review_date_missing),
+                style = TextRoles.caption,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("review_date_missing"),
+            )
+        }
         BoxWithConstraints {
             val stack = maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.5f
             if (stack) {
@@ -676,15 +685,21 @@ private fun ConfirmBar(
     val hasProblems = content.problems.isNotEmpty()
     val hint =
         when {
+            content.problems == setOf(FieldProblem.Date) && content.review.date.isBlank() -> R.string.review_hint_date_missing
             hasProblems -> R.string.review_hint_problems
             content.item.state == ItemState.Failed -> R.string.review_hint_manual
             else -> R.string.review_hint_ready
         }
+    // 누를 수 없을 때 TalkBack이 버튼에서 바로 이유를 읽는다(막대의 안내 문장과 같은 글).
+    val blocked = if (hasProblems) stringResource(hint) else null
     BottomBar(
         stringResource(R.string.review_confirm_next),
         actions.confirmAndNext,
         enabled = !hasProblems && !content.busy,
-        buttonModifier = Modifier.testTag("review_confirm_next"),
+        buttonModifier =
+            Modifier.testTag("review_confirm_next").semantics {
+                if (blocked != null) stateDescription = blocked
+            },
     ) {
         if (content.confirmFailure != null) {
             Text(

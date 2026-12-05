@@ -186,7 +186,8 @@ class ReceiptProcessor(
                     val file = store.photoFile(draftId, item.photoFileName)
                     val made = ProposalBuilder.make(runInterruptible(dispatcher) { recognizer.recognize(file) })
                     val proposal =
-                        if (hooks.dropSuggestionsAtPosition == item.position) made.copy(suggestedMaskLineIds = emptyList()) else made
+                        (if (hooks.dropSuggestionsAtPosition == item.position) made.copy(suggestedMaskLineIds = emptyList()) else made)
+                            .let { if (hooks.dropDateAtPosition == item.position) it.copy(fields = it.fields.copy(date = null)) else it }
                     Result.success(if (maskRecheck) recheck(file, proposal) else proposal)
                 } catch (e: CancellationException) {
                     // 디스크에는 Processing으로 남는다. 다음에 처리기를 만들 때 대기열로 돌아간다.

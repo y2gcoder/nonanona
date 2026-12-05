@@ -205,7 +205,7 @@ struct ReceiptProcessorTests {
     // 원본 위 겹침(검토 화면)도 같은 계획으로 그린다.
     let plan = proposal.maskPlan(lineIDs: lines, regions: [])
     #expect(overlap.allSatisfy { plan.covers(CGPoint(x: (Double($0.0) + 0.5) / 1000, y: (Double($0.1) + 0.5) / 1000)) })
-    let receipt = try await processor.confirm(id, fields: proposal.fields, maskLineIDs: lines)
+    let receipt = try await processor.confirm(id, fields: proposal.fields.allowed!, maskLineIDs: lines)
     let artifact = try Data(contentsOf: store.artifactURL(draft.id, try #require(receipt.artifactFileName)))
     let confirmed = try rgba(artifact)
     #expect(overlap.filter { !confirmed.isBlack($0.0, $0.1) }.isEmpty, "확인 사본에서 겹친 부분이 드러났다")
@@ -373,7 +373,7 @@ struct ReceiptProcessorTests {
     let id = try #require(await processor.snapshot().items.first?.id)
     let proposal = try await processor.proposal(id)
     let receipt = try await processor.confirm(
-      id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+      id, fields: proposal.fields.allowed!, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
 
     let artifact = try Data(contentsOf: store.artifactURL(draft.id, try #require(receipt.artifactFileName)))
     let original = try Data(contentsOf: fixtures.appending(path: t.file))
@@ -413,7 +413,7 @@ struct ReceiptProcessorTests {
 
     let id = try #require(await processor.snapshot().items.first?.id)
     let proposal = try await processor.proposal(id)
-    let receipt = try await processor.confirm(id, fields: proposal.fields, maskLineIDs: [])
+    let receipt = try await processor.confirm(id, fields: proposal.fields.allowed!, maskLineIDs: [])
     let outbound = try await processor.outboundReceipts()
     #expect(outbound.map(\.receipt) == [receipt], "확인한 한 장만")
     let stored = try Data(contentsOf: store.artifactURL(draft.id, try #require(receipt.artifactFileName)))
@@ -452,8 +452,8 @@ struct ReceiptProcessorTests {
     let ids = await processor.snapshot().items.map(\.id)
     let masked = try await processor.proposal(ids[0])
     #expect(!masked.suggestedMaskLineIDs.isEmpty)
-    try await processor.confirm(ids[0], fields: masked.fields, maskLineIDs: Set(masked.suggestedMaskLineIDs))
-    try await processor.confirm(ids[1], fields: try await processor.proposal(ids[1]).fields, maskLineIDs: [])
+    try await processor.confirm(ids[0], fields: masked.fields.allowed!, maskLineIDs: Set(masked.suggestedMaskLineIDs))
+    try await processor.confirm(ids[1], fields: try await processor.proposal(ids[1]).fields.allowed!, maskLineIDs: [])
     #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == ids)
   }
 
@@ -492,7 +492,7 @@ struct ReceiptProcessorTests {
     let id = try #require(await processor.snapshot().items.first?.id)
     let band = MaskRegion(id: "band-1", topPercent: 70, heightPercent: 10)
     let old = try await processor.confirm(
-      id, fields: try await processor.proposal(id).fields, maskLineIDs: [], regions: [band])
+      id, fields: try await processor.proposal(id).fields.allowed!, maskLineIDs: [], regions: [band])
     let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
     try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
 
@@ -514,7 +514,7 @@ struct ReceiptProcessorTests {
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
     let id = try #require(await processor.snapshot().items.first?.id)
-    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields.allowed!, maskLineIDs: [])
     let source = try #require(CGImageSourceCreateWithURL(store.photoURLs(of: draft)[0] as CFURL, nil))
     let original = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     let (width, height) = (original.width / 2, original.height / 2)
@@ -550,7 +550,7 @@ struct ReceiptProcessorTests {
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
     let id = try #require(await processor.snapshot().items.first?.id)
-    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields.allowed!, maskLineIDs: [])
     let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
     try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
     try FileManager.default.removeItem(at: store.photoURLs(of: draft)[0])
@@ -570,7 +570,7 @@ struct ReceiptProcessorTests {
     let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
     await processor.run()
     let id = try #require(await processor.snapshot().items.first?.id)
-    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields.allowed!, maskLineIDs: [])
     let photoURL = store.photoURLs(of: draft)[0]
     let broken = try Data(contentsOf: photoURL).prefix(33) + Data(repeating: 0xFF, count: 4096)
     try broken.write(to: photoURL)
@@ -599,7 +599,7 @@ struct ReceiptProcessorTests {
     #expect(proposal.fields.merchant != nil)
     let f = proposal.fields
     let old = try await processor.confirm(
-      id, fields: AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil),
+      id, fields: AllowedReceiptFields(date: f.date!, amountMinor: f.amountMinor, currency: f.currency, merchant: nil),
       maskLineIDs: Set(proposal.suggestedMaskLineIDs))
     try storeAsEarlierConfirmation(
       store, draft.id, old, copy: try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName))))
@@ -621,11 +621,12 @@ struct ReceiptProcessorTests {
     let ids = await processor.snapshot().items.map(\.id)
     let (bare, masked) = (ids[0], ids[1])
     let f = try await processor.proposal(bare).fields
-    let bareFields = AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil)
+    let bareFields = AllowedReceiptFields(
+      date: f.date!, amountMinor: f.amountMinor, currency: f.currency, merchant: nil)
     let bareOld = try await processor.confirm(bare, fields: bareFields, maskLineIDs: [])
     let maskedProposal = try await processor.proposal(masked)
     let maskedOld = try await processor.confirm(
-      masked, fields: maskedProposal.fields, maskLineIDs: Set(maskedProposal.suggestedMaskLineIDs))
+      masked, fields: maskedProposal.fields.allowed!, maskLineIDs: Set(maskedProposal.suggestedMaskLineIDs))
     let unpainted = try Masking.flatten(
       original: store.photoURL(draft.id, draft.photoFileNames[0]), plan: MaskPlan(black: [])
     ).pngData
@@ -675,7 +676,7 @@ struct ReceiptProcessorTests {
     #expect(try rgba(unpainted.pngData).bytes == (try rgba(Data(contentsOf: original))).bytes, "픽셀은 원본과 같다")
 
     await #expect(throws: ProcessorError.maskNotPainted) {
-      try await processor.confirm(id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+      try await processor.confirm(id, fields: proposal.fields.allowed!, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
     }
     #expect(await processor.snapshot().items.first?.state == .ready)
     #expect(!FileManager.default.fileExists(atPath: store.artifactURL(draft.id, id + ".png").path), "사본을 쓰지 않는다")

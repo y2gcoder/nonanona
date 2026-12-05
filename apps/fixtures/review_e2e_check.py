@@ -2,10 +2,12 @@
 """검토 E2E(iOS·Android)가 기기에서 꺼낸 초안 폴더와 서버가 받은 사본을 검사한다. Python 표준 라이브러리만 쓴다.
 
 사용: python3 -I apps/fixtures/review_e2e_check.py <명령> --draft <초안 폴더> --fixtures <receipts 폴더> [옵션]
-  order                     사진 번호 ↔ 가상 영수증(원본 바이트로 찾음). 셸 변수 FAILED_POSITION(r10), MISSED_POSITION(r01), ORDER
+  order                     사진 번호 ↔ 가상 영수증(원본 바이트로 찾음). 셸 변수 FAILED_POSITION(r10), MISSED_POSITION(r01), ORDER,
+                            DATELESS_POSITION(값 고치기 단계가 열 사진. 제안 날짜를 비우는 검증 훅에 넘긴다)
   manual [--merchant M]     r10이 사본 없이 직접 입력으로 확인됐는지(2026-11-08 · 1760 JPY · 가게), 검토 입력이 지워졌는지
   plan --missed N           EDIT_POSITION(지금 열린 다음 사진), 놓친 가림을 고칠 OCR 줄 ID(MASK_LINE_IDS)와 가림 영역(BAND_TOP/HEIGHT)
-  edited --position N [--suffix S]  고친 값(금액 +10, 가게 끝 "(수정)")으로 확인했는지
+  edited --position N [--suffix S] [--date D]  고친 값(금액 +10, 가게 끝 "(수정)")으로 확인했는지. --date를 주면
+                            제안 날짜가 비어 있었고 확인한 날짜가 D인지
   masked --position N       그 사진의 가린 사본이 정답의 민감한 줄을 모두 가렸는지(check_artifact.py)
   typed                     확인하지 않은 입력(금액 999)이 남은 사진 번호 TYPED_POSITION
   saved --position N --amount A --currency C   그 사진의 확인하지 않은 입력이 기기에 그 금액·통화로 저장됐는지
@@ -79,6 +81,12 @@ def next_ready(items, after):
     return next((i for i in ready if i["position"] > after), ready[0] if ready else None)
 
 
+def edit_position(items, failed, missed):
+    """값 고치기 단계가 열 사진: 직접 입력을 확인한 뒤 열리는 다음 사진, 그것이 가림 제안을 비운 사진이면 그 뒤 사진."""
+    nxt = next_ready(items, failed)
+    return nxt if nxt["position"] != missed else next_ready(items, nxt["position"])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("command")
@@ -97,6 +105,7 @@ def main():
     ap.add_argument("--merchant", default="ゆきみ茶屋", help="직접 입력한 가게 이름(Android E2E는 adb로 ASCII만 칠 수 있다)")
     ap.add_argument("--suffix", default="(수정)", help="고친 가게 이름 끝에 붙인 글자")
     ap.add_argument("--amount")
+    ap.add_argument("--date")
     ap.add_argument("--currency")
     args = ap.parse_args()
     d, m, items = load(args)
@@ -107,6 +116,10 @@ def main():
         print(f"FAILED_POSITION={refs.index('r10') + 1}")
         print(f"MISSED_POSITION={refs.index('r01') + 1}")
         print(f"ORDER={','.join(refs)}")
+        # 처리 전에 정한다: r10만 읽지 못하고 나머지는 모두 확인 필요가 된다.
+        failed, missed = refs.index("r10") + 1, refs.index("r01") + 1
+        ready = [dict(i, state="ready" if i["position"] != failed else "failed") for i in items]
+        print(f"DATELESS_POSITION={edit_position(ready, failed, missed)['position']}")
         return
 
     if args.command == "manual":
@@ -129,8 +142,7 @@ def main():
 
     elif args.command == "plan":
         failed = next(i for i in items if i["truth"]["ref"] == "r10")
-        nxt = next_ready(items, failed["position"])
-        edit = nxt if nxt["position"] != args.missed else next_ready(items, nxt["position"])
+        edit = edit_position(items, failed["position"], args.missed)
         missed = item_at(items, args.missed)
         p, ocr = proposal(d, missed)
         assert (p.get("suggestedmasklineids") or []) == [], "제안을 비운 사진이어야 한다"
@@ -160,10 +172,12 @@ def main():
         c = it.get("confirmed") or {}
         f = c.get("fields") or {}
         result = {"check": "edited", "position": args.position, "state": it["state"], "fields": f,
-                  "proposal_amount": p["fields"]["amountminor"], "proposal_merchant": p["fields"].get("merchant")}
+                  "proposal_amount": p["fields"]["amountminor"], "proposal_merchant": p["fields"].get("merchant"),
+                  "proposal_date": p["fields"].get("date")}
         result["pass"] = (it["state"] == "confirmed" and c.get("artifactfilename")
                           and f.get("amountminor") == p["fields"]["amountminor"] + 10
-                          and f.get("merchant") == ((p["fields"].get("merchant") or "") + args.suffix).strip())
+                          and f.get("merchant") == ((p["fields"].get("merchant") or "") + args.suffix).strip()
+                          and (args.date is None or (p["fields"].get("date") is None and f.get("date") == args.date)))
 
     elif args.command == "masked":
         it = item_at(items, args.position)

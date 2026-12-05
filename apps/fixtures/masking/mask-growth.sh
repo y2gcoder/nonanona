@@ -5,8 +5,8 @@
 # (형식은 check_mask_growth.py).
 # 커밋한 HEAD와, 그 트리에서 가림 소스·iOS 시험만 기준 커밋 것으로 바꾼 트리를 각각 임시 폴더에 풀어 그 안에서만 돌린다.
 # 저장소의 인덱스와 작업 파일은 읽기만 한다. mise는 저장소의 설정으로만 부르므로(`mise -C`) 임시 사본의 설정을 신뢰하거나
-# 추적하는 기록이 남지 않는다. 두 단계 모두 HEAD의 공통 가림 시험·표를 쓴다. iOS 시험 대상은 한꺼번에 컴파일되므로,
-# 기준 단계에서는 공통 가림 시험 밖의 iOS 시험도 기준 커밋 것을 쓴다.
+# 추적하는 기록이 남지 않는다. 두 단계 모두 HEAD의 공통 가림 시험·표를 쓴다. 두 앱의 시험 대상은 한꺼번에 컴파일되므로,
+# 기준 단계에서는 공통 가림 시험 밖의 시험과 Android debug 소스도 기준 커밋 것을 쓴다(소스의 API가 바뀐 변경도 비교한다).
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 base=${1:-origin/main}
@@ -21,9 +21,11 @@ base=$(git rev-parse --verify "$base^{commit}")
 sources=(apps/ios/Packages/ReceiptImport/Sources apps/android/app/src/main/java/app/nonanona/feature/receiptimport)
 tests=apps/ios/Packages/ReceiptImport/Tests
 common=$tests/ReceiptImportTests/CommonMaskPolicyTests.swift
+android_tests=(apps/android/app/src/test apps/android/app/src/debug)
+android_common=apps/android/app/src/test/java/app/nonanona/CommonMaskPolicyTest.kt
 # 비교 대상은 커밋한 HEAD다. 인덱스나 작업 파일이 HEAD와 다르면(스테이징만 한 변경, 둘이 상쇄된 변경, 미추적 파일 포함) 멈춘다.
 pending=$(git --no-optional-locks status --porcelain --untracked-files=all -- "${sources[@]}" "$tests" apps/fixtures/masking \
-  apps/android/app/src/test)
+  "${android_tests[@]}")
 if [[ -n $pending ]]; then
   echo "가림 소스·시험·표에 커밋하지 않은 변경이 있다. 커밋한 HEAD만 비교하므로 커밋하거나 치운 뒤 다시 실행한다." >&2
   echo "$pending" >&2
@@ -33,15 +35,16 @@ fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/mask-growth.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# 기준 단계의 트리를 Git 안에서 만든다: HEAD 트리에서 가림 소스·iOS 시험(공통 가림 시험 제외)을 기준 커밋의 항목으로 바꾼다.
+# 기준 단계의 트리를 Git 안에서 만든다: HEAD 트리에서 가림 소스·두 앱의 시험(공통 가림 시험 제외)·Android debug 소스를
+# 기준 커밋의 항목으로 바꾼다.
 # 파일·링크·디렉터리 유형이 Git 항목 그대로 옮겨지고, 두 사본은 빈 폴더에 archive로만 풀린다(사본 밖을 쓰지 않는다).
 # Git 명령이 실패하면(기준 트리·블롭 누락 등) 그 종료 상태로 시험 전에 멈춘다.
 export GIT_INDEX_FILE=$work/index
 git read-tree "$head"
-git ls-files -z -- "${sources[@]}" "$tests" | git update-index -z --force-remove --stdin
-git ls-tree -r -z "$base" -- "${sources[@]}" "$tests" | git update-index -z --index-info
-git update-index --force-remove -- "$common"
-git ls-tree -z "$head" -- "$common" | git update-index -z --index-info
+git ls-files -z -- "${sources[@]}" "$tests" "${android_tests[@]}" | git update-index -z --force-remove --stdin
+git ls-tree -r -z "$base" -- "${sources[@]}" "$tests" "${android_tests[@]}" | git update-index -z --index-info
+git update-index --force-remove -- "$common" "$android_common"
+git ls-tree -z "$head" -- "$common" "$android_common" | git update-index -z --index-info
 based=$(git write-tree)
 unset GIT_INDEX_FILE
 for tree in "$head" "$based"; do

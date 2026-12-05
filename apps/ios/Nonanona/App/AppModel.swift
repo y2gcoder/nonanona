@@ -633,7 +633,7 @@ final class AppModel {
         // 검토 화면이 보이는 값처럼 정규화한다(가게 이름 앞뒤 공백 등).
         let f = proposal.fields
         let shown = ReviewForm.validate(
-          date: f.date, amount: ReviewForm.amountText(minor: f.amountMinor, currency: f.currency),
+          date: f.date ?? "", amount: ReviewForm.amountText(minor: f.amountMinor, currency: f.currency),
           currency: f.currency, merchant: f.merchant ?? "")
         guard case .success(let fields) = shown else { return }
         _ = try? await processor.confirm(itemID, fields: fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))

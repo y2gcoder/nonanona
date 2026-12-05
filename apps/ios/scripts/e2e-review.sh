@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # iOS 시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). 사전 조건: mise run local:up
 # 가상 영수증 10장 공유 → 목록에서 읽는 중·대기·확인 필요·읽지 못함 → 읽지 못한 사진만 다시 읽기(입력 유지) → 직접 입력
-# → 값 고쳐 확인하고 다음 → 제안이 놓친 가림을 OCR 줄·가림 영역으로 고치고 미리보기 → 입력 중 SIGKILL → 다시 열어 이어서
+# → 날짜가 빈 제안은 날짜를 넣기 전에 확인할 수 없음 → 날짜를 넣고 값 고쳐 확인하고 다음 → 제안이 놓친 가림을 OCR 줄·가림 영역으로 고치고 미리보기 → 입력 중 SIGKILL → 다시 열어 이어서
 # → 회전(넓은 창)·가장 큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음 → 참여 → 최종 확인 전 0건 → 취소 0건 → 구성원 아님 0건 → 올리기 → 반복은 같은 지출
 # → 서버가 받은 사본·필드와 기기 디스크를 검사한다.
 # 사용: apps/ios/scripts/e2e-review.sh <simulator-udid> [증거 폴더]
@@ -72,10 +72,11 @@ inspect() {
 
 # 사진 앱 격자를 누르는 단계는 가끔 사진이 아직 눌리지 않는 자리에 있어 실패한다. 사진 앱을 새로 띄워 한 번 더 한다.
 run_test testV1_ShareTenPhotos || { log "share step failed once, retrying"; run_test testV1_ShareTenPhotos; }
-eval "$(inspect order)"  # FAILED_POSITION, MISSED_POSITION(r01), ORDER
+eval "$(inspect order)"  # FAILED_POSITION, MISSED_POSITION(r01), ORDER, DATELESS_POSITION
 log "photo order: $ORDER; unreadable r10 at $FAILED_POSITION; suggestions dropped for r01 at $MISSED_POSITION"
-log "launch app: processing delay 2500ms, mask suggestions dropped at position $MISSED_POSITION (debug hooks)"
+log "launch app: processing delay 2500ms, mask suggestions dropped at $MISSED_POSITION, date dropped at $DATELESS_POSITION (debug hooks)"
 SIMCTL_CHILD_NONANONA_PROCESSING_DELAY_MS=2500 SIMCTL_CHILD_NONANONA_DROP_SUGGESTIONS_POSITION="$MISSED_POSITION" \
+  SIMCTL_CHILD_NONANONA_DROP_DATE_POSITION="$DATELESS_POSITION" \
   xcrun simctl launch --terminate-running-process "$UDID" "$APP_ID" > /dev/null
 sleep 2
 
@@ -84,8 +85,9 @@ run_test testV3_FailedPhotoRetryThenManualEntry
 inspect manual
 eval "$(inspect plan --missed "$MISSED_POSITION")"  # EDIT_POSITION, MASK_LINE_IDS, BAND_TOP, BAND_HEIGHT
 log "edit position $EDIT_POSITION; missed mask fix: OCR lines [$MASK_LINE_IDS] + band ${BAND_TOP}% +${BAND_HEIGHT}%"
+[[ $EDIT_POSITION == "$DATELESS_POSITION" ]] || { log "edit position $EDIT_POSITION is not the dateless photo $DATELESS_POSITION"; exit 1; }
 run_test testV4_EditValuesThenConfirmAndNext TEST_RUNNER_EDIT_POSITION="$EDIT_POSITION"
-inspect edited --position "$EDIT_POSITION"
+inspect edited --position "$EDIT_POSITION" --date 2026-11-09
 run_test testV5_CorrectMissedMaskWithPreview TEST_RUNNER_MISSED_POSITION="$MISSED_POSITION" \
   TEST_RUNNER_MASK_LINE_IDS="$MASK_LINE_IDS" TEST_RUNNER_BAND_TOP="$BAND_TOP" TEST_RUNNER_BAND_HEIGHT="$BAND_HEIGHT"
 inspect masked --position "$MISSED_POSITION" --out "$OUT/ios-review-missed-mask-check.json"

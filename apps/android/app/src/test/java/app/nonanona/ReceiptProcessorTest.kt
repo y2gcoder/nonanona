@@ -196,7 +196,7 @@ class ReceiptProcessorTest {
                     .first()
                     .id
             val proposal = processor.proposal(id)
-            val receipt = processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            val receipt = processor.confirm(id, proposal.fields.allowed()!!, proposal.suggestedMaskLineIds.toSet())
             val outbound = processor.outboundReceipts()
             assertEquals(listOf(receipt), outbound.map { it.receipt })
             assertArrayEquals(store.artifactFile(draft.id, receipt.artifactFileName!!).readBytes(), outbound.single().artifactPng)
@@ -300,7 +300,7 @@ class ReceiptProcessorTest {
             assertFalse("미리보기는 디스크에 쓰지 않는다", store.artifactFile(draft.id, "$id.png").exists())
 
             val proposal = processor.proposal(id)
-            val receipt = processor.confirm(id, proposal.fields, setOf(tel.id), listOf(region))
+            val receipt = processor.confirm(id, proposal.fields.allowed()!!, setOf(tel.id), listOf(region))
             val artifact = store.artifactFile(draft.id, receipt.artifactFileName!!).readBytes()
             assertArrayEquals("보여 준 미리보기와 같은 사본", preview.pngBytes, artifact)
             val image = ImageIO.read(artifact.inputStream())
@@ -369,7 +369,7 @@ class ReceiptProcessorTest {
                     .single { it.state == ItemState.Ready }
                     .id
             val proposal = processor.proposal(ready)
-            processor.confirm(ready, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            processor.confirm(ready, proposal.fields.allowed()!!, proposal.suggestedMaskLineIds.toSet())
             assertEquals(listOf(ready), processor.outboundReceipts().map { it.receipt.itemId })
         }
 
@@ -645,7 +645,7 @@ class ReceiptProcessorTest {
                     .single { it.state == ItemState.Failed }
                     .id
             val proposal = processor.proposal(ready)
-            processor.confirm(ready, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            processor.confirm(ready, proposal.fields.allowed()!!, proposal.suggestedMaskLineIds.toSet())
             val manual = AllowedReceiptFields("2026-11-08", 1760, "JPY", "ゆきみ茶屋")
             processor.confirmManual(failed, manual)
 
@@ -653,7 +653,7 @@ class ReceiptProcessorTest {
             val reopened = restarted.acquire(restarted.refresh { }.single())
             val items = reopened.snapshot().items.associateBy { it.id }
             assertEquals(ItemState.Confirmed, items.getValue(ready).state)
-            assertEquals(proposal.fields, items.getValue(ready).confirmed?.fields)
+            assertEquals(proposal.fields.allowed()!!, items.getValue(ready).confirmed?.fields)
             assertEquals(ItemState.Confirmed, items.getValue(failed).state)
             assertEquals(manual, items.getValue(failed).confirmed?.fields)
             assertEquals(store.loadProcessing(draft.id), reopened.snapshot())
@@ -686,7 +686,7 @@ class ReceiptProcessorTest {
     ) {
         val proposal = processor.proposal(id)
         try {
-            processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            processor.confirm(id, proposal.fields.allowed()!!, proposal.suggestedMaskLineIds.toSet())
             fail("unpainted mask must be refused at confirm")
         } catch (e: ProcessorException) {
             assertEquals(ProcessorError.MaskNotPainted, e.error)
@@ -727,8 +727,8 @@ class ReceiptProcessorTest {
 
             val maskedProposal = processor.proposal(masked)
             assertTrue(maskedProposal.suggestedMaskLineIds.isNotEmpty())
-            processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
-            val freeReceipt = processor.confirm(free, processor.proposal(free).fields, emptySet())
+            processor.confirm(masked, maskedProposal.fields.allowed()!!, maskedProposal.suggestedMaskLineIds.toSet())
+            val freeReceipt = processor.confirm(free, processor.proposal(free).fields.allowed()!!, emptySet())
             assertArrayEquals(
                 "가림 0곳 사본은 원본과 같은 바이트",
                 page.readBytes(),
@@ -783,7 +783,7 @@ class ReceiptProcessorTest {
                     .single()
                     .id
             val band = MaskRegion.of("band-1", topPercent = 70, heightPercent = 10)
-            val old = processor.confirm(id, processor.proposal(id).fields, emptySet(), listOf(band))
+            val old = processor.confirm(id, processor.proposal(id).fields.allowed()!!, emptySet(), listOf(band))
             val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
             storeAsEarlierConfirmation(root, store, draft.id, old, copy)
 
@@ -826,7 +826,7 @@ class ReceiptProcessorTest {
                     .items
                     .single()
                     .id
-            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val old = processor.confirm(id, processor.proposal(id).fields.allowed()!!, emptySet())
             val source = ImageIO.read(store.photoFile(draft.id, draft.photos[0].name))
             val small = java.awt.image.BufferedImage(source.width / 2, source.height / 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
             small.createGraphics().apply {
@@ -864,7 +864,7 @@ class ReceiptProcessorTest {
                     .items
                     .single()
                     .id
-            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val old = processor.confirm(id, processor.proposal(id).fields.allowed()!!, emptySet())
             val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
             storeAsEarlierConfirmation(root, store, draft.id, old, copy)
             assertTrue(store.photoFile(draft.id, draft.photos[0].name).delete())
@@ -901,7 +901,7 @@ class ReceiptProcessorTest {
                     .items
                     .single()
                     .id
-            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val old = processor.confirm(id, processor.proposal(id).fields.allowed()!!, emptySet())
             val photo = store.photoFile(draft.id, draft.photos[0].name)
             val broken = photo.readBytes().copyOfRange(0, 33) + ByteArray(4096) { -1 }
             photo.writeBytes(broken)
@@ -936,7 +936,7 @@ class ReceiptProcessorTest {
                     .id
             val proposal = processor.proposal(id)
             assertTrue(proposal.fields.merchant != null)
-            val old = processor.confirm(id, proposal.fields.copy(merchant = null), proposal.suggestedMaskLineIds.toSet())
+            val old = processor.confirm(id, proposal.fields.allowed()!!.copy(merchant = null), proposal.suggestedMaskLineIds.toSet())
             storeAsEarlierConfirmation(root, store, draft.id, old, store.artifactFile(draft.id, old.artifactFileName!!).readBytes())
 
             val out = reopen(store).outboundReceipts().single()
@@ -959,10 +959,15 @@ class ReceiptProcessorTest {
             val processor = processor(store, TruthRecognizer())
             processor.run()
             val (bare, masked) = processor.snapshot().items.map { it.id }
-            val bareFields = processor.proposal(bare).fields.copy(merchant = null)
+            val bareFields =
+                processor
+                    .proposal(bare)
+                    .fields
+                    .allowed()!!
+                    .copy(merchant = null)
             val bareOld = processor.confirm(bare, bareFields, emptySet())
             val maskedProposal = processor.proposal(masked)
-            val maskedOld = processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
+            val maskedOld = processor.confirm(masked, maskedProposal.fields.allowed()!!, maskedProposal.suggestedMaskLineIds.toSet())
             val unpainted = JvmFlattener.flatten(store.photoFile(draft.id, draft.photos[0].name)) { _, _ -> emptyList() }
             storeAsEarlierConfirmation(root, store, draft.id, bareOld, unpainted)
             storeAsEarlierConfirmation(

@@ -8,6 +8,8 @@ enum class ProcessingFailure {
     /** 글자를 하나도 읽지 못했다(초점이 나간 사진 등). */
     Unreadable,
     MissingTotal,
+
+    /** 이전 판이 남긴 실패(합계는 찾았지만 날짜가 없었다). 지금은 날짜를 비운 제안으로 검토 화면에 보내므로 만들지 않는다(#139). */
     MissingDate,
     InvalidImage,
 
@@ -40,6 +42,39 @@ data class AllowedReceiptFields(
         fun fromJson(o: JSONObject) =
             AllowedReceiptFields(
                 date = o.getString("date"),
+                amountMinor = o.getLong("amountMinor"),
+                currency = o.getString("currency"),
+                merchant = if (o.isNull("merchant")) null else o.optString("merchant"),
+            )
+    }
+}
+
+/**
+ * OCR이 제안한 값. 확인한 값([AllowedReceiptFields])과 달리 날짜가 비어 있을 수 있다(#139). 합계를 찾았지만 사진에 날짜가 없으면
+ * (결제일이 없는 결제 화면·메일 캡처) 날짜를 비운 채 검토 화면으로 보내고, 사용자가 날짜를 넣어야 확인된다. 저장 형식은
+ * [AllowedReceiptFields]와 같고 날짜가 없으면 `date` 키가 빠진다. 날짜가 늘 있던 이전 제안 파일도 그대로 읽는다.
+ */
+data class ProposedFields(
+    /** yyyy-MM-dd. 사진에서 날짜를 찾지 못했으면 null. */
+    val date: String?,
+    val amountMinor: Long,
+    val currency: String,
+    val merchant: String?,
+) {
+    /** 제안 그대로 확인할 수 있는 값. 날짜가 없으면 null이다. */
+    fun allowed(): AllowedReceiptFields? = date?.let { AllowedReceiptFields(it, amountMinor, currency, merchant) }
+
+    fun toJson(): JSONObject =
+        JSONObject()
+            .put("date", date)
+            .put("amountMinor", amountMinor)
+            .put("currency", currency)
+            .put("merchant", merchant)
+
+    companion object {
+        fun fromJson(o: JSONObject) =
+            ProposedFields(
+                date = if (o.isNull("date")) null else o.getString("date"),
                 amountMinor = o.getLong("amountMinor"),
                 currency = o.getString("currency"),
                 merchant = if (o.isNull("merchant")) null else o.optString("merchant"),
@@ -179,6 +214,8 @@ data class ProcessingHooks(
     val failFirstAttemptAtPosition: Int? = null,
     /** 이 위치 사진의 가림 제안을 비운다(제안이 민감한 줄을 놓친 경우를 재현). */
     val dropSuggestionsAtPosition: Int? = null,
+    /** 이 위치 사진의 제안 날짜를 비운다(결제일이 없는 캡처를 재현, #139). */
+    val dropDateAtPosition: Int? = null,
     /** 이 위치 사진을 확인할 때 가림을 칠하지 않고 굽는다(가림이 사본에 칠해지지 않은 경우를 재현). */
     val unpaintedMaskAtPosition: Int? = null,
 )

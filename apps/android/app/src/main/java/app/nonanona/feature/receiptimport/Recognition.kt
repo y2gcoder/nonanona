@@ -221,59 +221,17 @@ object ProposalBuilder {
     private val bookingCode = Regex("(?<![A-Za-z0-9])[A-Z]{1,4}[\\-‐–−][0-9]{5,}(?![0-9])")
     private val dateNoise = Regex("[0-9:年月日년월일時分曜火水木金土월화수목금토일()（）$WS/.\\-]")
 
-    /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 앞쪽 경계는 [standaloneLabels]가 본다. */
+    /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다. */
     private val paymentDateLabel = Regex("결제$WS*(?:일시|일자|일)(?![가-힣])")
 
-    /** 카드 전표의 `ご利用日`과 결제일 라벨. */
-    private val slipDateLabel = Regex("ご利用日|${paymentDateLabel.pattern}")
-
     /**
-     * 독립된 라벨인지 라벨 앞 글자([prefix])로 본다. 라벨 앞이 글자·숫자로 붙었으면(`원결제일자`, `次回ご利用日`) 아니다. 라벨 구간(직전 숫자·구분 기호
-     * `·|/、,;` 또는 줄 시작 뒤부터 라벨까지, 숫자 바로 뒤 금액 단위 `원`·`円`은 뺀다)에 다른 날을 뜻하는 낱말이 하나라도 있으면(`다음 정기 결제일`,
-     * `차기 결제일`) 아니다. `12,300 원 결제일`의 `원`은 금액 단위다.
-     */
-    private fun standalone(prefix: String): Boolean {
-        if (gluedLabel.containsMatchIn(prefix)) return false
-        val segment = labelSegment.find(prefix)?.groupValues?.get(1) ?: return true
-        return !otherDay.containsMatchIn(segment)
-    }
-
-    private val gluedLabel = Regex("[\\p{L}\\p{N}]$")
-    private const val SEGMENT_BREAK = "·・|｜/／、,，;；"
-    private val labelSegment = Regex("(?:^|[$SEGMENT_BREAK]|[0-9](?:$WS*(?:원|円))?)([^0-9$SEGMENT_BREAK]*)$")
-
-    /** 미래·과거·정기 거래를 뜻하는 낱말. 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다. */
-    private val otherDay = Regex("다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月")
-
-    /** [label]이 독립된 라벨로 선 자리마다 라벨 뒤 글자. */
-    private fun standaloneLabels(
-        label: Regex,
-        text: String,
-    ) = label.findAll(text).filter { standalone(text.substring(0, it.range.first)) }.map {
-        text.substring(it.range.last + 1)
-    }
-
-    /**
-     * 라벨과 값 사이: 공백·콜론·괄호·`/`·`-`와 영문 병기 `DATE`(`(결제일):`, `[결제일]`, `결제일 - 2026/11/15`). 다른 낱말·번호(`- 배송예정일`,
-     * `-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다.
-     */
-    private const val LABEL_GAP = "(?:$WS|[:：(（)）\\[［\\]］/／\\-‐–−])*(?:DATE(?:$WS|[:：.])*)?"
-    private val labelOnly = Regex("^$LABEL_GAP$")
-    private val dateAfterLabel = Regex("^$LABEL_GAP$DATE")
-
-    /**
-     * 지출 날짜: 독립된 결제일 라벨 바로 뒤의 날짜, 라벨 줄에 날짜가 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 값이 없으면 위에서부터
-     * 첫 날짜(ADR-0013). 라벨 줄의 다른 자리 날짜(`결제일 - 배송예정일 2026/11/20`)는 결제일 값이 아니다. 이 모두에서 날짜를 찾지 못했을 때만 라벨
-     * 바로 뒤의 두 자리 연도를 읽는다([shortYearDate]).
+     * 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
+     * 위에서부터 첫 날짜. 이 모두에서 날짜를 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다([shortYearDate]).
      */
     private fun date(rows: ProposalRows): String? {
-        val labels = mutableListOf<OcrLine>()
-        for (line in rows.lines) {
-            val rests = standaloneLabels(paymentDateLabel, line.text).toList()
-            if (rests.isEmpty()) continue
-            rests.firstNotNullOfOrNull { rest -> dateAfterLabel.find(joinDigits(rest))?.let(::calendarDate) }?.let { return it }
-            if (isoDate(line.text) != null) continue
-            labels += line
+        val labels = rows.lines.filter { paymentDateLabel.containsMatchIn(it.text) }
+        for (line in labels) {
+            isoDate(line.text)?.let { return it }
             rows
                 .observedRightOf(line)
                 .sortedBy { it.x }
@@ -284,6 +242,33 @@ object ProposalBuilder {
             ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
             ?: shortYearDate(rows)
     }
+
+    /** 카드 전표의 `ご利用日`과 결제일 라벨. */
+    private val slipDateLabel = Regex("ご利用日|${paymentDateLabel.pattern}")
+
+    /**
+     * [slipDateLabel]이 독립된 라벨로 선 자리마다 라벨 뒤 글자. 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 라벨 구간(직전
+     * 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는 낱말이 있으면(`다음 정기 결제일`, `12,000원 결제일`) 건너뛴다.
+     */
+    private fun standaloneLabels(text: String) =
+        slipDateLabel
+            .findAll(text)
+            .filter {
+                val prefix = text.substring(0, it.range.first)
+                val modified = labelSegment.find(prefix)?.let { m -> otherDay.containsMatchIn(m.groupValues[1]) } == true
+                !gluedLabel.containsMatchIn(prefix) && !modified
+            }.map { text.substring(it.range.last + 1) }
+
+    private val gluedLabel = Regex("[\\p{L}\\p{N}]$")
+    private const val SEGMENT_BREAK = "·・|｜/／、,，;；"
+    private val labelSegment = Regex("(?:^|[0-9$SEGMENT_BREAK])([^0-9$SEGMENT_BREAK]*)$")
+
+    /** 미래·과거·정기 거래를 뜻하는 낱말(`원`은 `원 결제일`과 금액 단위 둘 다라 막는다). 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다. */
+    private val otherDay = Regex("다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月")
+
+    /** 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다. */
+    private const val LABEL_GAP = "(?:$WS|[:：(（/／])*(?:DATE(?:$WS|[:：.])*)?"
+    private val labelOnly = Regex("^$LABEL_GAP$")
 
     /** 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자나 `-숫자`(`26/11/1507`, `26/11/15-0713`)가 이어지면 날짜가 아니다. 시각은 [joinDigits]가 띄어 둔다. */
     private val shortYear =
@@ -296,7 +281,7 @@ object ProposalBuilder {
      */
     private fun shortYearDate(rows: ProposalRows): String? {
         for (line in rows.lines) {
-            for (rest in standaloneLabels(slipDateLabel, line.text)) {
+            for (rest in standaloneLabels(line.text)) {
                 shortYearDate(rest)?.let { return it }
                 if (!labelOnly.matches(rest)) continue
                 val row = rows.observedRightOf(line).sortedBy { it.x }
@@ -325,15 +310,12 @@ object ProposalBuilder {
 
     private fun joinDigits(text: String) = digitGap.replace(text, "")
 
-    /** 지출 날짜로 쓸 첫 날짜. 달력에 없는 날(2월 30일)은 건너뛴다. */
-    fun isoDate(text: String): String? = datePattern.findAll(joinDigits(text)).firstNotNullOfOrNull(::calendarDate)
+    /** 줄의 첫 날짜. 달력에 없는 날(2월 30일)이면 날짜가 없다. */
+    fun isoDate(text: String): String? = datePattern.find(joinDigits(text))?.let(::calendarDate)
 
-    /** 날짜 꼴(월 1~12, 일 1~31)이 있는지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도 날짜 상자다. */
+    /** 줄의 첫 날짜가 날짜 꼴(월 1~12, 일 1~31)인지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도 날짜 상자다. */
     fun hasDate(text: String) =
-        datePattern.findAll(joinDigits(text)).any { m ->
-            val (_, mo, d) = m.destructured
-            mo.toInt() in 1..12 && d.toInt() in 1..31
-        }
+        datePattern.find(joinDigits(text))?.destructured?.let { (_, mo, d) -> mo.toInt() in 1..12 && d.toInt() in 1..31 } == true
 
     private fun calendarDate(
         year: Int,

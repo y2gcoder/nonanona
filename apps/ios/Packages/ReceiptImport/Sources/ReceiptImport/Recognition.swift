@@ -646,57 +646,15 @@ enum ProposalBuilder {
     return contains(jpyBefore, before) || contains(krwBefore, before)
   }
 
-  /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 앞쪽 경계는 `standaloneLabels`가 본다.
+  /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
   static let paymentDateLabel = "결제\(whitespace)*(?:일시|일자|일)(?![가-힣])"
 
-  /// 카드 전표의 `ご利用日`과 결제일 라벨.
-  private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
-
-  /// 독립된 라벨인지 라벨 앞 글자(`prefix`)로 본다. 라벨 앞이 글자·숫자로 붙었으면(`원결제일자`, `次回ご利用日`) 아니다. 라벨 구간(직전
-  /// 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지, 숫자 바로 뒤 금액 단위 `원`·`円`은 뺀다)에 다른 날을 뜻하는 낱말이 하나라도
-  /// 있으면(`다음 정기 결제일`, `차기 결제일`) 아니다. `12,300 원 결제일`의 `원`은 금액 단위다.
-  private static func standalone(_ prefix: String) -> Bool {
-    if contains(gluedLabel, prefix) { return false }
-    guard let segment = firstGroup(labelSegment, prefix) else { return true }
-    return !contains(otherDay, segment)
-  }
-
-  private static let gluedLabel = "[\\p{L}\\p{N}]$"
-  private static let segmentBreak = "·・|｜/／、,，;；"
-  private static let labelSegment =
-    "(?:^|[\(segmentBreak)]|[0-9](?:\(whitespace)*(?:원|円))?)([^0-9\(segmentBreak)]*)$"
-
-  /// 미래·과거·정기 거래를 뜻하는 낱말. 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다.
-  private static let otherDay = "다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月"
-
-  /// `pattern` 라벨이 독립된 라벨로 선 자리마다 라벨 뒤 글자.
-  private static func standaloneLabels(_ pattern: String, _ raw: String) -> [String] {
-    guard let label = try? NSRegularExpression(pattern: pattern) else { return [] }
-    let text = raw as NSString
-    return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
-      standalone(text.substring(to: found.range.location)) ? text.substring(from: found.range.upperBound) : nil
-    }
-  }
-
-  /// 라벨과 값 사이: 공백·콜론·괄호·`/`·`-`와 영문 병기 `DATE`(`(결제일):`, `[결제일]`, `결제일 - 2026/11/15`). 다른 낱말·번호
-  /// (`- 배송예정일`, `-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다.
-  private static let labelGap = "(?:\(whitespace)|[:：(（)）\\[［\\]］/／\\-‐–−])*(?:DATE(?:\(whitespace)|[:：.])*)?"
-  private static let labelOnly = "^\(labelGap)$"
-
-  /// 지출 날짜: 독립된 결제일 라벨 바로 뒤의 날짜, 라벨 줄에 날짜가 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 값이 없으면
-  /// 위에서부터 첫 날짜(ADR-0013). 라벨 줄의 다른 자리 날짜(`결제일 - 배송예정일 2026/11/20`)는 결제일 값이 아니다. 이 모두에서 날짜를
-  /// 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다(`shortYearDate`).
+  /// 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
+  /// 위에서부터 첫 날짜. 이 모두에서 날짜를 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다(`shortYearDate`).
   private static func date(_ rows: ProposalRows) -> String? {
-    var labels: [OCRLine] = []
-    for line in rows.lines {
-      let rests = standaloneLabels(paymentDateLabel, line.text)
-      if rests.isEmpty { continue }
-      let afterLabel = "^\(labelGap)\(datePattern)"
-      let valid = rests.lazy.compactMap { dateParts(afterLabel, joinDigits($0)).first }
-        .compactMap { calendarDate($0.0, $0.1, $0.2) }
-      if let date = valid.first { return date }
-      if isoDate(line.text) != nil { continue }
-      labels.append(line)
+    let labels = rows.lines.filter { matches(paymentDateLabel, $0.text) }
+    for line in labels {
+      if let date = isoDate(line.text) { return date }
       let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
       if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
@@ -704,6 +662,34 @@ enum ProposalBuilder {
       ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
       ?? shortYearDate(rows)
   }
+
+  /// 카드 전표의 `ご利用日`과 결제일 라벨.
+  private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
+
+  /// `slipDateLabel`이 독립된 라벨로 선 자리마다 라벨 뒤 글자. 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 라벨
+  /// 구간(직전 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는 낱말이 있으면(`다음 정기 결제일`,
+  /// `12,000원 결제일`) 건너뛴다.
+  private static func standaloneLabels(_ raw: String) -> [String] {
+    guard let label = try? NSRegularExpression(pattern: slipDateLabel) else { return [] }
+    let text = raw as NSString
+    return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
+      let prefix = text.substring(to: found.range.location)
+      let modified = firstGroup(labelSegment, prefix).map { contains(otherDay, $0) } ?? false
+      return contains(gluedLabel, prefix) || modified ? nil : text.substring(from: found.range.upperBound)
+    }
+  }
+
+  private static let gluedLabel = "[\\p{L}\\p{N}]$"
+  private static let segmentBreak = "·・|｜/／、,，;；"
+  private static let labelSegment = "(?:^|[0-9\(segmentBreak)])([^0-9\(segmentBreak)]*)$"
+
+  /// 미래·과거·정기 거래를 뜻하는 낱말(`원`은 `원 결제일`과 금액 단위 둘 다라 막는다). 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다.
+  private static let otherDay = "다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月"
+
+  /// 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이
+  /// 아니다.
+  private static let labelGap = "(?:\(whitespace)|[:：(（/／])*(?:DATE(?:\(whitespace)|[:：.])*)?"
+  private static let labelOnly = "^\(labelGap)$"
 
   /// 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자나 `-숫자`(`26/11/1507`, `26/11/15-0713`)가 이어지면 날짜가 아니다. 시각은
   /// `joinDigits`가 띄어 둔다.
@@ -716,7 +702,7 @@ enum ProposalBuilder {
   /// 다른 상자에서 멈춘다(`伝票番号` 상자 너머의 번호는 이 라벨의 값이 아니다).
   private static func shortYearDate(_ rows: ProposalRows) -> String? {
     for line in rows.lines {
-      for rest in standaloneLabels(slipDateLabel, line.text) {
+      for rest in standaloneLabels(line.text) {
         if let date = shortYearDate(rest) { return date }
         guard contains(labelOnly, rest) else { continue }
         let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
@@ -752,15 +738,15 @@ enum ProposalBuilder {
     }
   }
 
-  /// 지출 날짜로 쓸 첫 날짜. 달력에 없는 날(2월 30일)은 건너뛴다.
+  /// 줄의 첫 날짜. 달력에 없는 날(2월 30일)이면 날짜가 없다.
   static func isoDate(_ raw: String) -> String? {
-    dateParts(datePattern, joinDigits(raw)).lazy.compactMap { calendarDate($0.0, $0.1, $0.2) }.first
+    dateParts(datePattern, joinDigits(raw)).first.flatMap { calendarDate($0.0, $0.1, $0.2) }
   }
 
-  /// 날짜 꼴(월 1~12, 일 1~31)이 있는지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도 날짜
-  /// 상자다.
+  /// 줄의 첫 날짜가 날짜 꼴(월 1~12, 일 1~31)인지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도
+  /// 날짜 상자다.
   static func hasDate(_ raw: String) -> Bool {
-    dateParts(datePattern, joinDigits(raw)).contains { (1...12).contains($0.1) && (1...31).contains($0.2) }
+    dateParts(datePattern, joinDigits(raw)).first.map { (1...12).contains($0.1) && (1...31).contains($0.2) } ?? false
   }
 
   private static func calendarDate(_ year: Int, _ month: Int, _ day: Int) -> String? {

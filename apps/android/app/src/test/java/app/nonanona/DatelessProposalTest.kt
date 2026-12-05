@@ -168,6 +168,39 @@ class DatelessProposalTest {
             )
         }
 
+    /** 같은 배치의 영숫자 번호(`예약번호 | AB12CD` 등): 두 상자를 가림 후보로 고르고, 날짜만 넣고 확인해도 번호가 가게명으로 나가지 않는다(#141). */
+    @Test
+    fun maskedCodeNeverLeavesAsMerchant() =
+        runBlocking {
+            for (label in listOf("예약번호", "승인번호", "承認番号", "회원번호", "AUTH CODE")) {
+                val ocr =
+                    fixed(
+                        line(0, label, 30.0, 30.0, 130.0),
+                        line(1, "AB12CD", 240.0, 30.0, 120.0),
+                        line(2, "합계 26,510원", 30.0, 200.0, 180.0),
+                    )
+                val store = ReceiptDraftStore(tmp.newFolder())
+                store.create(DraftSource.Share, listOf(photo()))
+                val processor = ReceiptProcessor(store, store.list().single(), { ocr }, JvmFlattener)
+                processor.run()
+                val item = processor.snapshot().items.single()
+                assertEquals(label, ItemState.Ready, item.state)
+                val proposal = processor.proposal(item.id)
+                assertEquals(label, listOf(0, 1), proposal.suggestedMaskLineIds.sorted())
+                val review = ReviewDraft(date = "20261202").resolved(proposal)
+                val fields = (ReviewForm.validate(review.date, review.amount, review.currency, review.merchant) as Validation.Valid).fields
+                assertTrue(label, processor.confirm(item.id, fields, review.maskLineIds).maskVerified)
+                assertEquals(
+                    label,
+                    AllowedReceiptFields("2026-12-02", 26_510, "KRW", null),
+                    processor
+                        .outboundReceipts()
+                        .single()
+                        .receipt.fields,
+                )
+            }
+        }
+
     /** `합계 승인번호 W1234` 한 상자: 승인 코드를 금액으로 제안하지 않아 합계 없음 실패이고 경계를 지나는 것이 없다(#141). */
     @Test
     fun maskedNumberNeverLeavesAsAmount() =

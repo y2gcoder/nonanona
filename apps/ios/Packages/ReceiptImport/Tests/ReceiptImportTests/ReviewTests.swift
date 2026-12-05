@@ -350,6 +350,29 @@ struct DatelessProposalTests {
     #expect(outbound == AllowedReceiptFields(date: "2026-12-02", amountMinor: 12_300, currency: "KRW", merchant: nil))
   }
 
+  /// 같은 배치의 영숫자 번호(`예약번호 | AB12CD` 등): 두 상자를 가림 후보로 고르고, 날짜만 넣고 확인해도 번호가 가게명으로 나가지 않는다(#141).
+  @Test(arguments: ["예약번호", "승인번호", "承認番号", "회원번호", "AUTH CODE"])
+  func maskedCodeNeverLeavesAsMerchant(label: String) async throws {
+    let recognizer = FixedLinesRecognizer(lines: [
+      Self.line(0, label, x: 30, y: 30, width: 130), Self.line(1, "AB12CD", x: 240, y: 30, width: 120),
+      Self.line(2, "합계 26,510원", x: 30, y: 200, width: 180),
+    ])
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try fixture("receipt-r01.png")])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: recognizer)
+    await processor.run()
+    let id = item(await processor.snapshot(), .ready).id
+    let proposal = try await processor.proposal(id)
+    #expect(proposal.suggestedMaskLineIDs == [0, 1])
+    let review = ReviewDraft(date: "20261202").resolved(with: proposal)
+    let fields = try ReviewForm.validate(
+      date: review.date, amount: review.amount, currency: review.currency, merchant: review.merchant
+    ).get()
+    #expect(try await processor.confirm(id, fields: fields, maskLineIDs: review.maskLineIDs).maskVerified)
+    let outbound = try #require(try await processor.outboundReceipts().first).receipt.fields
+    #expect(outbound == AllowedReceiptFields(date: "2026-12-02", amountMinor: 26_510, currency: "KRW", merchant: nil))
+  }
+
   /// `합계 승인번호 W1234` 한 상자: 승인 코드를 금액으로 제안하지 않아 합계 없음 실패이고 경계를 지나는 것이 없다(#141).
   @Test func maskedNumberNeverLeavesAsAmount() async throws {
     let recognizer = FixedLinesRecognizer(lines: [

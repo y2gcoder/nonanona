@@ -130,10 +130,11 @@ dir = "apps/ios"
 run = "xcrun swift-format lint --strict --recursive --parallel Nonanona NonanonaShare NonanonaTests NonanonaUITests Packages/ReceiptImport"
 
 [tasks."ios:test"]
-description = "가져오기 패키지 테스트(macOS)와 앱 단위 테스트(시뮬레이터). IOS_DESTINATION으로 시뮬레이터를 바꾼다"
+description = "가져오기 패키지 테스트(macOS), 임시 폴더 두 프로세스 경합 시험(macOS, 약 10초), 앱 단위 테스트(시뮬레이터). IOS_DESTINATION으로 시뮬레이터를 바꾼다"
 dir = "apps/ios"
 run = [
   "swift test --package-path Packages/ReceiptImport",
+  "swift run --package-path Packages/ReceiptImport TransientFolderRace 20000",
   "xcodebuild test -quiet -project Nonanona.xcodeproj -scheme Nonanona -only-testing:NonanonaTests -destination \"${IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro}\"",
 ]
 

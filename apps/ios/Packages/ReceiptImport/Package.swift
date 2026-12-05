@@ -8,6 +8,7 @@ let package = Package(
   products: [.library(name: "ReceiptImport", targets: ["ReceiptImport"])],
   targets: [
     .target(name: "ReceiptImport"),
+    .executableTarget(name: "TransientFolderRace", dependencies: ["ReceiptImport"]),
     .testTarget(name: "ReceiptImportTests", dependencies: ["ReceiptImport"]),
   ]
 )

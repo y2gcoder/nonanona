@@ -651,9 +651,9 @@ object ProposalBuilder {
         rows: ProposalRows,
         masked: Set<Int>,
     ): Total? {
-        val main = total(rows, totalKeyword, null) ?: return total(rows, amountLabel, masked)
+        val main = total(rows, totalKeyword, masked, strict = false) ?: return total(rows, amountLabel, masked, strict = true)
         if (!commaGroups.matches(main.token) || grouped.matches(main.token)) return main
-        return total(rows, amountLabel, masked)?.takeIf { sameGroups(main, it) } ?: main
+        return total(rows, amountLabel, masked, strict = true)?.takeIf { sameGroups(main, it) } ?: main
     }
 
     /**
@@ -665,12 +665,14 @@ object ProposalBuilder {
 
     /**
      * 쉼표 형식이 어긋난 합계(`合計金額 ¥4,8080`)를 단독 `金額`의 금액(`¥4,000`)으로 바꿀 근거. `金額` 쪽이 바른 천 단위 금액이고,
-     * 첫 쉼표 앞 숫자와 쉼표 수, 통화 표시가 같다. 앞자리가 다르면(`合計 ¥1,2345`와 `金額 ¥2,000`) 바꾸지 않는다.
+     * 첫 쉼표 앞 숫자와 쉼표 수, 통화 표시가 같다. 앞자리가 다르면(`合計 ¥1,2345`와 `金額 ¥2,000`) 바꾸지 않는다. 통화 표시가 없는 합계는
+     * 통화를 사진 전체에서 추론하므로 바꾸지 않는다.
      */
     private fun sameGroups(
         main: Total,
         word: Total,
     ) = grouped.matches(word.token) &&
+        main.currency != null &&
         word.currency == main.currency &&
         main.token.substringBefore(',').substringBefore('，') == word.token.substringBefore(',').substringBefore('，') &&
         main.token.count { it in ",，" } == word.token.count { it in ",，" }
@@ -678,9 +680,9 @@ object ProposalBuilder {
     private fun total(
         rows: ProposalRows,
         keyword: Regex,
-        masked: Set<Int>?,
+        masked: Set<Int>,
+        strict: Boolean,
     ): Total? {
-        val strict = masked != null
         val labels = rows.lines.filter { keyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         val guarded = mutableSetOf<Int>()
         val fieldNames = mutableSetOf<Int>()
@@ -691,11 +693,18 @@ object ProposalBuilder {
             val scan = LabelScan(strict = strict)
             val right = rows.observedRightOf(line).let { if (strict) it.sortedBy(OcrLine::x) else it }
             val row = listOf(line) + right
-            scan.find(line.text, keyword, maskNext = rows.maskNext(line, row), following = rows.next(line, row)?.text)?.let { return it }
+            scan
+                .find(
+                    line.text,
+                    keyword,
+                    maskNext = rows.maskNext(line, row),
+                    following = rows.next(line, row)?.text,
+                    tail = rows.tail(line, row, masked),
+                )?.let { return it }
             for (other in right) {
                 if (scan.halted) break
                 if (other.id in rows.booked) continue
-                if (masked?.contains(other.id) == true) {
+                if (strict && other.id in masked) {
                     scan.guarded = true
                     continue
                 }
@@ -705,6 +714,7 @@ object ProposalBuilder {
                         beside = rows.beside(other, row),
                         maskNext = rows.maskNext(other, row),
                         following = rows.next(other, row)?.text,
+                        tail = rows.tail(other, row, masked),
                     )?.let { return it }
                 if (scan.namedField) fieldNames += other.id
             }
@@ -715,7 +725,7 @@ object ProposalBuilder {
         return rows.correctedValue(labels.filter { it.id !in fieldNames && it.id !in halted }) { label, other ->
             val box = if (strict) amountWordBox.matches(other.text) else amountBox.matches(other.text.trim())
             if (!box || hasDate(other.text) || other.id in rows.booked) return@correctedValue null
-            if (masked?.contains(other.id) == true) return@correctedValue null
+            if (strict && other.id in masked) return@correctedValue null
             LabelScan(label.id in guarded, strict).find(other.text)?.copy(needsReview = true)
         } ?: fallback
     }
@@ -760,6 +770,7 @@ object ProposalBuilder {
             beside: Beside = Beside.NONE,
             maskNext: String? = null,
             following: String? = null,
+            tail: String? = null,
         ): Total? {
             namedField = false
             taxes += taxOrCount.findAll(raw).map { it.value }
@@ -835,7 +846,7 @@ object ProposalBuilder {
                     continue
                 }
                 val before = text.substring(0, token.range.first)
-                val joined = joined(token.value, text.substring(token.range.last + 1), following)
+                val joined = joined(token.value, text.substring(token.range.last + 1), tail)
                 val value = joined?.value ?: token.value
                 val after = joined?.after ?: text.substring(token.range.last + 1)
                 val code =
@@ -945,27 +956,29 @@ object ProposalBuilder {
     private val groupedHead = Regex("^[0-9]{1,3}(?:[,，][0-9]{3})*[,，]$")
 
     /**
-     * 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않아야 하고
-     * (`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`은 아니다), 다음 상자는 세 자리와 円·원만 있어야 한다.
+     * 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않고
+     * 통화 단위(円·원·JPY·KRW)가 아닌 글자가 바로 붙지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`는 아니다),
+     * 다음 상자는 세 자리와 円·원만 있어야 한다.
      */
-    private val tailDigits = Regex("^$WS*([0-9０-９]{3})(?!$WS*[0-9０-９,，.点\\-‐–−])")
+    private val tailDigits = Regex("^$WS*([0-9０-９]{3})(?!$WS*[0-9０-９,，.点\\-‐–−])(?!(?!円|원|JPY|KRW)\\p{L})")
     private val tailBox = Regex("^$WS*([0-9０-９]{3})$WS*(?:円|원)?$WS*$")
     private val blank = Regex("^$WS*$")
 
     /**
      * 쉼표 뒤 공백·전각 숫자로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 상자가 나뉜 `¥4,` | `808`)을 하나로 잇는다. 쉼표로 끝나는 [value]가 바른 천 단위
-     * 앞부분이고 쉼표 뒤가 정확히 세 자리일 때만 잇는다. 같은 상자에 이을 것이 없을 때만 좌표상 바로 오른쪽 상자 [following]을 본다.
+     * 앞부분이고 쉼표 뒤가 정확히 세 자리일 때만 잇는다. 같은 상자에 이을 것이 없을 때만 이어 붙일 수 있는 바로 오른쪽 상자 [tail]
+     * ([ProposalRows.tail])을 본다.
      */
     private fun joined(
         value: String,
         after: String,
-        following: String?,
+        tail: String?,
     ): Joined? {
         if (!groupedHead.matches(value)) return null
         tailDigits.find(after)?.let { return Joined(value + ascii(it.groupValues[1]), after.substring(it.range.last + 1)) }
-        if (following == null || !blank.matches(after)) return null
-        val box = tailBox.find(following) ?: return null
-        return Joined(value + ascii(box.groupValues[1]), following.substring(box.groups[1]!!.range.last + 1))
+        if (tail == null || !blank.matches(after)) return null
+        val box = tailBox.find(tail) ?: return null
+        return Joined(value + ascii(box.groupValues[1]), tail.substring(box.groups[1]!!.range.last + 1))
     }
 
     private fun ascii(digits: String) = digits.map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
@@ -1014,6 +1027,25 @@ object ProposalBuilder {
             value: OcrLine,
             row: List<OcrLine>,
         ) = row.filter { it.id != value.id && it.x > value.x }.minByOrNull { it.x }
+
+        /**
+         * 쉼표로 끝나는 [value]에 이어 붙일 수 있는 좌표상 바로 오른쪽 상자의 원문. 그 상자가 가림 후보([masked])이거나, 두 상자
+         * 사이에 [value]와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽 상자로 건너가지 않는다.
+         */
+        fun tail(
+            value: OcrLine,
+            row: List<OcrLine>,
+            masked: Set<Int>,
+        ): String? {
+            val next = next(value, row) ?: return null
+            if (next.id in masked) return null
+            val between =
+                lines.any {
+                    it.id != value.id && it.id != next.id && it.x > value.x && it.x < next.x &&
+                        it.y < value.y + value.height && it.y + it.height > value.y
+                }
+            return next.text.takeUnless { between }
+        }
 
         /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자가 가림 표기만 있고([maskFragment]) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그 원문. */
         fun maskNext(

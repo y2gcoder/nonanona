@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ReceiptImport
 import SwiftUI
@@ -179,6 +180,61 @@ struct AdaptiveStateTests {
     #expect(model.uploadConfirmation == nil)
   }
 
+  /// 이 판 전에 확인된 두 장(가림 검증 표시 없음). 가림을 칠한 사본은 그대로 남아 같은 사본·요청 키로 올라가고, 원본과 픽셀이 같은
+  /// 사본은 확인 전으로 돌아가 다시 확인할 사진으로 센다. 되돌린 장은 다른 장의 올리기를 막지 않고, 다시 확인하면 함께 올라간다(#129).
+  @Test func earlierConfirmationsKeepPaintedCopiesAndReturnUnpaintedOnes() async throws {
+    let (first, draft) = try model()
+    await first.load()
+    try await until("처리가") { first.processing[draft.id]?.processedCount == 2 }
+    let items = try #require(first.processing[draft.id]?.items.sorted { $0.position < $1.position })
+    for item in items { first.debugConfirmWithSuggestions(draftID: draft.id, itemID: item.id) }
+    try await until("확인이") { first.confirmedCount(draftID: draft.id) == 2 }
+
+    // 이전 판이 남긴 확인: 검증 표시가 없다. 1번 사본은 정상으로 가린 그 사본, 2번 사본은 원본 그대로다.
+    let folder = root.appending(path: "receipt-import/drafts/\(draft.id)")
+    let manifestURL = folder.appending(path: "processing.json")
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+    var entries = try #require(json["items"] as? [[String: Any]])
+    for index in entries.indices {
+      var confirmed = try #require(entries[index]["confirmed"] as? [String: Any])
+      confirmed["maskVerified"] = nil
+      if entries[index]["id"] as? String == items[1].id {
+        let original = try Data(contentsOf: folder.appending(path: items[1].photoFileName))
+        let name = try #require(confirmed["artifactFileName"] as? String)
+        try original.write(to: folder.appending(path: "confirmed/\(name)"))
+        confirmed["artifactSHA256"] = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+      }
+      entries[index]["confirmed"] = confirmed
+      entries[index]["needsReconfirm"] = nil
+    }
+    json["items"] = entries
+    try JSONSerialization.data(withJSONObject: json).write(to: manifestURL)
+    let earlier = try #require(entries.first { $0["id"] as? String == items[0].id }?["confirmed"] as? [String: Any])
+    let earlierSHA = try #require(earlier["artifactSHA256"] as? String)
+
+    let (model, _) = try model()
+    await model.load()
+    try await until("초안이") { model.processing[draft.id]?.reconfirmCount == 1 }
+    let states = model.processing[draft.id]?.items.sorted { $0.position < $1.position }.map(\.state)
+    #expect(states == [.confirmed, .ready])
+    model.handle(url: URL(string: "nonanona://invite/SYNTHTRIPA01")!)
+    await model.joinPendingInvite()
+    await model.requestUpload(draftID: draft.id)
+    let beforeReconfirm = try #require(model.uploadConfirmation)
+    #expect(beforeReconfirm.receipts.map(\.itemID) == [items[0].id], "되돌린 장이 묶음을 막지 않는다")
+    #expect(beforeReconfirm.receipts.first?.artifactSHA256 == earlierSHA, "칠한 이전 사본은 그대로라 같은 요청 키")
+    model.cancelUploadConfirmation()
+
+    model.debugConfirmWithSuggestions(draftID: draft.id, itemID: items[1].id)
+    try await until("다시 확인이") { model.confirmedCount(draftID: draft.id) == 2 }
+    #expect(model.processing[draft.id]?.reconfirmCount == 0)
+    await model.requestUpload(draftID: draft.id)
+    let asked = try #require(model.uploadConfirmation)
+    #expect(asked.receipts.map(\.itemID) == items.map(\.id))
+    model.confirmUpload(asked)
+    try await until("올리기가") { model.uploads[draft.id] == .done(created: 2, replayed: 0) }
+  }
+
   /// 확인 창이 열린 사이 다른 초대로 올릴 곳이 바뀌면, 예전 확인으로는 아무것도 올리지 않는다.
   @Test func staleConfirmationForAnotherDestinationUploadsNothing() async throws {
     let (model, draft) = try model()
@@ -298,7 +354,7 @@ struct AdaptiveStateTests {
 
     faults.set(["processing.json"])
     await model.confirmAndNext(first)
-    #expect(model.confirmFailed.contains(first))
+    #expect(model.confirmFailed[first] == .storage)
     #expect(model.reviewing == first, "다음 사진으로 가지 않는다")
     #expect(model.item(first)?.state == .ready)
     #expect(model.resolvedReview(first).amount == "1600")
@@ -318,7 +374,7 @@ struct AdaptiveStateTests {
     model.retrySave(first)
     try await until("저장 안내가 사라지기가") { !model.draftSaveFailed.contains(first) }
     await model.confirmAndNext(first)
-    #expect(!model.confirmFailed.contains(first))
+    #expect(model.confirmFailed[first] == nil)
     #expect(model.item(first)?.confirmed?.fields.amountMinor == 1600)
   }
 

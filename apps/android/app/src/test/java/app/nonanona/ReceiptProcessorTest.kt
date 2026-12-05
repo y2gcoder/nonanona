@@ -6,6 +6,7 @@ import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.IncomingPhoto
 import app.nonanona.feature.receiptimport.ItemState
 import app.nonanona.feature.receiptimport.MaskRegion
+import app.nonanona.feature.receiptimport.MaskShape
 import app.nonanona.feature.receiptimport.OcrLine
 import app.nonanona.feature.receiptimport.OcrResult
 import app.nonanona.feature.receiptimport.OutboundManualEntry
@@ -13,7 +14,9 @@ import app.nonanona.feature.receiptimport.PngChunks
 import app.nonanona.feature.receiptimport.ProcessingFailure
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
+import app.nonanona.feature.receiptimport.ProposalBuilder
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
+import app.nonanona.feature.receiptimport.ReceiptFlattener
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ReceiptRecognizer
 import app.nonanona.feature.receiptimport.ReceiptStorageException
@@ -37,6 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.awt.Color
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -654,5 +658,457 @@ class ReceiptProcessorTest {
             assertEquals(manual, items.getValue(failed).confirmed?.fields)
             assertEquals(store.loadProcessing(draft.id), reopened.snapshot())
             assertEquals(listOf(ready), reopened.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    // 가림 적용 검증(#129): 확인할 때 올릴 사본의 픽셀로 본다. 바이트·메타데이터 차이에 기대지 않는다.
+
+    private fun processor(
+        store: ReceiptDraftStore,
+        flattener: ReceiptFlattener,
+    ) = ReceiptProcessor(store, store.list().single(), TruthRecognizer(), flattener)
+
+    /** 정답에서 r01의 민감 상자(TEL, 카드 번호) 픽셀 사각형. */
+    private fun sensitiveRects(): List<java.awt.Rectangle> =
+        truths.getJSONObject(0).getJSONArray("sensitive").let { a ->
+            (0 until a.length()).map {
+                val r = a.getJSONObject(it).getJSONArray("rect")
+                java.awt.Rectangle(r.getInt(0), r.getInt(1), r.getInt(2) - r.getInt(0), r.getInt(3) - r.getInt(1))
+            }
+        }
+
+    private fun png(image: java.awt.image.BufferedImage) = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+
+    /** 확인이 MaskNotPainted로 거절되고, 사본도 확인 상태도 남지 않고, 경계는 아무것도 내보내지 않는다. */
+    private suspend fun assertRefused(
+        store: ReceiptDraftStore,
+        processor: ReceiptProcessor,
+        id: String,
+    ) {
+        val proposal = processor.proposal(id)
+        try {
+            processor.confirm(id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            fail("unpainted mask must be refused at confirm")
+        } catch (e: ProcessorException) {
+            assertEquals(ProcessorError.MaskNotPainted, e.error)
+        }
+        val draftId = processor.draftId
+        assertEquals(
+            ItemState.Ready,
+            store
+                .loadProcessing(draftId)!!
+                .items
+                .single { it.id == id }
+                .state,
+        )
+        assertFalse("사본을 쓰지 않는다", store.artifactFile(draftId, "$id.png").exists())
+        assertTrue(processor.outboundReceipts().isEmpty())
+    }
+
+    /**
+     * 가림 0곳인 장(PDF 쪽처럼 사본이 원본 바이트와 같다)은 정상 장과 함께 나간다. 예전에는 Android 경계가
+     * artifact_equals_original로 묶음 전체를 거절했다(#126). 정상 가림도 픽셀 검증을 지난다.
+     */
+    @Test
+    fun maskFreePageLeavesWithMaskedPagesEvenWhenItsCopyEqualsTheOriginal() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            val draft = store.create(DraftSource.Share, listOf(fixture(0), fixture(1)))
+            val samePixels =
+                ReceiptFlattener { original, shapes ->
+                    val image = ImageIO.read(original)
+                    if (shapes(image.width, image.height).isEmpty()) original.readBytes() else JvmFlattener.flatten(original, shapes)
+                }
+            val processor = processor(store, samePixels)
+            processor.run()
+            val (masked, free) = processor.snapshot().items.map { it.id }
+            // 메타데이터 없는 PNG 쪽 그림처럼 원본에서 보조 청크를 뺀다(제안을 만든 뒤라 OCR 대역과 상관없다).
+            val page = store.photoFile(draft.id, draft.photos[1].name)
+            page.writeBytes(PngChunks.stripAncillary(page.readBytes()))
+
+            val maskedProposal = processor.proposal(masked)
+            assertTrue(maskedProposal.suggestedMaskLineIds.isNotEmpty())
+            processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
+            val freeReceipt = processor.confirm(free, processor.proposal(free).fields, emptySet())
+            assertArrayEquals(
+                "가림 0곳 사본은 원본과 같은 바이트",
+                page.readBytes(),
+                store.artifactFile(draft.id, freeReceipt.artifactFileName!!).readBytes(),
+            )
+            assertEquals(listOf(masked, free), processor.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    /** 확인한 첫 장을 이전 판(main)이 저장한 형식으로 바꾼다: 검증 표시가 없고, 사본은 [copy], 해시는 그 바이트에 맞다. */
+    private fun storeAsEarlierConfirmation(
+        root: java.io.File,
+        store: ReceiptDraftStore,
+        draftId: String,
+        receipt: app.nonanona.feature.receiptimport.ConfirmedReceipt,
+        copy: ByteArray,
+    ) {
+        store.artifactFile(draftId, receipt.artifactFileName!!).writeBytes(copy)
+        val file = java.io.File(java.io.File(java.io.File(root, "drafts"), draftId), "processing.json")
+        val json = org.json.JSONObject(file.readText())
+        val items = json.getJSONArray("items")
+        for (i in 0 until items.length()) {
+            val item = items.getJSONObject(i)
+            if (item.getString("id") != receipt.itemId) continue
+            item.remove("needsReconfirm")
+            item.getJSONObject("confirmed").apply {
+                remove("maskVerified")
+                put("artifactSha256", ProposalBuilder.sha256Hex(copy))
+            }
+        }
+        file.writeText(json.toString())
+    }
+
+    /** 처리기를 다시 열고(앱을 다시 연 것처럼) 이전 판 확인분 정리가 끝나게 돌린다. */
+    private suspend fun reopen(store: ReceiptDraftStore) = processor(store, TruthRecognizer()).also { it.run() }
+
+    /**
+     * OCR 제안이 놓친 번호를 수동 띠로 가려 확인한 이전 판 확인분(#129, ADR-0019). 사본이 원본 위에 가림을 칠했으므로 되돌리지 않고
+     * 같은 사본·해시·요청 키로 나간다. 되돌려 다시 열면 띠가 사라져 가림 0곳으로 돌아오던 문제를 막는다.
+     */
+    @Test
+    fun earlierConfirmationWithAHandDrawnBandLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val band = MaskRegion.of("band-1", topPercent = 70, heightPercent = 10)
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet(), listOf(band))
+            val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
+
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Confirmed, item.state)
+            assertFalse(item.needsReconfirm)
+            assertTrue(item.confirmed!!.earlierAccepted)
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals("같은 해시", old.artifactSha256, out.artifactSha256)
+            assertEquals(old.fields, out.receipt.fields)
+            val room =
+                app.nonanona.feature.trip
+                    .TripId("trip-synthetic")
+            assertEquals(
+                "같은 요청 키",
+                app.nonanona.feature.trip.ReceiptExpenseUpload
+                    .requestId(room, old.artifactSha256!!),
+                app.nonanona.feature.trip.ReceiptExpenseUpload
+                    .requestId(room, out.artifactSha256),
+            )
+        }
+
+    /**
+     * 예전 크기 규칙(긴 변 상한이 지금과 다름)으로 수동 띠를 구운 이전 판 확인분은 사본과 지금 원본의 크기가 달라 픽셀로 비교할 수 없다.
+     * 되돌리지 않고 main과 같은 수준으로 같은 사본·해시를 내보낸다(ADR-0019). 되돌리면 띠가 있던 사본을 지우고 가림 0곳으로 열린다.
+     */
+    @Test
+    fun earlierConfirmationBakedAtAnOldSizeLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val source = ImageIO.read(store.photoFile(draft.id, draft.photos[0].name))
+            val small = java.awt.image.BufferedImage(source.width / 2, source.height / 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            small.createGraphics().apply {
+                drawImage(source, 0, 0, small.width, small.height, null)
+                color = Color.BLACK
+                fillRect(0, small.height * 7 / 10, small.width, small.height / 10)
+                dispose()
+            }
+            val copy = ByteArrayOutputStream().also { ImageIO.write(small, "png", it) }.toByteArray()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
+
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Confirmed, item.state)
+            assertFalse(item.needsReconfirm)
+            assertTrue("사본을 지우지 않는다", store.artifactFile(draft.id, old.artifactFileName!!).isFile)
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals("같은 해시", ProposalBuilder.sha256Hex(copy), out.artifactSha256)
+            assertEquals(old.fields, out.receipt.fields)
+        }
+
+    /** 원본을 읽지 못하면 사본이 원본과 같은지 알 수 없다. 되돌리지 않고 main과 같은 수준으로 같은 사본을 내보낸다(ADR-0019). */
+    @Test
+    fun earlierConfirmationWithAnUnreadableOriginalLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
+            assertTrue(store.photoFile(draft.id, draft.photos[0].name).delete())
+
+            val reopened = reopen(store)
+            assertEquals(
+                ItemState.Confirmed,
+                reopened
+                    .snapshot()
+                    .items
+                    .single()
+                    .state,
+            )
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals(old.artifactSha256, out.artifactSha256)
+        }
+
+    /**
+     * 원본 파일과 바이트가 같은 이전 판 사본은 지금 굽기·디코드가 원본을 풀지 못해도 되돌리고 내보내지 않는다(main은 같은 바이트를
+     * artifact_equals_original로 막았다). 이전 확인분은 main보다 덜 보호하지 않는다(ADR-0019).
+     */
+    @Test
+    fun earlierCopyEqualToAnUndecodableOriginalReturnsForReview() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val photo = store.photoFile(draft.id, draft.photos[0].name)
+            val broken = photo.readBytes().copyOfRange(0, 33) + ByteArray(4096) { -1 }
+            photo.writeBytes(broken)
+            assertTrue("원본을 풀지 못한다", runCatching { JvmFlattener.flatten(photo) { _, _ -> emptyList() } }.isFailure)
+            storeAsEarlierConfirmation(root, store, draft.id, old, broken)
+
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Ready, item.state)
+            assertTrue(item.needsReconfirm)
+            assertFalse("사본은 버린다", store.artifactFile(draft.id, old.artifactFileName!!).exists())
+            assertEquals(emptyList<String>(), reopened.outboundReceipts().map { it.receipt.itemId })
+            val review = reopened.review(id)!!
+            assertEquals("확인한 값 그대로", old.fields.date, review.date)
+            assertEquals(ReviewForm.amountText(old.fields.amountMinor, old.fields.currency), review.amount)
+        }
+
+    /** 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음). */
+    @Test
+    fun earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val proposal = processor.proposal(id)
+            assertTrue(proposal.fields.merchant != null)
+            val old = processor.confirm(id, proposal.fields.copy(merchant = null), proposal.suggestedMaskLineIds.toSet())
+            storeAsEarlierConfirmation(root, store, draft.id, old, store.artifactFile(draft.id, old.artifactFileName!!).readBytes())
+
+            val out = reopen(store).outboundReceipts().single()
+            assertEquals(null, out.receipt.fields.merchant)
+            assertEquals(old.fields, out.receipt.fields)
+            assertEquals(old.artifactSha256, out.artifactSha256)
+        }
+
+    /**
+     * 사본 픽셀이 원본과 같은 이전 판 확인분은 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 나가지 않는다. 그 장만 확인 전으로 돌아가고
+     * (사본 삭제, 확인한 값은 빈 가게 이름까지 그대로 검토 입력에, 저장돼 있지 않은 가림 선택은 비움) 다른 장은 나간다.
+     * 고치지 않고 다시 확인하면 같은 사본이라 같은 요청 키다.
+     */
+    @Test
+    fun earlierConfirmationWithoutPaintReturnsForReviewKeepingValues() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0), fixture(1)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val (bare, masked) = processor.snapshot().items.map { it.id }
+            val bareFields = processor.proposal(bare).fields.copy(merchant = null)
+            val bareOld = processor.confirm(bare, bareFields, emptySet())
+            val maskedProposal = processor.proposal(masked)
+            val maskedOld = processor.confirm(masked, maskedProposal.fields, maskedProposal.suggestedMaskLineIds.toSet())
+            val unpainted = JvmFlattener.flatten(store.photoFile(draft.id, draft.photos[0].name)) { _, _ -> emptyList() }
+            storeAsEarlierConfirmation(root, store, draft.id, bareOld, unpainted)
+            storeAsEarlierConfirmation(
+                root,
+                store,
+                draft.id,
+                maskedOld,
+                store.artifactFile(draft.id, maskedOld.artifactFileName!!).readBytes(),
+            )
+
+            val reopened = reopen(store)
+            val returned = reopened.snapshot().items.first { it.id == bare }
+            assertEquals(ItemState.Ready, returned.state)
+            assertTrue(returned.needsReconfirm)
+            assertEquals(1, reopened.snapshot().reconfirmCount)
+            assertFalse("사본은 버린다", store.artifactFile(draft.id, bareOld.artifactFileName!!).exists())
+            assertEquals("다른 장은 나간다", listOf(masked), reopened.outboundReceipts().map { it.receipt.itemId })
+
+            val review = reopened.review(bare)!!
+            assertEquals("", review.merchant)
+            assertEquals(emptyList<Int>(), review.maskLineIds)
+            val resolved = review.resolved(reopened.proposal(bare))
+            val fields =
+                (
+                    ReviewForm.validate(
+                        resolved.date,
+                        resolved.amount,
+                        resolved.currency,
+                        resolved.merchant,
+                    ) as Validation.Valid
+                ).fields
+            assertEquals("확인한 값 그대로(빈 가게 이름 포함)", bareFields, fields)
+            assertTrue(resolved.maskLineIds.isEmpty())
+
+            val again = reopened.confirm(bare, fields, resolved.maskLineIds)
+            assertTrue(again.maskVerified)
+            assertEquals("고치지 않고 다시 확인하면 같은 사본·요청 키", ProposalBuilder.sha256Hex(unpainted), again.artifactSha256)
+            assertEquals(0, reopened.snapshot().reconfirmCount)
+            assertEquals(listOf(bare, masked), reopened.outboundReceipts().map { it.receipt.itemId })
+        }
+
+    /**
+     * 가림을 칠하지 않은 사본이 원본과 메타데이터(sBIT 같은 보조 청크)만 다르다. 바이트로는 원본과 달라 예전 경계를 지났다.
+     * 픽셀로는 가림이 없어 확인에서 거절한다.
+     */
+    @Test
+    fun unpaintedCopyThatDiffersOnlyInMetadataIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, ReceiptFlattener { original, _ -> original.readBytes() })
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val photo = store.photoFile(draft.id, draft.photos[0].name)
+            val stripped = PngChunks.stripAncillary(photo.readBytes())
+            val sBit = byteArrayOf(0, 0, 0, 3, 's'.code.toByte(), 'B'.code.toByte(), 'I'.code.toByte(), 'T'.code.toByte(), 8, 8, 8)
+            val crc =
+                java.util.zip
+                    .CRC32()
+                    .apply { update(sBit, 4, 7) }
+                    .value
+            val withSBit =
+                stripped.copyOfRange(0, 33) + sBit +
+                    java.nio.ByteBuffer
+                        .allocate(4)
+                        .putInt(crc.toInt())
+                        .array() +
+                    stripped.copyOfRange(33, stripped.size)
+            photo.writeBytes(withSBit)
+            assertEquals(listOf("IHDR", "sBIT"), PngChunks.names(withSBit).take(2))
+            assertFalse("바이트로는 원본과 다르다", PngChunks.stripAncillary(withSBit).contentEquals(withSBit))
+            assertRefused(store, processor, id)
+        }
+
+    /** 민감 상자 하나의 가운데가 원본 픽셀로 남은 사본(일부만 칠함)은 거절한다. */
+    @Test
+    fun partlyPaintedCopyIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(fixture(0)))
+            val hole = sensitiveRects().last().let { java.awt.Rectangle(it.x + it.width / 2 - 6, it.y + it.height / 2 - 3, 12, 6) }
+            val partly =
+                ReceiptFlattener { original, shapes ->
+                    val source = ImageIO.read(original)
+                    val image = ImageIO.read(JvmFlattener.flatten(original, shapes).inputStream())
+                    for (y in hole.y until hole.y + hole.height) {
+                        for (x in hole.x until hole.x + hole.width) {
+                            image.setRGB(
+                                x,
+                                y,
+                                source.getRGB(x, y),
+                            )
+                        }
+                    }
+                    png(image)
+                }
+            val processor = processor(store, partly)
+            processor.run()
+            assertRefused(
+                store,
+                processor,
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id,
+            )
+        }
+
+    /** 같은 가림을 아래로 40픽셀 어긋나게 칠한 사본은 거절한다. */
+    @Test
+    fun copyPaintedInTheWrongPlaceIsRefused() =
+        runBlocking {
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(fixture(0)))
+
+            fun shifted(shape: MaskShape): MaskShape =
+                when (shape) {
+                    is MaskShape.Rect -> shape.copy(top = shape.top + 40, bottom = shape.bottom + 40)
+                    is MaskShape.Quad -> shape.copy(ys = shape.ys.map { it + 40 })
+                    is MaskShape.Restore -> MaskShape.Restore(shifted(shape.area))
+                }
+            val processor =
+                processor(
+                    store,
+                    ReceiptFlattener {
+                        original,
+                        shapes,
+                        ->
+                        JvmFlattener.flatten(original) { w, h -> shapes(w, h).map(::shifted) }
+                    },
+                )
+            processor.run()
+            assertRefused(
+                store,
+                processor,
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id,
+            )
         }
 }

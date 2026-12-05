@@ -13,6 +13,7 @@ import app.nonanona.feature.account.SignInFailure
 import app.nonanona.feature.account.SignInProvider
 import app.nonanona.feature.receiptimport.AllowedReceiptFields
 import app.nonanona.feature.receiptimport.BoundaryViolation
+import app.nonanona.feature.receiptimport.ConfirmFailure
 import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.FieldProblem
 import app.nonanona.feature.receiptimport.ImportOutcome
@@ -254,7 +255,7 @@ data class AppUiState(
     /** 검토 입력을 디스크에 쓰지 못한 사진(입력은 메모리에 남아 있다). 다음 저장이 성공하면 지운다. */
     val draftSaveFailed: Set<Route.Receipt> = emptySet(),
     /** "확인하고 다음"이 디스크에 확인을 남기지 못한 사진. 확인되지 않았고 입력·선택은 그대로다. */
-    val confirmFailed: Set<Route.Receipt> = emptySet(),
+    val confirmFailed: Map<Route.Receipt, ConfirmFailure> = emptyMap(),
     /** 품목별 나누기 계획(기기 안 초안 폴더에만 있다), 저장 실패, 번역 상태. 키는 확인한 영수증. */
     val itemPlans: Map<Route.Receipt, ItemPlan> = emptyMap(),
     val itemPlanSaveFailed: Set<Route.Receipt> = emptySet(),
@@ -734,17 +735,23 @@ class AppViewModel(
                 ?: return
         mutableState.update { it.copy(confirming = target, confirmFailed = it.confirmFailed - target) }
         viewModelScope.launch {
-            val ok =
+            val failure =
                 runCatching {
                     when (item.state) {
                         ItemState.Ready -> processor.confirm(target.itemId, fields, resolved.maskLineIds, resolved.regions)
                         ItemState.Failed -> processor.confirmManual(target.itemId, fields)
                         else -> error("not reviewable")
                     }
-                }.isSuccess
-            if (!ok) {
+                }.exceptionOrNull()
+            if (failure != null) {
                 // 확인이 디스크에 남지 않았다. 확인 전 상태·입력·선택을 그대로 두고 알린다.
-                mutableState.update { it.copy(confirming = null, confirmFailed = it.confirmFailed + target) }
+                val reason =
+                    if ((failure as? ProcessorException)?.error == ProcessorError.MaskNotPainted) {
+                        ConfirmFailure.MaskNotPainted
+                    } else {
+                        ConfirmFailure.Storage
+                    }
+                mutableState.update { it.copy(confirming = null, confirmFailed = it.confirmFailed + (target to reason)) }
                 return@launch
             }
             // 여기부터는 처리기가 확인을 디스크에 쓴 뒤다.

@@ -121,6 +121,15 @@ sealed interface ReviewEdit {
     ) : ReviewEdit
 }
 
+/** "확인하고 다음"이 확인하지 못한 이유. 어느 쪽이든 확인 전 상태와 입력은 그대로다. */
+enum class ConfirmFailure {
+    /** 확인 상태나 사본을 기기에 쓰지 못했다. */
+    Storage,
+
+    /** 확인할 사본에 가림이 칠해지지 않았다. 그 사진은 올리지 않는다. */
+    MaskNotPainted,
+}
+
 /** 검토 화면이 그리는 값. 화면은 이 값과 동작만 알고, 저장·굽기는 ViewModel과 처리기가 맡는다. */
 class ReceiptReviewContent(
     val item: ProcessingItem,
@@ -138,7 +147,7 @@ class ReceiptReviewContent(
     /** 고친 입력을 디스크에 쓰지 못했다(입력은 화면·메모리에 남아 있다). */
     val saveFailed: Boolean = false,
     /** 확인을 디스크에 남기지 못했다(확인되지 않았다). */
-    val confirmFailed: Boolean = false,
+    val confirmFailure: ConfirmFailure? = null,
 )
 
 class ReceiptReviewActions(
@@ -240,6 +249,17 @@ private fun Header(
             )
         }
         Text(item.guidance(), style = TextRoles.supporting)
+        // 사본이 원본과 같아 되돌린 이전 판 확인분(#129): 전에 고른 가림이 남지 않았으니 다시 고르게 알린다.
+        if (item.state == ItemState.Ready && item.needsReconfirm) {
+            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+                Text(
+                    stringResource(R.string.review_mask_reconfirm),
+                    style = TextRoles.supporting,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(Spacing.m).testTag("mask_reconfirm_notice"),
+                )
+            }
+        }
         // 자동 가림이 불확실한 사진(MaskCheck): 안내 한 줄. 확인을 막지 않고, 가린 사본 미리보기는 펼쳐 연다(AppViewModel).
         if (item.state == ItemState.Ready && content.proposal?.maskCheck?.needsReview == true) {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
@@ -666,9 +686,14 @@ private fun ConfirmBar(
         enabled = !hasProblems && !content.busy,
         buttonModifier = Modifier.testTag("review_confirm_next"),
     ) {
-        if (content.confirmFailed) {
+        if (content.confirmFailure != null) {
             Text(
-                stringResource(R.string.review_confirm_error),
+                stringResource(
+                    when (content.confirmFailure) {
+                        ConfirmFailure.Storage -> R.string.review_confirm_error
+                        ConfirmFailure.MaskNotPainted -> R.string.review_confirm_mask_error
+                    },
+                ),
                 style = DesignTypography.supporting,
                 color = colors.error,
                 modifier = Modifier.testTag("review_confirm_error"),

@@ -17,7 +17,6 @@ import app.nonanona.feature.receiptimport.OcrResult
 import app.nonanona.feature.receiptimport.ProcessorError
 import app.nonanona.feature.receiptimport.ProcessorException
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
-import app.nonanona.feature.receiptimport.ReceiptFlattener
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.feature.receiptimport.ReceiptReadException
 import app.nonanona.feature.receiptimport.ReceiptStorageException
@@ -32,9 +31,7 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayOutputStream
 import java.io.File
-import javax.imageio.ImageIO
 
 /** 품목 나누기 공통 예제(apps/fixtures/items/examples.json). iOS ReceiptImport 테스트가 같은 파일을 읽는다. */
 class ReceiptItemsTest {
@@ -243,13 +240,7 @@ class ReceiptItemsTest {
         assertEquals(p4, ItemPlan.fromJson(p4.toJson()))
     }
 
-    private val flattener =
-        ReceiptFlattener { original, _ ->
-            val source = ImageIO.read(original)
-            val image = java.awt.image.BufferedImage(source.width, source.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
-            image.createGraphics().apply { drawImage(source, 0, 0, null) }.dispose()
-            ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
-        }
+    private val flattener = JvmFlattener
 
     /** 공통 예제 single_line_rows의 OCR 줄(r01과 같은 글자)을 돌려주는 대역. 실제 ML Kit은 에뮬레이터 E2E에서 확인한다. */
     private val rowsOcr = ocr(examples.getJSONArray("extraction").getJSONObject(0).getJSONArray("lines"))

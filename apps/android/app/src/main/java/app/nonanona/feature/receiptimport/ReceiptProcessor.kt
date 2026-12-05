@@ -58,6 +58,74 @@ class ReceiptProcessor(
         store.saveProcessing(manifest)
     }
 
+    private var earlierSettled = false
+
+    /**
+     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 읽은 원본 파일과 바이트가 같거나
+     * 같은 원본을 지금 규칙으로 가림 없이 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로
+     * 되돌린다. 확인한 값(빈 가게 이름 포함)은 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. 픽셀이 다르거나
+     * 비교할 수 없으면(크기가 다름, 원본·사본을 읽거나 풀지 못함) main과 같은 수준으로 받아들여 [ConfirmedReceipt.earlierAccepted]만 남긴다. 사용자의 가림·값·사본·해시·요청 키는
+     * 그대로이고, 해시·청크는 반출 경계가 main처럼 다시 본다. [mutex] 안에서 부른다.
+     */
+    private suspend fun settleEarlierConfirmations() {
+        if (earlierSettled) return
+        val earlier =
+            manifest.items.filter {
+                it.state == ItemState.Confirmed &&
+                    it.confirmed?.let { c -> !c.isManualEntry && !c.mayLeaveDevice } == true
+            }
+        if (earlier.isNotEmpty()) {
+            val unpainted = runInterruptible(dispatcher) { earlier.filter(::sameAsOriginal).map { it.id }.toSet() }
+            for (item in earlier.filter { it.id in unpainted }) {
+                val fields = item.confirmed!!.fields
+                val review =
+                    ReviewDraft(
+                        date = fields.date,
+                        amount = ReviewForm.amountText(fields.amountMinor, fields.currency),
+                        currency = fields.currency,
+                        merchant = fields.merchant ?: "",
+                        maskLineIds = emptyList(),
+                    )
+                store.writeAtomic(store.reviewFile(draftId, item.id), review.toJson().toByteArray())
+            }
+            val earlierIds = earlier.map { it.id }.toSet()
+            val next =
+                manifest.copy(
+                    items =
+                        manifest.items.map { item ->
+                            when {
+                                item.id in unpainted -> item.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
+                                item.id in earlierIds -> item.copy(confirmed = item.confirmed!!.copy(earlierAccepted = true))
+                                else -> item
+                            }
+                        },
+                )
+            store.saveProcessing(next)
+            manifest = next
+            onChange(manifest)
+            for (item in earlier.filter { it.id in unpainted }) {
+                store.artifactFile(draftId, item.confirmed!!.artifactFileName!!).delete()
+            }
+        }
+        earlierSettled = true
+    }
+
+    /**
+     * 이전 판 확인분의 사본이 해시와 맞고 원본과 같다고 확인됐는지. 읽은 원본 파일과 바이트가 같으면 풀지 않고 같다(main이 막던 경우다).
+     * 아니면 픽셀로 비교한다. 읽거나 풀거나 비교하지 못하면 거짓이다.
+     */
+    private fun sameAsOriginal(item: ProcessingItem): Boolean =
+        runCatching {
+            val c = item.confirmed!!
+            val copy = store.artifactFile(draftId, c.artifactFileName!!).readBytes()
+            val photo = store.photoFile(draftId, item.photoFileName)
+            ProposalBuilder.sha256Hex(copy) == c.artifactSha256 &&
+                (
+                    photo.readBytes().contentEquals(copy) ||
+                        MaskPaint.samePixels(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
+                )
+        }.getOrDefault(false)
+
     suspend fun snapshot(): ProcessingManifest = mutex.withLock { manifest }
 
     /**
@@ -99,6 +167,7 @@ class ReceiptProcessor(
     suspend fun run() {
         if (!running.compareAndSet(false, true)) return
         try {
+            mutex.withLock { settleEarlierConfirmations() }
             coroutineScope { repeat(limit) { launch { work() } } }
         } finally {
             running.set(false)
@@ -192,13 +261,26 @@ class ReceiptProcessor(
         mutex.withLock {
             val item = find(id, ItemState.Ready)
             check(fields)
-            val artifact = flatten(item, maskLineIds, regions)
+            val shapes = shapes(item, maskLineIds, regions)
+            val artifact =
+                runInterruptible(dispatcher) {
+                    val photo = store.photoFile(draftId, item.photoFileName)
+                    if (hooks.unpaintedMaskAtPosition == item.position) {
+                        MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }
+                    } else {
+                        MaskedArtifact.flatten(flattener, photo, shapes)
+                    }
+                }
+            // 올릴 바이트 그대로 디코드해 칠할 가림이 칠해졌는지 본다. 해시를 여기서 고정하므로 경계는 같은 바이트만 보낸다.
+            if (!runInterruptible(dispatcher) { MaskPaint.isPainted(artifact.pngBytes, shapes) }) {
+                throw ProcessorException(ProcessorError.MaskNotPainted)
+            }
             val fileName = "$id.png"
             val artifactFile = store.artifactFile(draftId, fileName)
             store.writeAtomic(artifactFile, artifact.pngBytes)
-            val receipt = ConfirmedReceipt(id, fields, fileName, artifact.sha256)
+            val receipt = ConfirmedReceipt(id, fields, fileName, artifact.sha256, maskVerified = true)
             try {
-                commit(item.copy(state = ItemState.Confirmed, confirmed = receipt))
+                commit(item.copy(state = ItemState.Confirmed, confirmed = receipt, needsReconfirm = false))
             } catch (e: ReceiptStorageException) {
                 // 확인 상태를 디스크에 쓰지 못했다. 사본을 지우고 확인 전 상태(검토 입력 포함)를 그대로 둔다.
                 artifactFile.delete()
@@ -288,37 +370,43 @@ class ReceiptProcessor(
         maskLineIds: Set<Int>,
         regions: List<MaskRegion>,
     ): MaskedArtifact {
+        val shapes = shapes(item, maskLineIds, regions)
+        return runInterruptible(dispatcher) { MaskedArtifact.flatten(flattener, store.photoFile(draftId, item.photoFileName), shapes) }
+    }
+
+    /** 저장한 픽셀 크기가 아니라 굽는(디코딩한) 크기로 투영한다(이전 디코딩 규칙의 초안도 같은 자리, B1). */
+    private fun shapes(
+        item: ProcessingItem,
+        maskLineIds: Set<Int>,
+        regions: List<MaskRegion>,
+    ): (Int, Int) -> List<MaskShape> {
         val proposal = OcrProposal.fromJson(store.proposalFile(draftId, item.id).readText())
-        // 저장한 픽셀 크기가 아니라 지금 디코딩한 크기로 투영한다(이전 디코딩 규칙의 초안도 같은 자리, B1).
-        return runInterruptible(dispatcher) {
-            MaskedArtifact.flatten(flattener, store.photoFile(draftId, item.photoFileName)) { width, height ->
-                // 추천 밖에서 사용자가 켠 줄은 마지막 검정에 들어가 보존 상자 되돌림에 풀리지 않는다.
-                Masking.shapes(proposal.ocr.lines, maskLineIds, proposal.suggestedMaskLineIds.toSet(), width, height) +
-                    Masking.regionRects(regions, width, height)
-            }
+        return { width, height ->
+            // 추천 밖에서 사용자가 켠 줄은 마지막 검정에 들어가 보존 상자 되돌림에 풀리지 않는다.
+            Masking.shapes(proposal.ocr.lines, maskLineIds, proposal.suggestedMaskLineIds.toSet(), width, height) +
+                Masking.regionRects(regions, width, height)
         }
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 사본이 확인 당시와 같고, 허용한 PNG 청크만 있고,
-     * 원본과 다른 바이트인지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 근거가 있고([ConfirmedReceipt.mayLeaveDevice], 이전 판 확인분은
+     * 먼저 정리한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
         mutex.withLock {
+            settleEarlierConfirmations()
             manifest.items.mapNotNull { item ->
                 val receipt = item.confirmed?.takeIf { item.state == ItemState.Confirmed } ?: return@mapNotNull null
                 // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
                 val fileName = receipt.artifactFileName ?: return@mapNotNull null
                 val expected = receipt.artifactSha256 ?: return@mapNotNull null
+                if (!receipt.mayLeaveDevice) throw BoundaryViolation("mask_unverified")
                 val artifact = store.artifactFile(draftId, fileName)
                 if (!artifact.isFile) throw BoundaryViolation("artifact_missing")
                 val bytes = artifact.readBytes()
                 if (ProposalBuilder.sha256Hex(bytes) != expected) throw BoundaryViolation("artifact_hash_mismatch")
                 PngChunks.names(bytes).firstOrNull { it !in PngChunks.allowed }?.let {
                     throw BoundaryViolation("disallowed_png_chunk")
-                }
-                if (store.photoFile(draftId, item.photoFileName).readBytes().contentEquals(bytes)) {
-                    throw BoundaryViolation("artifact_equals_original")
                 }
                 // 검사한 바이트를 그대로 넘긴다. 검사 뒤에 파일을 다시 읽지 않는다.
                 OutboundReceipt(receipt, bytes, expected)

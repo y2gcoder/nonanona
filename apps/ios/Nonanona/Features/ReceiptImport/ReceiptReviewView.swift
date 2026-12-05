@@ -31,8 +31,23 @@ struct ReceiptReviewContent {
   let busy: Bool
   /// 고친 입력을 디스크에 쓰지 못했다(입력은 화면·메모리에 남아 있다).
   let saveFailed: Bool
-  /// 확인을 디스크에 남기지 못했다(확인되지 않았다).
-  let confirmFailed: Bool
+  /// "확인하고 다음"이 확인하지 못한 이유(확인되지 않았다).
+  let confirmFailure: ConfirmFailure?
+}
+
+/// "확인하고 다음"이 확인하지 못한 이유. 어느 쪽이든 확인 전 상태와 입력은 그대로다.
+enum ConfirmFailure: Equatable {
+  /// 확인 상태나 사본을 기기에 쓰지 못했다.
+  case storage
+  /// 확인할 사본에 가림이 칠해지지 않았다. 그 사진은 올리지 않는다.
+  case maskNotPainted
+
+  var message: String {
+    switch self {
+    case .storage: "확인을 저장하지 못했어요. 아직 확인되지 않았고 입력은 그대로예요. 다시 눌러 주세요."
+    case .maskNotPainted: "가림이 사본에 칠해지지 않아 확인하지 않았어요. 이 사진은 올리지 않아요. 다시 눌러 주세요."
+    }
+  }
 }
 
 struct ReceiptReviewActions {
@@ -126,6 +141,13 @@ struct ReceiptReviewView: View {
           .accessibilityIdentifier("review-progress")
       }
       Text(item.reviewGuidance).textRole(.supporting).foregroundStyle(Palette.content)
+      if item.state == .ready, item.needsReconfirm {
+        // 사본이 원본과 같아 되돌린 이전 판 확인분(#129): 전에 고른 가림이 남지 않았으니 다시 고르게 알린다.
+        Text("전에 가린 곳이 사본에 적용되지 않았을 수 있어요. 가림을 다시 확인해 주세요.")
+          .textRole(.supporting)
+          .foregroundStyle(Palette.attention)
+          .accessibilityIdentifier("review-mask-reconfirm")
+      }
       if item.state == .ready, let proposal = content.proposal, proposal.needsMaskReview != false {
         Text("가림이 충분한지 확실하지 않아요. 번호가 보이지 않는지 확인해 주세요.")
           .textRole(.supporting)
@@ -373,8 +395,8 @@ struct ReceiptReviewView: View {
 
   private func confirmBar(pinned: Bool) -> some View {
     BottomBar(pinned: pinned) {
-      if content.confirmFailed {
-        Text("확인을 저장하지 못했어요. 아직 확인되지 않았고 입력은 그대로예요. 다시 눌러 주세요.")
+      if let failure = content.confirmFailure {
+        Text(failure.message)
           .textRole(.supporting).foregroundStyle(Palette.error).frame(maxWidth: .infinity, alignment: .leading)
           .accessibilityIdentifier("review-confirm-error")
       }

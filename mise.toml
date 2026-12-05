@@ -105,6 +105,11 @@ description = "에뮬레이터 E2E(PDF 가져오기, 테스트 구현체): 가�
 dir = "apps/android"
 run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_pdf.py app/build/outputs/apk/debug/app-debug.apk"
 
+[tasks."android:e2e-mask-check"]
+description = "에뮬레이터 E2E(가림 적용 픽셀 검증 #129, 테스트 구현체): 가상 영수증 3장 → 검토 화면에서 정상 가림·가림 0곳 확인 → 가림을 칠하지 않게 한 장은 확인에서 막히고 알림 → 호스트 픽셀 검사 → 올림 2장. 실행 중인 에뮬레이터 하나가 필요하다. 인자: [증거 폴더]"
+dir = "apps/android"
+run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug -Pnonanona.backend=test && python3 -I scripts/e2e_mask_check.py app/build/outputs/apk/debug/app-debug.apk"
+
 [tasks."android:pdf-check"]
 description = "에뮬레이터에서 실제 PdfRenderer·ML Kit으로 PDF 가져오기를 확인한다(암호·깨진 PDF, 쪽 PNG만 남는지). 인자: [--sweep 100,150,200] [증거 폴더]. --sweep은 해상도마다 OCR 제안을 정답·원본 사진과 비교한다"
 dir = "apps/android"
@@ -159,6 +164,11 @@ run = "scripts/e2e-receipts.sh"
 description = "시뮬레이터 E2E(PDF 가져오기, 테스트 구현체): 파일 앱에서 사진 6장 + 공통 가상 PDF(스캔형·텍스트형·암호·깨진) + 글 파일 공유 → 암호·깨진 PDF와 글 파일만 알리고 12장을 초안 [10, 2]로 담기 → 초안 폴더에 PDF·글자 층·문서 정보 흔적 없음 → 사진·쪽마다 OCR·개발용 확인으로 가린 사본 검사 → 사진만 14장 공유 → [10, 4] → 앱 안 PDF 고르기로 30쪽 → 초안 3개, 담기·읽기 시간과 앱·공유 확장 최대 메모리 기록. 인자: <시뮬레이터 UDID> [증거 폴더]"
 dir = "apps/ios"
 run = "scripts/e2e-pdf.sh"
+
+[tasks."ios:e2e-mask-check"]
+description = "시뮬레이터 E2E(가림 적용 픽셀 검증 #129, 테스트 구현체): 가상 영수증 3장 → 검토 화면에서 정상 가림·가림 0곳 확인 → 가림을 칠하지 않게 한 장은 확인에서 막히고 알림 → 호스트 픽셀 검사 → 사본을 바꾸면 올리기 요청이 실패를 알림 → 되돌려 올림 2장. 인자: <시뮬레이터 UDID> [증거 폴더]"
+dir = "apps/ios"
+run = "scripts/e2e-mask-check.sh"
 
 [tasks."ios:e2e-adaptive"]
 description = "시뮬레이터 E2E(적응형 화면, 테스트 구현체): 읽는 중 회전 → 같은 초안·처리 상태, 중복 OCR 없음 → 최종 확인 창이 회전 뒤에도 남고 한 번만 올림 → 큰 글자+가로. 가로가 regular 폭인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"

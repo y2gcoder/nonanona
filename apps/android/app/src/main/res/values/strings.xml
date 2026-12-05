@@ -42,6 +42,9 @@
     <plurals name="processing_recovered">
         <item quantity="other">앱이 중간에 닫혀 이어서 읽은 사진 %d장</item>
     </plurals>
+    <plurals name="processing_reconfirm">
+        <item quantity="other">가림이 사본에 적용되지 않았을 수 있어 다시 확인할 사진 %d장</item>
+    </plurals>
     <string name="processing_queued">대기 중</string>
     <string name="processing_running">읽는 중</string>
     <string name="processing_ready">확인 필요</string>
@@ -94,6 +97,7 @@
     <string name="review_device_only">원본과 읽은 글자 전체는 이 기기에만 남아요. 여행방에는 확인한 가린 사본과 날짜·금액·통화·가게만 올라가요.</string>
     <string name="review_mask_count">가림 %1$d곳</string>
     <string name="review_mask_warning">자동으로 찾지 못한 정보가 있을 수 있어요. 카드·회원·예약 번호나 전화번호가 보이면 그 줄을 가리거나, 줄이 목록에 없으면 가림 영역을 더해 주세요.</string>
+    <string name="review_mask_reconfirm">전에 가린 곳이 사본에 적용되지 않았을 수 있어요. 가림을 다시 확인해 주세요.</string>
     <string name="review_mask_doubt">가림이 충분한지 확실하지 않아요. 번호가 보이지 않는지 확인해 주세요.</string>
     <string name="review_mask_suggested">자동 제안</string>
     <string name="review_mask_line_on">가림</string>
@@ -130,6 +134,7 @@
     <string name="review_hint_ready">확인하면 가린 사본을 만들어요. 원본은 이 기기에만 남아요.</string>
     <string name="review_confirm_next">확인하고 다음</string>
     <string name="review_confirm_error">확인을 저장하지 못했어요. 아직 확인되지 않았고 입력은 그대로예요. 다시 눌러 주세요.</string>
+    <string name="review_confirm_mask_error">가림이 사본에 칠해지지 않아 확인하지 않았어요. 이 사진은 올리지 않아요. 다시 눌러 주세요.</string>
     <string name="review_save_error">입력을 기기에 저장하지 못했어요. 화면의 입력은 그대로예요.</string>
     <string name="review_save_retry">다시 저장</string>
 

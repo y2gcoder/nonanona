@@ -189,7 +189,7 @@ private struct ReviewDestination: View {
           readyCount: manifest.count(.ready),
           busy: model.confirming != nil,
           saveFailed: model.draftSaveFailed.contains(target),
-          confirmFailed: model.confirmFailed.contains(target)),
+          confirmFailure: model.confirmFailed[target]),
         showsMaskedPreview: $model.showsMaskedPreview,
         actions: ReceiptReviewActions(
           edit: { model.edit(target, $0) },

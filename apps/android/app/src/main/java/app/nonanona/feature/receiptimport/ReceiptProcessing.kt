@@ -50,13 +50,21 @@ data class AllowedReceiptFields(
 /**
  * 사용자가 확인한 영수증: 허용 필드와 가림을 구운 사본의 위치·해시. 원본과 OCR 전문은 들어가지 않는다.
  * 읽지 못한 사진에 값을 직접 입력해 확인하면 사본이 없다(artifactFileName == null). 이 경우 사진은 기기 밖으로 나가지 않는다.
+ * [maskVerified]는 확인할 때 해시로 고정한 그 사본의 픽셀에서 칠할 가림을 확인했다는 표시다(#129). 이 표시 없이 저장된 이전 판
+ * 확인분은 사본을 원본과 픽셀로 한 번 비교해, 같다고 확인되지 않으면 main과 같은 수준으로 받아들이고 [earlierAccepted]를 남긴다(ADR-0019).
+ * 둘 다 없으면 기기 밖으로 나가지 않는다.
  */
 data class ConfirmedReceipt(
     val itemId: String,
     val fields: AllowedReceiptFields,
     val artifactFileName: String?,
     val artifactSha256: String?,
+    val maskVerified: Boolean = false,
+    val earlierAccepted: Boolean = false,
 ) {
+    /** 반출 경계의 가림 검사를 통과하는지. 해시·청크 검사는 경계가 따로 한다. */
+    val mayLeaveDevice: Boolean get() = maskVerified || earlierAccepted
+
     val isManualEntry: Boolean get() = artifactFileName == null
 
     fun toJson(): JSONObject =
@@ -65,6 +73,8 @@ data class ConfirmedReceipt(
             .put("fields", fields.toJson())
             .put("artifactFileName", artifactFileName)
             .put("artifactSha256", artifactSha256)
+            .put("maskVerified", maskVerified)
+            .put("earlierAccepted", earlierAccepted)
 
     companion object {
         fun fromJson(o: JSONObject) =
@@ -73,6 +83,8 @@ data class ConfirmedReceipt(
                 AllowedReceiptFields.fromJson(o.getJSONObject("fields")),
                 if (o.isNull("artifactFileName")) null else o.getString("artifactFileName"),
                 if (o.isNull("artifactSha256")) null else o.getString("artifactSha256"),
+                o.optBoolean("maskVerified", false),
+                o.optBoolean("earlierAccepted", false),
             )
     }
 }
@@ -100,6 +112,8 @@ data class ProcessingItem(
     val attempts: Int = 0,
     val failure: ProcessingFailure? = null,
     val confirmed: ConfirmedReceipt? = null,
+    /** 사본 픽셀이 원본과 같은 이전 판 확인분을 확인 전으로 되돌린 사진(#129). 다시 확인하면 지운다. */
+    val needsReconfirm: Boolean = false,
 ) {
     fun toJson(): JSONObject =
         JSONObject()
@@ -110,6 +124,7 @@ data class ProcessingItem(
             .put("attempts", attempts)
             .put("failure", failure?.name)
             .put("confirmed", confirmed?.toJson())
+            .put("needsReconfirm", needsReconfirm)
 
     companion object {
         fun fromJson(o: JSONObject) =
@@ -121,6 +136,7 @@ data class ProcessingItem(
                 attempts = o.getInt("attempts"),
                 failure = if (o.isNull("failure")) null else ProcessingFailure.valueOf(o.getString("failure")),
                 confirmed = o.optJSONObject("confirmed")?.let(ConfirmedReceipt::fromJson),
+                needsReconfirm = o.optBoolean("needsReconfirm", false),
             )
     }
 }
@@ -133,6 +149,9 @@ data class ProcessingManifest(
     val recoveredCount: Int = 0,
 ) {
     val processedCount: Int get() = items.count { it.state in setOf(ItemState.Ready, ItemState.Failed, ItemState.Confirmed) }
+
+    /** 이전 판 확인분 중 가림이 사본에 적용되지 않았을 수 있어 다시 확인해야 하는 사진 수. */
+    val reconfirmCount: Int get() = items.count { it.needsReconfirm }
 
     fun toJson(): String =
         JSONObject()
@@ -160,12 +179,17 @@ data class ProcessingHooks(
     val failFirstAttemptAtPosition: Int? = null,
     /** 이 위치 사진의 가림 제안을 비운다(제안이 민감한 줄을 놓친 경우를 재현). */
     val dropSuggestionsAtPosition: Int? = null,
+    /** 이 위치 사진을 확인할 때 가림을 칠하지 않고 굽는다(가림이 사본에 칠해지지 않은 경우를 재현). */
+    val unpaintedMaskAtPosition: Int? = null,
 )
 
 enum class ProcessorError {
     ItemNotFound,
     WrongState,
     InvalidFields,
+
+    /** 확인할 사본의 픽셀에 칠할 가림이 칠해지지 않았다. 사본을 쓰지 않고 확인 전으로 둔다. */
+    MaskNotPainted,
 
     /** 저장한 품목 계획 파일이 있는데 풀 수 없거나 확인한 영수증(합계·통화)과 맞지 않는다. 파일은 그대로 둔다. */
     ItemPlanInvalid,

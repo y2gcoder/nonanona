@@ -440,6 +440,294 @@ struct ReceiptProcessorTests {
       try await processor.confirm(items[1].id, fields: ok, maskLineIDs: [])
     }
   }
+
+  // 가림 적용 검증(#129): 확인할 때 올릴 사본의 픽셀로 본다. 바이트·메타데이터 차이에 기대지 않는다.
+
+  /// 가림 0곳인 장은 가림이 있는 장과 함께 나간다. 가림이 있는 장도 픽셀 검증을 지난다.
+  @Test func maskFreePageLeavesWithMaskedPages() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let ids = await processor.snapshot().items.map(\.id)
+    let masked = try await processor.proposal(ids[0])
+    #expect(!masked.suggestedMaskLineIDs.isEmpty)
+    try await processor.confirm(ids[0], fields: masked.fields, maskLineIDs: Set(masked.suggestedMaskLineIDs))
+    try await processor.confirm(ids[1], fields: try await processor.proposal(ids[1]).fields, maskLineIDs: [])
+    #expect(try await processor.outboundReceipts().map(\.receipt.itemID) == ids)
+  }
+
+  /// 확인한 장을 이전 판(main)이 저장한 형식으로 바꾼다: 검증 표시가 없고, 사본은 `copy`, 해시는 그 바이트에 맞다.
+  private func storeAsEarlierConfirmation(
+    _ store: ReceiptDraftStore, _ draftID: String, _ receipt: ConfirmedReceipt, copy: Data
+  ) throws {
+    try copy.write(to: store.artifactURL(draftID, try #require(receipt.artifactFileName)))
+    let url = store.draftURL(draftID).appending(path: "processing.json")
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    var items = try #require(json["items"] as? [[String: Any]])
+    let index = try #require(items.firstIndex { $0["id"] as? String == receipt.itemID })
+    var confirmed = try #require(items[index]["confirmed"] as? [String: Any])
+    confirmed["maskVerified"] = nil
+    confirmed["artifactSHA256"] = sha256Hex(copy)
+    items[index]["confirmed"] = confirmed
+    items[index]["needsReconfirm"] = nil
+    json["items"] = items
+    try JSONSerialization.data(withJSONObject: json).write(to: url)
+  }
+
+  /// 처리기를 다시 열고(앱을 다시 연 것처럼) 이전 판 확인분 정리가 끝나게 돌린다.
+  private func reopen(_ store: ReceiptDraftStore, _ draft: ReceiptDraft) async throws -> ReceiptProcessor {
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    return processor
+  }
+
+  /// OCR 제안이 놓친 번호를 수동 띠로 가려 확인한 이전 판 확인분(#129, ADR-0019). 사본이 원본 위에 가림을 칠했으므로 되돌리지 않고
+  /// 같은 사본·해시로 나간다. 되돌려 다시 열면 띠가 사라져 가림 0곳으로 돌아오던 문제를 막는다.
+  @Test func earlierConfirmationWithAHandDrawnBandLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let band = MaskRegion(id: "band-1", topPercent: 70, heightPercent: 10)
+    let old = try await processor.confirm(
+      id, fields: try await processor.proposal(id).fields, maskLineIDs: [], regions: [band])
+    let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .confirmed && !item.needsReconfirm)
+    #expect(item.confirmed?.earlierAccepted == true)
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == old.artifactSHA256, "같은 해시라 같은 요청 키")
+    #expect(out.receipt.fields == old.fields)
+  }
+
+  /// 예전 크기 규칙(긴 변 상한이 지금과 다름)으로 수동 띠를 구운 이전 판 확인분은 사본과 지금 원본의 크기가 달라 픽셀로 비교할 수 없다.
+  /// 되돌리지 않고 main과 같은 수준으로 같은 사본·해시를 내보낸다(ADR-0019). 되돌리면 띠가 있던 사본을 지우고 가림 0곳으로 열린다.
+  @Test func earlierConfirmationBakedAtAnOldSizeLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let source = try #require(CGImageSourceCreateWithURL(store.photoURLs(of: draft)[0] as CFURL, nil))
+    let original = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let (width, height) = (original.width / 2, original.height / 2)
+    let context = try #require(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    context.draw(original, in: CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: height * 2 / 10, width: width, height: height / 10))
+    let encoded = NSMutableData()
+    let encoder = try #require(CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil))
+    CGImageDestinationAddImage(encoder, try #require(context.makeImage()), nil)
+    #expect(CGImageDestinationFinalize(encoder))
+    let copy = try PNGChunks.stripAncillary(encoded as Data)
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .confirmed && !item.needsReconfirm)
+    #expect(
+      FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == sha256Hex(copy), "같은 해시라 같은 요청 키")
+    #expect(out.receipt.fields == old.fields)
+  }
+
+  /// 원본을 읽지 못하면 사본이 원본과 같은지 알 수 없다. 되돌리지 않고 main과 같은 수준으로 같은 사본을 내보낸다(ADR-0019).
+  @Test func earlierConfirmationWithAnUnreadableOriginalLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+    try FileManager.default.removeItem(at: store.photoURLs(of: draft)[0])
+
+    let reopened = try await reopen(store, draft)
+    #expect(await reopened.snapshot().items.first?.state == .confirmed)
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == old.artifactSHA256)
+  }
+
+  /// 원본 파일과 바이트가 같은 이전 판 사본은 지금 굽기·디코드가 원본을 풀지 못해도 되돌리고 내보내지 않는다(Android main은 같은 바이트를
+  /// 막았다). 이전 확인분은 main보다 덜 보호하지 않는다(ADR-0019).
+  @Test func earlierCopyEqualToAnUndecodableOriginalReturnsForReview() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let photoURL = store.photoURLs(of: draft)[0]
+    let broken = try Data(contentsOf: photoURL).prefix(33) + Data(repeating: 0xFF, count: 4096)
+    try broken.write(to: photoURL)
+    #expect((try? Masking.flatten(original: photoURL, plan: MaskPlan(black: []))) == nil, "원본을 풀지 못한다")
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: broken)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .ready && item.needsReconfirm)
+    #expect(
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
+    #expect(try await reopened.outboundReceipts().isEmpty)
+    let review = try #require(await reopened.review(id))
+    #expect(review.date == old.fields.date, "확인한 값 그대로")
+    #expect(review.amount == ReviewForm.amountText(minor: old.fields.amountMinor, currency: old.fields.currency))
+  }
+
+  /// 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음).
+  @Test func earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    #expect(proposal.fields.merchant != nil)
+    let f = proposal.fields
+    let old = try await processor.confirm(
+      id, fields: AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil),
+      maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    try storeAsEarlierConfirmation(
+      store, draft.id, old, copy: try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName))))
+
+    let out = try #require(try await reopen(store, draft).outboundReceipts().first)
+    #expect(out.receipt.fields.merchant == nil)
+    #expect(out.receipt.fields == old.fields)
+    #expect(out.artifactSHA256 == old.artifactSHA256)
+  }
+
+  /// 사본 픽셀이 원본과 같은 이전 판 확인분은 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 나가지 않는다. 그 장만 확인 전으로 돌아가고
+  /// (사본 삭제, 확인한 값은 빈 가게 이름까지 그대로 검토 입력에, 저장돼 있지 않은 가림 선택은 비움) 다른 장은 나간다.
+  /// 고치지 않고 다시 확인하면 같은 사본이라 같은 요청 키다.
+  @Test func earlierConfirmationWithoutPaintReturnsForReviewKeepingValues() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0]), try photo(truths[1])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let ids = await processor.snapshot().items.map(\.id)
+    let (bare, masked) = (ids[0], ids[1])
+    let f = try await processor.proposal(bare).fields
+    let bareFields = AllowedReceiptFields(date: f.date, amountMinor: f.amountMinor, currency: f.currency, merchant: nil)
+    let bareOld = try await processor.confirm(bare, fields: bareFields, maskLineIDs: [])
+    let maskedProposal = try await processor.proposal(masked)
+    let maskedOld = try await processor.confirm(
+      masked, fields: maskedProposal.fields, maskLineIDs: Set(maskedProposal.suggestedMaskLineIDs))
+    let unpainted = try Masking.flatten(
+      original: store.photoURL(draft.id, draft.photoFileNames[0]), plan: MaskPlan(black: [])
+    ).pngData
+    try storeAsEarlierConfirmation(store, draft.id, bareOld, copy: unpainted)
+    try storeAsEarlierConfirmation(
+      store, draft.id, maskedOld,
+      copy: try Data(contentsOf: store.artifactURL(draft.id, try #require(maskedOld.artifactFileName))))
+
+    let reopened = try await reopen(store, draft)
+    let returned = try #require(await reopened.snapshot().items.first { $0.id == bare })
+    #expect(returned.state == .ready && returned.needsReconfirm)
+    #expect(await reopened.snapshot().reconfirmCount == 1)
+    #expect(
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(bareOld.artifactFileName)).path),
+      "사본은 버린다")
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [masked], "다른 장은 나간다")
+
+    let review = try #require(try await reopened.review(bare))
+    #expect(review.merchant == "")
+    #expect(review.maskLineIDs == [])
+    let resolved = review.resolved(with: try await reopened.proposal(bare))
+    let fields = try ReviewForm.validate(
+      date: resolved.date, amount: resolved.amount, currency: resolved.currency, merchant: resolved.merchant
+    ).get()
+    #expect(fields == bareFields, "확인한 값 그대로(빈 가게 이름 포함)")
+    #expect(resolved.maskLineIDs.isEmpty)
+
+    let again = try await reopened.confirm(bare, fields: fields, maskLineIDs: resolved.maskLineIDs)
+    #expect(again.maskVerified)
+    #expect(again.artifactSHA256 == sha256Hex(unpainted), "고치지 않고 다시 확인하면 같은 사본·요청 키")
+    #expect(await reopened.snapshot().reconfirmCount == 0)
+    #expect(try await reopened.outboundReceipts().map(\.receipt.itemID) == [bare, masked])
+  }
+
+  /// 가림을 칠하지 않은 사본은 원본과 메타데이터만 다르다(픽셀은 같다). 바이트로는 달라도 확인에서 거절한다.
+  @Test func unpaintedCopyThatDiffersOnlyInMetadataIsRefused() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(
+      store: store, draft: draft, recognizer: TruthRecognizer(), hooks: ProcessingHooks(unpaintedMaskAtPosition: 1))
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    let original = store.photoURL(draft.id, draft.photoFileNames[0])
+    let unpainted = try Masking.flatten(original: original, plan: MaskPlan(black: []))
+    #expect(unpainted.pngData != (try Data(contentsOf: original)), "바이트로는 원본과 다르다")
+    #expect(try rgba(unpainted.pngData).bytes == (try rgba(Data(contentsOf: original))).bytes, "픽셀은 원본과 같다")
+
+    await #expect(throws: ProcessorError.maskNotPainted) {
+      try await processor.confirm(id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    }
+    #expect(await processor.snapshot().items.first?.state == .ready)
+    #expect(!FileManager.default.fileExists(atPath: store.artifactURL(draft.id, id + ".png").path), "사본을 쓰지 않는다")
+    #expect(try await processor.outboundReceipts().isEmpty)
+  }
+
+  /// 민감 상자 가운데가 원본으로 남은 사본(일부만 칠함)과 가림을 40픽셀 아래에 칠한 사본은 픽셀 검증에서 거절한다.
+  @Test func partlyPaintedOrMisplacedCopiesAreRefused() async throws {
+    let t = truths[0]
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(t)])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let proposal = try await processor.proposal(id)
+    let plan = proposal.maskPlan(lineIDs: Set(proposal.suggestedMaskLineIDs), regions: [])
+    let image = try ImageLoading.cgImage(store.photoURL(draft.id, draft.photoFileNames[0]))
+    let painted = try Masking.render(image, plan: plan)
+    #expect(MaskPaint.isPainted(try png(painted), plan: plan))
+
+    let card = try #require(t.sensitive.last?.rect)
+    let hole = CGRect(x: (card[0] + card[2]) / 2 - 6, y: (card[1] + card[3]) / 2 - 3, width: 12, height: 6)
+    #expect(!MaskPaint.isPainted(try png(painted, whiteOut: hole), plan: plan), "일부만 칠함")
+
+    let dy = 40 / Double(t.height)
+    func shifted(_ polygons: [[CGPoint]]) -> [[CGPoint]] { polygons.map { $0.map { CGPoint(x: $0.x, y: $0.y + dy) } } }
+    let misplaced = try Masking.render(
+      image, plan: MaskPlan(black: shifted(plan.black), restore: shifted(plan.restore), cover: shifted(plan.cover)))
+    #expect(!MaskPaint.isPainted(try png(misplaced), plan: plan), "어긋난 자리")
+  }
+}
+
+/// 사본처럼 PNG로 인코딩한다. `whiteOut`(위 기준 픽셀)이 있으면 그 자리를 흰색으로 남긴다.
+private func png(_ image: CGImage, whiteOut: CGRect? = nil) throws -> Data {
+  var output = image
+  if let whiteOut {
+    let ctx = try #require(
+      CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(
+      CGRect(
+        x: whiteOut.minX, y: Double(image.height) - whiteOut.maxY, width: whiteOut.width, height: whiteOut.height))
+    output = try #require(ctx.makeImage())
+  }
+  let data = NSMutableData()
+  let encoder = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+  CGImageDestinationAddImage(encoder, output, nil)
+  #expect(CGImageDestinationFinalize(encoder))
+  return data as Data
 }
 
 private struct RGBA {

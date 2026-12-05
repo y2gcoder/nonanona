@@ -173,8 +173,8 @@ final class AppModel {
   private(set) var confirming: ReviewTarget?
   /// 검토 입력을 디스크에 쓰지 못한 사진(입력은 메모리에 남아 있다). 다음 저장이 성공하면 지운다.
   private(set) var draftSaveFailed: Set<ReviewTarget> = []
-  /// "확인하고 다음"이 디스크에 확인을 남기지 못한 사진. 확인되지 않았고 입력·선택은 그대로다.
-  private(set) var confirmFailed: Set<ReviewTarget> = []
+  /// "확인하고 다음"이 확인하지 못한 사진과 이유. 확인되지 않았고 입력·선택은 그대로다.
+  private(set) var confirmFailed: [ReviewTarget: ConfirmFailure] = [:]
   private var reviewRevision = 0
   private var settledRevision: [ReviewTarget: Int] = [:]
   /// 목록 행의 한 줄 요약(가게 · 날짜 · 금액 · 가림). 확인 필요한 사진만, 제안과 저장된 입력으로 만든다.
@@ -451,7 +451,7 @@ final class AppModel {
     else { return }
     confirming = target
     defer { confirming = nil }
-    confirmFailed.remove(target)
+    confirmFailed[target] = nil
     do {
       switch item.state {
       case .ready:
@@ -464,7 +464,7 @@ final class AppModel {
       }
     } catch {
       // 확인이 디스크에 남지 않았다. 확인 전 상태·입력·선택을 그대로 두고 알린다.
-      confirmFailed.insert(target)
+      confirmFailed[target] = (error as? ProcessorError) == .maskNotPainted ? .maskNotPainted : .storage
       return
     }
     // 여기부터는 처리기가 확인을 디스크에 쓴 뒤다.
@@ -484,10 +484,16 @@ final class AppModel {
   /// 올릴 곳과 장수를 묻는 최종 확인을 연다. 참여한 여행방, 로그인, 확인한 영수증이 있을 때만 연다.
   /// 확인 창에는 기기 경계를 지난 영수증(사진 ID·사본 해시·값)을 그대로 담는다.
   func requestUpload(draftID: String) async {
-    guard let room, session != nil, uploads[draftID] != .uploading, let processor = processors[draftID],
-      let outbound = try? await processor.outboundReceipts(), !outbound.isEmpty
-    else { return }
-    guard self.room?.id == room.id else { return }
+    guard let room, session != nil, uploads[draftID] != .uploading, let processor = processors[draftID] else { return }
+    let outbound: [OutboundReceipt]
+    do {
+      outbound = try await processor.outboundReceipts()
+    } catch {
+      // 올리는 중 같은 검사가 실패할 때와 같은 알림이다(Android와 같다).
+      uploads[draftID] = .failed(.unknown, uploadedBefore: 0)
+      return
+    }
+    guard !outbound.isEmpty, self.room?.id == room.id else { return }
     uploadConfirmation = UploadConfirmation(
       draftID: draftID, tripID: room.id, tripName: room.name, receipts: outbound.map(SharedReceipt.init))
   }

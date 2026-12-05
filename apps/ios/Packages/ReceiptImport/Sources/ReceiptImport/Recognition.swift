@@ -753,11 +753,13 @@ enum ProposalBuilder {
     return String(format: "%04d-%02d-%02d", year, month, day)
   }
 
-  /// 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시.
+  /// 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시, 금액으로 읽은 글자
+  /// (`token`, 쉼표 뒤 세 자리를 이어 붙였으면 ASCII로 바꾼 이은 글자).
   private struct Total {
     let amount: Int
     let text: String
     let currency: String?
+    let token: String
     var needsReview = false
   }
 
@@ -776,13 +778,83 @@ enum ProposalBuilder {
   /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자
   /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`(`amountLabel`)을
   /// 라벨로 같은 순서를 밟는다. `金額` 경로는 더 좁게 읽는다. 가림 후보 상자(`masked`, 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고,
-  /// 오른쪽 상자는 좌표 순서로 읽으며, 그 밖은 `LabelScan`의 `strict`가 맡는다.
+  /// 오른쪽 상자는 좌표 순서로 읽으며, 그 밖은 `LabelScan`의 `strict`가 맡는다. 합계 낱말로 찾은 금액의 쉼표 형식이 어긋났으면 `金額` 금액이
+  /// 그 근거(`sameGroups`)를 갖출 때만 그것으로 바꾼다.
   private static func total(_ rows: ProposalRows, masked: Set<Int>) -> Total? {
-    total(rows, keyword: totalKeyword, masked: nil) ?? total(rows, keyword: amountLabel, masked: masked)
+    guard let main = total(rows, keyword: totalKeyword, masked: masked, strict: false) else {
+      return total(rows, keyword: amountLabel, masked: masked, strict: true)
+    }
+    guard whole(commaGroups, main.token), !whole(grouped, main.token),
+      let word = total(rows, keyword: amountLabel, masked: masked, strict: true), sameGroups(main, word)
+    else { return main }
+    return word
   }
 
-  private static func total(_ rows: ProposalRows, keyword: String, masked: Set<Int>?) -> Total? {
-    let strict = masked != nil
+  /// 쉼표로 나뉜 금액(`commaGroups`)과 그중 쉼표 뒤 묶음이 모두 세 자리인 것(`grouped`). 둘째가 아닌 첫째(`4,8080`, `1,2345`)는 쉼표 자리를
+  /// 잘못 읽었을 수 있지만 그것만으로 버리지 않는다(`sameGroups`).
+  private static let commaGroups = "^[0-9]{1,3}(?:[,，][0-9]+)+$"
+  private static let grouped = "^[0-9]{1,3}(?:[,，][0-9]{3})+$"
+
+  /// 쉼표 형식이 어긋난 합계(`合計金額 ¥4,8080`)를 단독 `金額`의 금액(`¥4,000`)으로 바꿀 근거. `金額` 쪽이 바른 천 단위 금액이고, 첫 쉼표 앞
+  /// 숫자와 쉼표 수, 통화 표시가 같다. 앞자리가 다르면(`合計 ¥1,2345`와 `金額 ¥2,000`) 바꾸지 않는다. 통화 표시가 없는 합계는 통화를
+  /// 사진 전체에서 추론하므로 바꾸지 않는다.
+  private static func sameGroups(_ main: Total, _ word: Total) -> Bool {
+    let commas: Set<Character> = [",", "，"]
+    let lead = { (token: String) in token.prefix { !commas.contains($0) } }
+    return whole(grouped, word.token) && main.currency != nil && word.currency == main.currency
+      && lead(main.token) == lead(word.token)
+      && main.token.count(where: commas.contains) == word.token.count(where: commas.contains)
+  }
+
+  /// 대소문자를 가리는 정규식 일치(`matches`는 대소문자를 가리지 않는다).
+  private static func whole(_ pattern: String, _ text: String) -> Bool {
+    text.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  /// 쉼표 뒤에서 갈라진 금액을 이은 글자(ASCII 숫자)와 그 뒤 글자.
+  private struct Joined {
+    let value: String
+    let after: String
+  }
+
+  /// 쉼표로 끝나는 바른 천 단위 앞부분(`4,`, `12,345,`).
+  private static let groupedHead = "^[0-9]{1,3}(?:[,，][0-9]{3})*[,，]$"
+  /// 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않고
+  /// (공백을 사이에 두어도) 통화 단위(円·원·JPY·KRW)가 아닌 글자가 오지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`,
+  /// `₩12,000, 300 개`는 아니다),
+  /// 다음 상자는 세 자리와 円·원만 있어야 한다.
+  private static let tailDigits =
+    "^\(whitespace)*([0-9０-９]{3})(?!\(whitespace)*[0-9０-９,，.点\\-‐–−])(?!\(whitespace)*(?!円|원|JPY|KRW)\\p{L})"
+  private static let tailBox = "^\(whitespace)*([0-9０-９]{3})\(whitespace)*(?:円|원)?\(whitespace)*$"
+  private static let blank = "^\(whitespace)*$"
+
+  /// 쉼표 뒤 공백·전각 숫자로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 상자가 나뉜 `¥4,` | `808`)을 하나로 잇는다. 쉼표로 끝나는 `value`가 바른 천 단위
+  /// 앞부분이고 쉼표 뒤가 정확히 세 자리일 때만 잇는다. 같은 상자에 이을 것이 없을 때만 이어 붙일 수 있는 바로 오른쪽 상자 `tail`
+  /// (`ProposalRows.tail`)을 본다.
+  private static func joined(_ value: String, after: String, tail following: String?) -> Joined? {
+    guard whole(groupedHead, value) else { return nil }
+    let tail = { (pattern: String, text: String) -> Joined? in
+      let units = text as NSString
+      guard
+        let match = (try? NSRegularExpression(pattern: pattern))?
+          .firstMatch(in: text, range: NSRange(location: 0, length: units.length))
+      else { return nil }
+      let digits = units.substring(with: match.range(at: 1))
+      return Joined(value: value + ascii(digits), after: units.substring(from: NSMaxRange(match.range(at: 1))))
+    }
+    if let found = tail(tailDigits, after) { return found }
+    guard let following, whole(blank, after) else { return nil }
+    return tail(tailBox, following)
+  }
+
+  private static func ascii(_ digits: String) -> String {
+    let scalars = digits.unicodeScalars.map { scalar in
+      (0xFF10...0xFF19).contains(scalar.value) ? Unicode.Scalar(scalar.value - 0xFF10 + 0x30)! : scalar
+    }
+    return String(String.UnicodeScalarView(scalars))
+  }
+
+  private static func total(_ rows: ProposalRows, keyword: String, masked: Set<Int>, strict: Bool) -> Total? {
     let labels = rows.lines.filter { matches(keyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     var guarded: Set<Int> = []
     var fieldNames: Set<Int> = []
@@ -794,19 +866,20 @@ enum ProposalBuilder {
       let right = strict ? observed.sorted { $0.x < $1.x } : observed
       let row = [line] + right
       if let found = scan.find(
-        line.text, after: keyword, maskNext: rows.maskNext(line, row: row), following: rows.next(line, row: row)?.text)
+        line.text, after: keyword, maskNext: rows.maskNext(line, row: row), following: rows.next(line, row: row)?.text,
+        tail: rows.tail(line, row: row, masked: masked))
       {
         return found
       }
       for other in right where !rows.booked.contains(other.id) {
         if scan.halted { break }
-        if masked?.contains(other.id) == true {
+        if strict, masked.contains(other.id) {
           scan.guarded = true
           continue
         }
         if let found = scan.find(
           other.text, beside: rows.beside(other, row: row), maskNext: rows.maskNext(other, row: row),
-          following: rows.next(other, row: row)?.text)
+          following: rows.next(other, row: row)?.text, tail: rows.tail(other, row: row, masked: masked))
         {
           return found
         }
@@ -822,7 +895,7 @@ enum ProposalBuilder {
         strict
         ? matches(amountWordBox, other.text)
         : matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines))
-      guard box, !hasDate(other.text), !rows.booked.contains(other.id), masked?.contains(other.id) != true
+      guard box, !hasDate(other.text), !rows.booked.contains(other.id), !(strict && masked.contains(other.id))
       else { return nil }
       var scan = LabelScan(guarded: guarded.contains(label.id), strict: strict)
       var found = scan.find(other.text)
@@ -837,11 +910,12 @@ enum ProposalBuilder {
   /// 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 `fallback`에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
   /// 밀어내지만, 받은 돈·환산액 필드(`Field`)의 금액은 밀어내지 않는다.
   /// `strict`(단독 `金額` 경로)이면 날짜 꼴과 카드번호 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
-  /// 공백으로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다(`halted`). 쉼표 형식 보정은 #86 몫이다.
+  /// 공백으로 갈라진 금액을 이어 붙이지 못하면(`¥4, 8081`, 다음 상자가 `8080`인 `¥4,`) 이 라벨을 더 읽지 않는다(`halted`). 두 경로 모두 쉼표 뒤가
+  /// 정확히 세 자리면 잇는다(`joined`).
   private struct LabelScan {
     var guarded = false
     private let strict: Bool
-    /// 쉼표 뒤 공백으로 갈라진 금액을 만나 이 라벨을 더 읽지 않는지(`strict`일 때만).
+    /// 쉼표 뒤 공백으로 갈라진 금액을 잇지 못해 이 라벨을 더 읽지 않는지(`strict`일 때만).
     private(set) var halted = false
     private var field = Field.none
     private var name: FieldName?
@@ -860,7 +934,7 @@ enum ProposalBuilder {
 
     mutating func find(
       _ raw: String, after keyword: String? = nil, beside: Beside = .none, maskNext: String? = nil,
-      following: String? = nil
+      following: String? = nil, tail: String? = nil
     ) -> Total? {
       namedField = false
       let rawUnits = raw as NSString
@@ -956,7 +1030,10 @@ enum ProposalBuilder {
           read.append(doubt)
         }
         let before = units.substring(to: token.location)
-        let after = units.substring(from: NSMaxRange(token))
+        let joined = ProposalBuilder.joined(
+          units.substring(with: token), after: units.substring(from: NSMaxRange(token)), tail: tail)
+        let value = joined?.value ?? units.substring(with: token)
+        let after = joined?.after ?? units.substring(from: NSMaxRange(token))
         let code = contains(gluedBefore, before) ? nil : firstGroup(codeAfter, after)
         let jpyBehind = contains(jpyAfter, after) || code == "JPY"
         let krwBehind = contains(krwAfter, after) || code == "KRW"
@@ -968,7 +1045,6 @@ enum ProposalBuilder {
           } ?? true
         let jpy = jpyBehind || (front && contains(jpyBefore, before))
         let krw = krwBehind || (front && contains(krwBefore, before))
-        let value = units.substring(with: token)
         if strict, value.hasSuffix(",") || value.hasSuffix("，") {
           let next = firstGroup(firstChar, after) ?? following.flatMap { firstGroup(firstChar, $0) }
           if next.map({ $0.unicodeScalars.first?.properties.generalCategory == .decimalNumber }) ?? true {
@@ -991,10 +1067,10 @@ enum ProposalBuilder {
           continue
         }
         if !guarded || jpy || krw {
-          guard let amount = Int(units.substring(with: token).filter { $0.isASCII && $0.isNumber }) else { return nil }
+          guard let amount = Int(value.filter { $0.isASCII && $0.isNumber }) else { return nil }
           let found = Total(
             amount: amount, text: ([raw] + taxes).joined(separator: " "),
-            currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"))
+            currency: jpy == krw ? nil : (jpy ? "JPY" : "KRW"), token: value)
           let owned = inField && !(titled && found.currency == "JPY")
           if doubt == nil, fallback == nil || !owned { return found }
           guard let doubt else {
@@ -1154,6 +1230,30 @@ enum ProposalBuilder {
     /// 좌표상 같은 행에서 `value` 바로 오른쪽 상자.
     func next(_ value: OCRLine, row: [OCRLine]) -> OCRLine? {
       row.filter { $0.id != value.id && $0.x > value.x }.min(by: { $0.x < $1.x })
+    }
+
+    /// 쉼표로 끝나는 `value`에 이어 붙일 수 있는 오른쪽 상자의 원문. `value`와 같은 인쇄 행(`samePrintedRow`)인 `row`의 상자 중 가장
+    /// 가까운 것만 보고, 그 상자가 가림 후보(`masked`)이거나 두 상자 사이에 `value`와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽
+    /// 상자로 건너가지 않는다.
+    func tail(_ value: OCRLine, row: [OCRLine], masked: Set<Int>) -> String? {
+      let printed = row.filter { $0.id == value.id || samePrintedRow(value, $0) }
+      guard let next = next(value, row: printed), !masked.contains(next.id) else { return nil }
+      let between = lines.contains {
+        $0.id != value.id && $0.id != next.id && $0.x > value.x && $0.x < next.x
+          && $0.y < value.y + value.height && $0.y + $0.height > value.y
+      }
+      return between ? nil : next.text
+    }
+
+    /// 기울기 보정 좌표(`ItemRowGeometry.boxes`)에서 두 상자의 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다.
+    private func samePrintedRow(_ a: OCRLine, _ b: OCRLine) -> Bool {
+      let boxes = geometry.boxes
+      guard let one = boxes.first(where: { $0.line.id == a.id }), let two = boxes.first(where: { $0.line.id == b.id })
+      else { return false }
+      let overlap =
+        min(one.centerY + one.height / 2, two.centerY + two.height / 2)
+        - max(one.centerY - one.height / 2, two.centerY - two.height / 2)
+      return overlap >= min(one.height, two.height) / 2
     }
 
     func maskNext(_ value: OCRLine, row: [OCRLine]) -> String? {

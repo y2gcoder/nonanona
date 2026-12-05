@@ -957,10 +957,11 @@ object ProposalBuilder {
 
     /**
      * 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않고
-     * 통화 단위(円·원·JPY·KRW)가 아닌 글자가 바로 붙지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`는 아니다),
+     * (공백을 사이에 두어도) 통화 단위(円·원·JPY·KRW)가 아닌 글자가 오지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`,
+     * `₩12,000, 300 개`는 아니다),
      * 다음 상자는 세 자리와 円·원만 있어야 한다.
      */
-    private val tailDigits = Regex("^$WS*([0-9０-９]{3})(?!$WS*[0-9０-９,，.点\\-‐–−])(?!(?!円|원|JPY|KRW)\\p{L})")
+    private val tailDigits = Regex("^$WS*([0-9０-９]{3})(?!$WS*[0-9０-９,，.点\\-‐–−])(?!$WS*(?!円|원|JPY|KRW)\\p{L})")
     private val tailBox = Regex("^$WS*([0-9０-９]{3})$WS*(?:円|원)?$WS*$")
     private val blank = Regex("^$WS*$")
 
@@ -1029,15 +1030,16 @@ object ProposalBuilder {
         ) = row.filter { it.id != value.id && it.x > value.x }.minByOrNull { it.x }
 
         /**
-         * 쉼표로 끝나는 [value]에 이어 붙일 수 있는 좌표상 바로 오른쪽 상자의 원문. 그 상자가 가림 후보([masked])이거나, 두 상자
-         * 사이에 [value]와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽 상자로 건너가지 않는다.
+         * 쉼표로 끝나는 [value]에 이어 붙일 수 있는 오른쪽 상자의 원문. [value]와 같은 인쇄 행([samePrintedRow])인 [row]의 상자 중 가장 가까운
+         * 것만 보고, 그 상자가 가림 후보([masked])이거나 두 상자 사이에 [value]와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽 상자로
+         * 건너가지 않는다.
          */
         fun tail(
             value: OcrLine,
             row: List<OcrLine>,
             masked: Set<Int>,
         ): String? {
-            val next = next(value, row) ?: return null
+            val next = next(value, row.filter { it.id == value.id || samePrintedRow(value, it) }) ?: return null
             if (next.id in masked) return null
             val between =
                 lines.any {
@@ -1045,6 +1047,20 @@ object ProposalBuilder {
                         it.y < value.y + value.height && it.y + it.height > value.y
                 }
             return next.text.takeUnless { between }
+        }
+
+        /** 기울기 보정 좌표([ItemRowGeometry.boxes])에서 두 상자의 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다. */
+        private fun samePrintedRow(
+            a: OcrLine,
+            b: OcrLine,
+        ): Boolean {
+            val boxes = geometry.first
+            val one = boxes.first { it.line.id == a.id }
+            val two = boxes.first { it.line.id == b.id }
+            val overlap =
+                minOf(one.centerY + one.height / 2, two.centerY + two.height / 2) -
+                    maxOf(one.centerY - one.height / 2, two.centerY - two.height / 2)
+            return overlap >= minOf(one.height, two.height) / 2
         }
 
         /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자가 가림 표기만 있고([maskFragment]) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그 원문. */

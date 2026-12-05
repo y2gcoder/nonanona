@@ -820,10 +820,11 @@ enum ProposalBuilder {
   /// 쉼표로 끝나는 바른 천 단위 앞부분(`4,`, `12,345,`).
   private static let groupedHead = "^[0-9]{1,3}(?:[,，][0-9]{3})*[,，]$"
   /// 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않고
-  /// 통화 단위(円·원·JPY·KRW)가 아닌 글자가 바로 붙지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`는 아니다),
+  /// (공백을 사이에 두어도) 통화 단위(円·원·JPY·KRW)가 아닌 글자가 오지 않아야 하고(`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`, `₩12,000, 300개`,
+  /// `₩12,000, 300 개`는 아니다),
   /// 다음 상자는 세 자리와 円·원만 있어야 한다.
   private static let tailDigits =
-    "^\(whitespace)*([0-9０-９]{3})(?!\(whitespace)*[0-9０-９,，.点\\-‐–−])(?!(?!円|원|JPY|KRW)\\p{L})"
+    "^\(whitespace)*([0-9０-９]{3})(?!\(whitespace)*[0-9０-９,，.点\\-‐–−])(?!\(whitespace)*(?!円|원|JPY|KRW)\\p{L})"
   private static let tailBox = "^\(whitespace)*([0-9０-９]{3})\(whitespace)*(?:円|원)?\(whitespace)*$"
   private static let blank = "^\(whitespace)*$"
 
@@ -1231,15 +1232,28 @@ enum ProposalBuilder {
       row.filter { $0.id != value.id && $0.x > value.x }.min(by: { $0.x < $1.x })
     }
 
-    /// 쉼표로 끝나는 `value`에 이어 붙일 수 있는 좌표상 바로 오른쪽 상자의 원문. 그 상자가 가림 후보(`masked`)이거나, 두 상자
-    /// 사이에 `value`와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽 상자로 건너가지 않는다.
+    /// 쉼표로 끝나는 `value`에 이어 붙일 수 있는 오른쪽 상자의 원문. `value`와 같은 인쇄 행(`samePrintedRow`)인 `row`의 상자 중 가장
+    /// 가까운 것만 보고, 그 상자가 가림 후보(`masked`)이거나 두 상자 사이에 `value`와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽
+    /// 상자로 건너가지 않는다.
     func tail(_ value: OCRLine, row: [OCRLine], masked: Set<Int>) -> String? {
-      guard let next = next(value, row: row), !masked.contains(next.id) else { return nil }
+      let printed = row.filter { $0.id == value.id || samePrintedRow(value, $0) }
+      guard let next = next(value, row: printed), !masked.contains(next.id) else { return nil }
       let between = lines.contains {
         $0.id != value.id && $0.id != next.id && $0.x > value.x && $0.x < next.x
           && $0.y < value.y + value.height && $0.y + $0.height > value.y
       }
       return between ? nil : next.text
+    }
+
+    /// 기울기 보정 좌표(`ItemRowGeometry.boxes`)에서 두 상자의 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다.
+    private func samePrintedRow(_ a: OCRLine, _ b: OCRLine) -> Bool {
+      let boxes = geometry.boxes
+      guard let one = boxes.first(where: { $0.line.id == a.id }), let two = boxes.first(where: { $0.line.id == b.id })
+      else { return false }
+      let overlap =
+        min(one.centerY + one.height / 2, two.centerY + two.height / 2)
+        - max(one.centerY - one.height / 2, two.centerY - two.height / 2)
+      return overlap >= min(one.height, two.height) / 2
     }
 
     func maskNext(_ value: OCRLine, row: [OCRLine]) -> String? {

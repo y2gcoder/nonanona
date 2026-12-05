@@ -325,11 +325,15 @@ object ProposalBuilder {
         return "%04d-%02d-%02d".format(year, month, day)
     }
 
-    /** 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시. */
+    /**
+     * 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시, 금액으로 읽은 글자
+     * ([token], 쉼표 뒤 세 자리를 이어 붙였으면 ASCII로 바꾼 이은 글자).
+     */
     private data class Total(
         val amount: Long,
         val text: String,
         val currency: String?,
+        val token: String,
         val needsReview: Boolean = false,
     )
 
@@ -640,12 +644,36 @@ object ProposalBuilder {
      * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자(`원화 환산 | 합계 ₩4,300`의
      * 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`([amountLabel])을 라벨로 같은 순서를 밟는다.
      * `金額` 경로는 더 좁게 읽는다. 가림 후보 상자([masked], 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고, 오른쪽 상자는 좌표 순서로
-     * 읽으며, 그 밖은 [LabelScan]의 `strict`가 맡는다.
+     * 읽으며, 그 밖은 [LabelScan]의 `strict`가 맡는다. 합계 낱말로 찾은 금액의 쉼표 형식이 어긋났으면 `金額` 금액이 그 근거([sameGroups])를 갖출 때만
+     * 그것으로 바꾼다.
      */
     private fun total(
         rows: ProposalRows,
         masked: Set<Int>,
-    ): Total? = total(rows, totalKeyword, null) ?: total(rows, amountLabel, masked)
+    ): Total? {
+        val main = total(rows, totalKeyword, null) ?: return total(rows, amountLabel, masked)
+        if (!commaGroups.matches(main.token) || grouped.matches(main.token)) return main
+        return total(rows, amountLabel, masked)?.takeIf { sameGroups(main, it) } ?: main
+    }
+
+    /**
+     * 쉼표로 나뉜 금액([commaGroups])과 그중 쉼표 뒤 묶음이 모두 세 자리인 것([grouped]). 둘째가 아닌 첫째(`4,8080`, `1,2345`)는 쉼표 자리를
+     * 잘못 읽었을 수 있지만 그것만으로 버리지 않는다([sameGroups]).
+     */
+    private val commaGroups = Regex("^[0-9]{1,3}(?:[,，][0-9]+)+$")
+    private val grouped = Regex("^[0-9]{1,3}(?:[,，][0-9]{3})+$")
+
+    /**
+     * 쉼표 형식이 어긋난 합계(`合計金額 ¥4,8080`)를 단독 `金額`의 금액(`¥4,000`)으로 바꿀 근거. `金額` 쪽이 바른 천 단위 금액이고,
+     * 첫 쉼표 앞 숫자와 쉼표 수, 통화 표시가 같다. 앞자리가 다르면(`合計 ¥1,2345`와 `金額 ¥2,000`) 바꾸지 않는다.
+     */
+    private fun sameGroups(
+        main: Total,
+        word: Total,
+    ) = grouped.matches(word.token) &&
+        word.currency == main.currency &&
+        main.token.substringBefore(',').substringBefore('，') == word.token.substringBefore(',').substringBefore('，') &&
+        main.token.count { it in ",，" } == word.token.count { it in ",，" }
 
     private fun total(
         rows: ProposalRows,
@@ -698,7 +726,8 @@ object ProposalBuilder {
      * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
      * 밀어내지만, 받은 돈·환산액 필드([Field])의 금액은 밀어내지 않는다.
      * [strict](단독 `金額` 경로)이면 날짜 꼴과 카드번호 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
-     * 공백으로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다([halted]). 쉼표 형식 보정은 #86 몫이다.
+     * 공백으로 갈라진 금액을 이어 붙이지 못하면(`¥4, 8081`, 다음 상자가 `8080`인 `¥4,`) 이 라벨을 더 읽지 않는다([halted]). 두 경로 모두 쉼표 뒤가
+     * 정확히 세 자리면 잇는다([joined]).
      */
     private class LabelScan(
         var guarded: Boolean = false,
@@ -708,7 +737,7 @@ object ProposalBuilder {
         private var field = Field.NONE
         private var name: FieldName? = null
 
-        /** 쉼표 뒤 공백으로 갈라진 금액을 만나 이 라벨을 더 읽지 않는지([strict]일 때만). */
+        /** 쉼표 뒤 공백으로 갈라진 금액을 잇지 못해 이 라벨을 더 읽지 않는지([strict]일 때만). */
         var halted = false
             private set
 
@@ -806,7 +835,9 @@ object ProposalBuilder {
                     continue
                 }
                 val before = text.substring(0, token.range.first)
-                val after = text.substring(token.range.last + 1)
+                val joined = joined(token.value, text.substring(token.range.last + 1), following)
+                val value = joined?.value ?: token.value
+                val after = joined?.after ?: text.substring(token.range.last + 1)
                 val code =
                     codeAfter
                         .find(after)
@@ -819,14 +850,14 @@ object ProposalBuilder {
                 val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
                 val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
                 val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
-                if (strict && token.value.last() in ",，") {
+                if (strict && value.last() in ",，") {
                     val next = (firstChar.find(after) ?: following?.let(firstChar::find))?.groupValues?.get(1)
                     if (next == null || Character.isDigit(next.codePointAt(0))) {
                         halted = true
                         return null
                     }
                 }
-                if (strict && !jpy && !krw && token.value.count { it in '0'..'9' } >= 10) {
+                if (strict && !jpy && !krw && value.count { it in '0'..'9' } >= 10) {
                     guarded = true
                     from = token.range.last + 1
                     continue
@@ -839,7 +870,7 @@ object ProposalBuilder {
                     continue
                 }
                 if (!guarded || jpy || krw) {
-                    val amount = token.value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
+                    val amount = value.filter { it in '0'..'9' }.toLongOrNull() ?: return null
                     val found =
                         Total(
                             amount,
@@ -851,6 +882,7 @@ object ProposalBuilder {
                             } else {
                                 "KRW"
                             },
+                            value,
                         )
                     val owned = inField && !(titled && found.currency == "JPY")
                     if (doubt == null && (fallback == null || !owned)) return found
@@ -902,6 +934,41 @@ object ProposalBuilder {
     }
 
     private fun withoutTax(text: String) = text.replace(taxOrCount, " ")
+
+    /** 쉼표 뒤에서 갈라진 금액을 이은 글자(ASCII 숫자)와 그 뒤 글자. */
+    private class Joined(
+        val value: String,
+        val after: String,
+    )
+
+    /** 쉼표로 끝나는 바른 천 단위 앞부분(`4,`, `12,345,`). */
+    private val groupedHead = Regex("^[0-9]{1,3}(?:[,，][0-9]{3})*[,，]$")
+
+    /**
+     * 이어 붙일 세 자리. 숫자는 ASCII와 전각만 센다(두 앱 같은 명시 집합). 같은 상자에서는 뒤에 숫자·쉼표·마침표·점수·하이픈이 이어지지 않아야 하고
+     * (`¥4, 8081`, `¥1, 234, 567`, `4, 111-1111`은 아니다), 다음 상자는 세 자리와 円·원만 있어야 한다.
+     */
+    private val tailDigits = Regex("^$WS*([0-9０-９]{3})(?!$WS*[0-9０-９,，.点\\-‐–−])")
+    private val tailBox = Regex("^$WS*([0-9０-９]{3})$WS*(?:円|원)?$WS*$")
+    private val blank = Regex("^$WS*$")
+
+    /**
+     * 쉼표 뒤 공백·전각 숫자로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 상자가 나뉜 `¥4,` | `808`)을 하나로 잇는다. 쉼표로 끝나는 [value]가 바른 천 단위
+     * 앞부분이고 쉼표 뒤가 정확히 세 자리일 때만 잇는다. 같은 상자에 이을 것이 없을 때만 좌표상 바로 오른쪽 상자 [following]을 본다.
+     */
+    private fun joined(
+        value: String,
+        after: String,
+        following: String?,
+    ): Joined? {
+        if (!groupedHead.matches(value)) return null
+        tailDigits.find(after)?.let { return Joined(value + ascii(it.groupValues[1]), after.substring(it.range.last + 1)) }
+        if (following == null || !blank.matches(after)) return null
+        val box = tailBox.find(following) ?: return null
+        return Joined(value + ascii(box.groupValues[1]), following.substring(box.groups[1]!!.range.last + 1))
+    }
+
+    private fun ascii(digits: String) = digits.map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
 
     /**
      * 번호 라벨 뒤 값 [run]을 가림의 값 구분자로 나눈 조각 단위로 읽는다. 천 단위 금액 조각 앞까지가 번호다(`4938|1,200円`의 4938). 첫 조각이

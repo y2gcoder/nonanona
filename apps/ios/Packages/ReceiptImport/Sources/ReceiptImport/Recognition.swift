@@ -292,7 +292,9 @@ enum ProposalBuilder {
   // 품목 추출에서 쓰던 제외 패턴은 그대로 유지한다.
   static let sensitivePattern =
     #"TEL|電話|カード|card|会員|承認|予約\s*(?:番号|ID|コード|No)|reservation|booking|PIN|\d{2,4}-\d{2,4}-\d{3,4}"#
-  static let datePattern = #"(\d{4})\s*[-/.年년]\s*(\d{1,2})\s*[-/.月월]\s*(\d{1,2})"#
+  /// 날짜 숫자는 ASCII 0-9만 읽는다. 공백은 `whitespace`다. 두 앱의 `\d`·`\s` 범위가 달라 직접 정한다.
+  static let datePattern =
+    "([0-9]{4})\(whitespace)*[-/.年년]\(whitespace)*([0-9]{1,2})\(whitespace)*[-/.月월]\(whitespace)*([0-9]{1,2})"
   /// 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다. 일반 집계 낱말(`aggregateKeyword`)은 받은 돈 문구가
   /// 꾸밀 수 있다(`FieldName`).
   static let aggregateKeyword = #"合計|total|합계|총\s*금액"#
@@ -451,7 +453,7 @@ enum ProposalBuilder {
         skipped = true
         continue
       }
-      if skipped, isoDate(text) != nil,
+      if skipped, hasDate(text),
         text.replacingOccurrences(of: datePattern, with: "", options: .regularExpression)
           .replacingOccurrences(of: dateNoise, with: "", options: .regularExpression).isEmpty
       {
@@ -645,10 +647,10 @@ enum ProposalBuilder {
   }
 
   /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
-  static let paymentDateLabel = #"결제\s*(?:일시|일자|일)(?![가-힣])"#
+  static let paymentDateLabel = "결제\(whitespace)*(?:일시|일자|일)(?![가-힣])"
 
   /// 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
-  /// 위에서부터 첫 날짜.
+  /// 위에서부터 첫 날짜. 이 모두에서 날짜를 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다(`shortYearDate`).
   private static func date(_ rows: ProposalRows) -> String? {
     let labels = rows.lines.filter { matches(paymentDateLabel, $0.text) }
     for line in labels {
@@ -656,18 +658,99 @@ enum ProposalBuilder {
       let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
       if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
-    return rows.correctedValue(labels) { isoDate($1.text) } ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
+    return rows.correctedValue(labels) { isoDate($1.text) }
+      ?? rows.lines.lazy.compactMap { isoDate($0.text) }.first
+      ?? shortYearDate(rows)
   }
 
+  /// 카드 전표의 `ご利用日`과 결제일 라벨.
+  private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
+
+  /// `slipDateLabel` 자리마다 라벨 뒤 글자. 라벨 구간(직전 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는
+  /// 낱말이 있으면(`다음 정기 결제일`, `원결제일자`, `次回ご利用日`, `12,000원 결제일`) 건너뛴다.
+  private static func standaloneLabels(_ raw: String) -> [String] {
+    guard let label = try? NSRegularExpression(pattern: slipDateLabel) else { return [] }
+    let text = raw as NSString
+    return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
+      let segment = firstGroup(labelSegment, text.substring(to: found.range.location)) ?? ""
+      return contains(otherDay, segment) ? nil : text.substring(from: found.range.upperBound)
+    }
+  }
+
+  private static let segmentBreak = "·・|｜/／、,，;；"
+  private static let labelSegment = "(?:^|[0-9\(segmentBreak)])([^0-9\(segmentBreak)]*)$"
+
+  /// 미래·과거·정기 거래를 뜻하는 낱말(`원`은 `원 결제일`과 금액 단위 둘 다라 막는다). 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다.
+  private static let otherDay = "다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月"
+
+  /// 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이
+  /// 아니다.
+  private static let labelGap = "(?:\(whitespace)|[:：(（/／])*(?:DATE(?:\(whitespace)|[:：.])*)?"
+  private static let labelOnly = "^\(labelGap)$"
+
+  /// 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자나 `-숫자`(`26/11/1507`, `26/11/15-0713`)가 이어지면 날짜가 아니다. 시각은
+  /// `joinDigits`가 띄어 둔다.
+  private static let shortYear =
+    "^\(labelGap)([0-9]{2})\(whitespace)*[-/.年년]\(whitespace)*([0-9]{1,2})\(whitespace)*[-/.月월]\(whitespace)*([0-9]{1,2})"
+    + "(?![0-9])(?!\(whitespace)*[-‐–−][0-9])"
+
+  /// 두 자리 연도(20YY)는 독립된 `ご利用日`·결제일 라벨 바로 뒤에서만 읽는다. 라벨 줄에 라벨만 있으면 같은 행 오른쪽 상자(가까운 순),
+  /// 그다음 라벨 상자와 세로로 겹치는 오른쪽 상자(값이 반 줄 낮게 찍힌 카드 전표)를 보되, 따로 읽힌 `DATE` 같은 상자만 건너뛰고 처음 만난
+  /// 다른 상자에서 멈춘다(`伝票番号` 상자 너머의 번호는 이 라벨의 값이 아니다).
+  private static func shortYearDate(_ rows: ProposalRows) -> String? {
+    for line in rows.lines {
+      for rest in standaloneLabels(line.text) {
+        if let date = shortYearDate(rest) { return date }
+        guard contains(labelOnly, rest) else { continue }
+        let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
+        let ids = Set(row.map(\.id))
+        let beside = row + rows.staggeredRight(of: line).filter { !ids.contains($0.id) }
+        if let next = beside.first(where: { !contains(labelOnly, $0.text) }), let date = shortYearDate(next.text) {
+          return date
+        }
+      }
+    }
+    return nil
+  }
+
+  private static func shortYearDate(_ raw: String) -> String? {
+    guard let parts = dateParts(shortYear, joinDigits(raw)).first else { return nil }
+    return calendarDate(2000 + parts.0, parts.1, parts.2)
+  }
+
+  /// 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다. 시각(`2:55`, `2 :55`, `20時`, `2시55분`) 앞 공백은
+  /// 날짜와 시각의 경계라 남긴다.
+  private static let digitGap = "(?<=[0-9])\(whitespace)+(?=[0-9])(?![0-9]{1,2}\(whitespace)*[:：時시])"
+
+  private static func joinDigits(_ text: String) -> String {
+    text.replacingOccurrences(of: digitGap, with: "", options: .regularExpression)
+  }
+
+  private static func dateParts(_ pattern: String, _ text: String) -> [(Int, Int, Int)] {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    let units = text as NSString
+    return regex.matches(in: text, range: NSRange(location: 0, length: units.length)).compactMap { m in
+      let parts = (1...3).compactMap { Int(units.substring(with: m.range(at: $0))) }
+      return parts.count == 3 ? (parts[0], parts[1], parts[2]) : nil
+    }
+  }
+
+  /// 줄의 첫 날짜. 달력에 없는 날(2월 30일)이면 날짜가 없다.
   static func isoDate(_ raw: String) -> String? {
-    // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
-    let text = raw.replacingOccurrences(of: #"(?<=\d)\s+(?=\d)"#, with: "", options: .regularExpression)
-    guard let regex = try? NSRegularExpression(pattern: datePattern),
-      let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
-    else { return nil }
-    let parts = (1...3).compactMap { Range(m.range(at: $0), in: text).flatMap { Int(text[$0]) } }
-    guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
-    return String(format: "%04d-%02d-%02d", parts[0], parts[1], parts[2])
+    dateParts(datePattern, joinDigits(raw)).first.flatMap { calendarDate($0.0, $0.1, $0.2) }
+  }
+
+  /// 줄의 첫 날짜가 날짜 꼴(월 1~12, 일 1~31)인지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도
+  /// 날짜 상자다.
+  static func hasDate(_ raw: String) -> Bool {
+    dateParts(datePattern, joinDigits(raw)).first.map { (1...12).contains($0.1) && (1...31).contains($0.2) } ?? false
+  }
+
+  private static func calendarDate(_ year: Int, _ month: Int, _ day: Int) -> String? {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    guard (1...12).contains(month), (1...days[month - 1]).contains(day) else { return nil }
+    return String(format: "%04d-%02d-%02d", year, month, day)
   }
 
   /// 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시.
@@ -739,7 +822,7 @@ enum ProposalBuilder {
         strict
         ? matches(amountWordBox, other.text)
         : matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines))
-      guard box, isoDate(other.text) == nil, !rows.booked.contains(other.id), masked?.contains(other.id) != true
+      guard box, !hasDate(other.text), !rows.booked.contains(other.id), masked?.contains(other.id) != true
       else { return nil }
       var scan = LabelScan(guarded: guarded.contains(label.id), strict: strict)
       var found = scan.find(other.text)
@@ -1087,6 +1170,14 @@ enum ProposalBuilder {
       return lines.filter {
         $0.id != label.id && $0.x > label.x && abs($0.y + $0.height / 2 - mid) < label.height / 2
       }
+    }
+
+    /// 라벨 상자와 세로로 겹치는 오른쪽 상자(같은 행이 아니어도), 세로 중심이 가까운 순.
+    func staggeredRight(of label: OCRLine) -> [OCRLine] {
+      let mid = label.y + label.height / 2
+      return lines.filter {
+        $0.id != label.id && $0.x > label.x && $0.y < label.y + label.height && $0.y + $0.height > label.y
+      }.sorted { abs($0.y + $0.height / 2 - mid) < abs($1.y + $1.height / 2 - mid) }
     }
 
     // 관측 좌표에서 값을 얻지 못했을 때만 부른다. 합의가 있는 보정으로도 후보가 여럿이면 값을 고르지 않는다.

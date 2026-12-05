@@ -221,7 +221,7 @@ object ItemExtractor {
         for (row in rows(ocr)) {
             val text = normalize(row.text)
             val id = "ocr-${row.lineIds.firstOrNull() ?: 0}"
-            if (sensitive.containsMatchIn(text) || ProposalBuilder.isoDate(text) != null) continue
+            if (sensitive.containsMatchIn(text) || ProposalBuilder.hasDate(text)) continue
             val kind =
                 when {
                     discount.containsMatchIn(text) -> SummaryKind.Discount

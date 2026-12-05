@@ -71,15 +71,13 @@ enum MaskPaint {
     bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 0 && bytes[i + 3] == 255
   }
 
-  /// 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 원본에 가림을 칠했는지 본다. `reference`는 같은 원본을 가림 없이 구운 PNG다.
-  /// 크기가 같고, 원본에서 검정이 아니던 픽셀이 사본에서 불투명 검정이 된 곳이 하나라도 있으면 참이다. 크기가 다르거나 풀지 못하면 거짓이다.
-  static func paintsOver(reference: Data, copy: Data) -> Bool {
+  /// 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 `reference`(같은 원본을 지금 규칙으로 가림 없이 구운 PNG)와 픽셀까지 같은지 본다.
+  /// 둘 다 풀리고 크기가 같고 모든 픽셀이 같을 때만 참이다. 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
+  static func samePixels(reference: Data, copy: Data) -> Bool {
     guard let before = rgba(reference), let after = rgba(copy), before.width == after.width,
       before.height == after.height
     else { return false }
-    return stride(from: 0, to: after.bytes.count, by: 4).contains {
-      isBlack(after.bytes, $0) && !isBlack(before.bytes, $0)
-    }
+    return before.bytes == after.bytes
   }
 
   /// 칠할 도형이 없으면 픽셀을 풀지 않고 참이다(가림 0곳인 장은 원본과 같은 픽셀이어도 된다).

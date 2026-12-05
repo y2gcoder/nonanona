@@ -83,10 +83,10 @@ object MaskPaint {
     }
 
     /**
-     * 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 원본에 가림을 칠했는지 본다. [reference]는 같은 원본을 가림 없이 구운 PNG다.
-     * 크기가 같고, 원본에서 검정이 아니던 픽셀이 사본에서 불투명 검정이 된 곳이 하나라도 있으면 참이다. 크기가 다르거나 풀지 못하면 거짓이다.
+     * 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 [reference](같은 원본을 지금 규칙으로 가림 없이 구운 PNG)와 픽셀까지 같은지 본다.
+     * 크기·형식이 같고 두 PNG의 모든 행이 끝까지 풀려 같을 때만 참이다. 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
      */
-    fun paintsOver(
+    fun samePixels(
         reference: ByteArray,
         copy: ByteArray,
     ): Boolean {
@@ -94,11 +94,8 @@ object MaskPaint {
         if (PngRows.size(reference) != size) return false
         val before = PngRows.open(reference) ?: return false
         val after = PngRows.open(copy) ?: return false
-        repeat(size.second) {
-            if (!before.next() || !after.next()) return false
-            for (x in 0 until size.first) if (after.isBlack(x) && !before.isBlack(x)) return true
-        }
-        return false
+        repeat(size.second) { if (!before.next() || !after.next() || !before.sameRow(after)) return false }
+        return true
     }
 
     private fun polygon(shape: MaskShape): Polygon =
@@ -155,6 +152,9 @@ internal class PngRows private constructor(
             unfilter(filter, current, previous, channels)
         }.isSuccess
     }
+
+    /** 지금 행이 [other]의 지금 행과 형식·바이트까지 같은지. */
+    fun sameRow(other: PngRows): Boolean = current.contentEquals(other.current)
 
     /** 지금 행의 [x] 픽셀이 불투명 검정인지. */
     fun isBlack(x: Int): Boolean {

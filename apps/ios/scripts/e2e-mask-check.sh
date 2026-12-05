@@ -90,11 +90,11 @@ d, painted_sha = pathlib.Path(sys.argv[1]), sys.argv[2]
 items = sorted(json.loads((d / "processing.json").read_text())["items"], key=lambda i: i["position"])
 kept, again = items[0]["confirmed"], items[1]["confirmed"]
 copy = (d / "confirmed" / kept["artifactFileName"]).read_bytes()
-print(json.dumps({"states": [i["state"] for i in items], "photo1_differsFromOriginal": kept.get("differsFromOriginal"),
+print(json.dumps({"states": [i["state"] for i in items], "photo1_earlierAccepted": kept.get("earlierAccepted"),
                   "photo1_same_copy": hashlib.sha256(copy).hexdigest() == kept["artifactSHA256"] == painted_sha,
                   "photo2_maskVerified": again["maskVerified"], "needsReconfirm": [i.get("needsReconfirm") for i in items]}))
 assert [i["state"] for i in items] == ["confirmed", "confirmed", "ready"]
-assert kept.get("differsFromOriginal") is True and hashlib.sha256(copy).hexdigest() == kept["artifactSHA256"] == painted_sha
+assert kept.get("earlierAccepted") is True and hashlib.sha256(copy).hexdigest() == kept["artifactSHA256"] == painted_sha
 assert again["maskVerified"] is True and not any(i.get("needsReconfirm") for i in items)
 PY
 run_test testM4_UploadsTheTwoConfirmedReceipts

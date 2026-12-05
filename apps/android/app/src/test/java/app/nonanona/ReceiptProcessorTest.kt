@@ -791,7 +791,7 @@ class ReceiptProcessorTest {
             val item = reopened.snapshot().items.single()
             assertEquals(ItemState.Confirmed, item.state)
             assertFalse(item.needsReconfirm)
-            assertTrue(item.confirmed!!.differsFromOriginal)
+            assertTrue(item.confirmed!!.earlierAccepted)
             val out = reopened.outboundReceipts().single()
             assertArrayEquals("같은 사본", copy, out.artifactPng)
             assertEquals("같은 해시", old.artifactSha256, out.artifactSha256)
@@ -806,6 +806,81 @@ class ReceiptProcessorTest {
                 app.nonanona.feature.trip.ReceiptExpenseUpload
                     .requestId(room, out.artifactSha256),
             )
+        }
+
+    /**
+     * 예전 크기 규칙(긴 변 상한이 지금과 다름)으로 수동 띠를 구운 이전 판 확인분은 사본과 지금 원본의 크기가 달라 픽셀로 비교할 수 없다.
+     * 되돌리지 않고 main과 같은 수준으로 같은 사본·해시를 내보낸다(ADR-0019). 되돌리면 띠가 있던 사본을 지우고 가림 0곳으로 열린다.
+     */
+    @Test
+    fun earlierConfirmationBakedAtAnOldSizeLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val source = ImageIO.read(store.photoFile(draft.id, draft.photos[0].name))
+            val small = java.awt.image.BufferedImage(source.width / 2, source.height / 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            small.createGraphics().apply {
+                drawImage(source, 0, 0, small.width, small.height, null)
+                color = Color.BLACK
+                fillRect(0, small.height * 7 / 10, small.width, small.height / 10)
+                dispose()
+            }
+            val copy = ByteArrayOutputStream().also { ImageIO.write(small, "png", it) }.toByteArray()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
+
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Confirmed, item.state)
+            assertFalse(item.needsReconfirm)
+            assertTrue("사본을 지우지 않는다", store.artifactFile(draft.id, old.artifactFileName!!).isFile)
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals("같은 해시", ProposalBuilder.sha256Hex(copy), out.artifactSha256)
+            assertEquals(old.fields, out.receipt.fields)
+        }
+
+    /** 원본을 읽지 못하면 사본이 원본과 같은지 알 수 없다. 되돌리지 않고 main과 같은 수준으로 같은 사본을 내보낸다(ADR-0019). */
+    @Test
+    fun earlierConfirmationWithAnUnreadableOriginalLeavesUnchanged() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val copy = store.artifactFile(draft.id, old.artifactFileName!!).readBytes()
+            storeAsEarlierConfirmation(root, store, draft.id, old, copy)
+            assertTrue(store.photoFile(draft.id, draft.photos[0].name).delete())
+
+            val reopened = reopen(store)
+            assertEquals(
+                ItemState.Confirmed,
+                reopened
+                    .snapshot()
+                    .items
+                    .single()
+                    .state,
+            )
+            val out = reopened.outboundReceipts().single()
+            assertArrayEquals("같은 사본", copy, out.artifactPng)
+            assertEquals(old.artifactSha256, out.artifactSha256)
         }
 
     /** 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음). */

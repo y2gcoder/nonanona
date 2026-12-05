@@ -499,11 +499,67 @@ struct ReceiptProcessorTests {
     let reopened = try await reopen(store, draft)
     let item = try #require(await reopened.snapshot().items.first)
     #expect(item.state == .confirmed && !item.needsReconfirm)
-    #expect(item.confirmed?.differsFromOriginal == true)
+    #expect(item.confirmed?.earlierAccepted == true)
     let out = try #require(try await reopened.outboundReceipts().first)
     #expect(out.artifactPNG == copy, "같은 사본")
     #expect(out.artifactSHA256 == old.artifactSHA256, "같은 해시라 같은 요청 키")
     #expect(out.receipt.fields == old.fields)
+  }
+
+  /// 예전 크기 규칙(긴 변 상한이 지금과 다름)으로 수동 띠를 구운 이전 판 확인분은 사본과 지금 원본의 크기가 달라 픽셀로 비교할 수 없다.
+  /// 되돌리지 않고 main과 같은 수준으로 같은 사본·해시를 내보낸다(ADR-0019). 되돌리면 띠가 있던 사본을 지우고 가림 0곳으로 열린다.
+  @Test func earlierConfirmationBakedAtAnOldSizeLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let source = try #require(CGImageSourceCreateWithURL(store.photoURLs(of: draft)[0] as CFURL, nil))
+    let original = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let (width, height) = (original.width / 2, original.height / 2)
+    let context = try #require(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    context.draw(original, in: CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(CGColor(gray: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: height * 2 / 10, width: width, height: height / 10))
+    let encoded = NSMutableData()
+    let encoder = try #require(CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil))
+    CGImageDestinationAddImage(encoder, try #require(context.makeImage()), nil)
+    #expect(CGImageDestinationFinalize(encoder))
+    let copy = try PNGChunks.stripAncillary(encoded as Data)
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .confirmed && !item.needsReconfirm)
+    #expect(
+      FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == sha256Hex(copy), "같은 해시라 같은 요청 키")
+    #expect(out.receipt.fields == old.fields)
+  }
+
+  /// 원본을 읽지 못하면 사본이 원본과 같은지 알 수 없다. 되돌리지 않고 main과 같은 수준으로 같은 사본을 내보낸다(ADR-0019).
+  @Test func earlierConfirmationWithAnUnreadableOriginalLeavesUnchanged() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let copy = try Data(contentsOf: store.artifactURL(draft.id, try #require(old.artifactFileName)))
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: copy)
+    try FileManager.default.removeItem(at: store.photoURLs(of: draft)[0])
+
+    let reopened = try await reopen(store, draft)
+    #expect(await reopened.snapshot().items.first?.state == .confirmed)
+    let out = try #require(try await reopened.outboundReceipts().first)
+    #expect(out.artifactPNG == copy, "같은 사본")
+    #expect(out.artifactSHA256 == old.artifactSHA256)
   }
 
   /// 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음).

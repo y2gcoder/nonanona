@@ -61,35 +61,22 @@ class ReceiptProcessor(
     private var earlierSettled = false
 
     /**
-     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 같은 원본을 가림 없이 구운 것과
-     * 비교해 가림을 칠한 픽셀이 있으면 그대로 두고 [ConfirmedReceipt.differsFromOriginal]을 남긴다(사용자의 가림·값·사본·해시·요청 키가
-     * 그대로다). 칠한 곳이 없으면 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
-     * 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. [mutex] 안에서 부른다.
+     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고 같은 원본을 지금 규칙으로 가림 없이
+     * 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
+     * 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. 픽셀이 다르거나 비교할 수 없으면(크기가 다름, 원본·사본을
+     * 읽거나 풀지 못함) main과 같은 수준으로 받아들여 [ConfirmedReceipt.earlierAccepted]만 남긴다. 사용자의 가림·값·사본·해시·요청 키는
+     * 그대로이고, 해시·청크는 반출 경계가 main처럼 다시 본다. [mutex] 안에서 부른다.
      */
     private suspend fun settleEarlierConfirmations() {
         if (earlierSettled) return
         val earlier =
             manifest.items.filter {
                 it.state == ItemState.Confirmed &&
-                    it.confirmed?.let { c -> !c.isManualEntry && !c.maskEvident } == true
+                    it.confirmed?.let { c -> !c.isManualEntry && !c.mayLeaveDevice } == true
             }
         if (earlier.isNotEmpty()) {
-            val painted =
-                runInterruptible(dispatcher) {
-                    earlier.associate { item ->
-                        val c = item.confirmed!!
-                        val file = store.artifactFile(draftId, c.artifactFileName!!)
-                        val copy = file.takeIf { it.isFile }?.readBytes()
-                        item.id to (
-                            copy != null && ProposalBuilder.sha256Hex(copy) == c.artifactSha256 &&
-                                runCatching {
-                                    val photo = store.photoFile(draftId, item.photoFileName)
-                                    MaskPaint.paintsOver(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
-                                }.getOrDefault(false)
-                        )
-                    }
-                }
-            for (item in earlier.filterNot { painted.getValue(it.id) }) {
+            val unpainted = runInterruptible(dispatcher) { earlier.filter(::sameAsOriginal).map { it.id }.toSet() }
+            for (item in earlier.filter { it.id in unpainted }) {
                 val fields = item.confirmed!!.fields
                 val review =
                     ReviewDraft(
@@ -101,30 +88,37 @@ class ReceiptProcessor(
                     )
                 store.writeAtomic(store.reviewFile(draftId, item.id), review.toJson().toByteArray())
             }
+            val earlierIds = earlier.map { it.id }.toSet()
             val next =
                 manifest.copy(
                     items =
                         manifest.items.map { item ->
-                            when (painted[item.id]) {
-                                true -> item.copy(confirmed = item.confirmed!!.copy(differsFromOriginal = true))
-                                false -> item.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
-                                null -> item
+                            when {
+                                item.id in unpainted -> item.copy(state = ItemState.Ready, confirmed = null, needsReconfirm = true)
+                                item.id in earlierIds -> item.copy(confirmed = item.confirmed!!.copy(earlierAccepted = true))
+                                else -> item
                             }
                         },
                 )
             store.saveProcessing(next)
             manifest = next
             onChange(manifest)
-            for (item in earlier.filterNot {
-                painted.getValue(
-                    it.id,
-                )
-            }) {
+            for (item in earlier.filter { it.id in unpainted }) {
                 store.artifactFile(draftId, item.confirmed!!.artifactFileName!!).delete()
             }
         }
         earlierSettled = true
     }
+
+    /** 이전 판 확인분의 사본이 해시와 맞고 원본과 픽셀까지 같다고 확인됐는지. 읽거나 풀거나 비교하지 못하면 거짓이다. */
+    private fun sameAsOriginal(item: ProcessingItem): Boolean =
+        runCatching {
+            val c = item.confirmed!!
+            val copy = store.artifactFile(draftId, c.artifactFileName!!).readBytes()
+            val photo = store.photoFile(draftId, item.photoFileName)
+            ProposalBuilder.sha256Hex(copy) == c.artifactSha256 &&
+                MaskPaint.samePixels(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
+        }.getOrDefault(false)
 
     suspend fun snapshot(): ProcessingManifest = mutex.withLock { manifest }
 
@@ -389,7 +383,7 @@ class ReceiptProcessor(
     }
 
     /**
-     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 근거가 있고([ConfirmedReceipt.maskEvident], 이전 판 확인분은
+     * 기기 밖으로 보낼 수 있는 것: 가린 사본이 있는 확인한 영수증만. 가림 근거가 있고([ConfirmedReceipt.mayLeaveDevice], 이전 판 확인분은
      * 먼저 정리한다), 사본이 그때 해시와 같고, 허용한 PNG 청크만 있는지 다시 확인한다. 하나라도 어긋나면 아무것도 돌려주지 않는다.
      */
     suspend fun outboundReceipts(): List<OutboundReceipt> =
@@ -400,7 +394,7 @@ class ReceiptProcessor(
                 // 직접 입력한 값(사본 없음)은 이번 단계에서 기기 밖으로 보내지 않는다(서버가 사본 없는 지출을 받지 않는다).
                 val fileName = receipt.artifactFileName ?: return@mapNotNull null
                 val expected = receipt.artifactSha256 ?: return@mapNotNull null
-                if (!receipt.maskEvident) throw BoundaryViolation("mask_unverified")
+                if (!receipt.mayLeaveDevice) throw BoundaryViolation("mask_unverified")
                 val artifact = store.artifactFile(draftId, fileName)
                 if (!artifact.isFile) throw BoundaryViolation("artifact_missing")
                 val bytes = artifact.readBytes()

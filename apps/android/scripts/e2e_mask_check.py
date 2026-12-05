@@ -200,7 +200,7 @@ def main():
     assert notice.text == "가림이 사본에 적용되지 않았을 수 있어 다시 확인할 사진 1장", notice.text
     assert [i["state"] for i in items] == ["Confirmed", "Ready", "Ready"]
     kept = items[0]["confirmed"]
-    assert kept["differsFromOriginal"] is True and kept["artifactSha256"] == painted["artifactSha256"]
+    assert kept["earlierAccepted"] is True and kept["artifactSha256"] == painted["artifactSha256"]
     assert pull(f"{d}/confirmed/{kept['artifactFileName']}", work / "photo-1-kept.png").read_bytes() == painted_copy, "칠한 사본은 그대로"
     assert bare["artifactFileName"] not in base.run_as(f"ls {d}/confirmed").split(), "원본과 같은 사본은 버린다"
     base.shot("android-mask-reconfirm-notice")

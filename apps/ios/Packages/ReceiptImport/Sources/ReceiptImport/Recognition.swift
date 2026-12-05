@@ -405,10 +405,10 @@ enum ProposalBuilder {
   static func make(_ ocr: OCRResult) throws(ProcessingFailure) -> OCRProposal {
     guard !ocr.lines.isEmpty else { throw .unreadable }
     let rows = ProposalRows(ocr: ocr)
-    guard let total = total(rows) else { throw .missingTotal }
+    let masks = SensitiveLines(ocr)
+    guard let total = total(rows, masked: masks.ids) else { throw .missingTotal }
     guard let date = date(rows) else { throw .missingDate }
     let merchant = merchant(rows)
-    let masks = SensitiveLines(ocr)
     let currency = total.currency ?? currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
       ocr: ocr,
@@ -680,43 +680,68 @@ enum ProposalBuilder {
 
   // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
   private static let amountBox = #"^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$"#
+  /// 단독 `金額` 경로의 보정 금액 상자. 앞뒤 공백까지 `whitespace`로 두 앱이 같게 세고, 쉼표로 끝나는 조각(`¥4,`)은 받지 않는다.
+  private static let amountWordBox =
+    "^\(whitespace)*(?:[¥￥₩W\\\\]|JPY|KRW)?\(whitespace)*[0-9](?:[0-9,，.]*[0-9])?\(whitespace)*(?:円|원|JPY|KRW)?\(whitespace)*$"
+  /// 단독 `金額` 경로에서 금액으로 읽지 않는 날짜 꼴(`2026/11/08`).
+  private static let dateShape =
+    "[0-9]{4}\(whitespace)*[-/.年년]\(whitespace)*[0-9]{1,2}\(whitespace)*[-/.月월]\(whitespace)*[0-9]{1,2}"
+  private static let firstChar = "^\(whitespace)*+(.)"
 
   /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
   /// 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다(`LabelScan`). 번호인지 가격인지 모호한 값은 모든 합계
   /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자
   /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`(`amountLabel`)을
-  /// 라벨로 같은 순서를 밟는다.
-  private static func total(_ rows: ProposalRows) -> Total? {
-    total(rows, keyword: totalKeyword) ?? total(rows, keyword: amountLabel)
+  /// 라벨로 같은 순서를 밟는다. `金額` 경로는 더 좁게 읽는다. 가림 후보 상자(`masked`, 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고,
+  /// 오른쪽 상자는 좌표 순서로 읽으며, 그 밖은 `LabelScan`의 `strict`가 맡는다.
+  private static func total(_ rows: ProposalRows, masked: Set<Int>) -> Total? {
+    total(rows, keyword: totalKeyword, masked: nil) ?? total(rows, keyword: amountLabel, masked: masked)
   }
 
-  private static func total(_ rows: ProposalRows, keyword: String) -> Total? {
+  private static func total(_ rows: ProposalRows, keyword: String, masked: Set<Int>?) -> Total? {
+    let strict = masked != nil
     let labels = rows.lines.filter { matches(keyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     var guarded: Set<Int> = []
     var fieldNames: Set<Int> = []
+    var halted: Set<Int> = []
     var fallback: Total?
     for line in labels where !fieldNames.contains(line.id) {
-      var scan = LabelScan()
-      let row = [line] + rows.observedRight(of: line)
-      if let found = scan.find(line.text, after: keyword, maskNext: rows.maskNext(line, row: row)) {
+      var scan = LabelScan(strict: strict)
+      let observed = rows.observedRight(of: line)
+      let right = strict ? observed.sorted { $0.x < $1.x } : observed
+      let row = [line] + right
+      if let found = scan.find(
+        line.text, after: keyword, maskNext: rows.maskNext(line, row: row), following: rows.next(line, row: row)?.text)
+      {
         return found
       }
-      for other in row.dropFirst() where !rows.booked.contains(other.id) {
+      for other in right where !rows.booked.contains(other.id) {
+        if scan.halted { break }
+        if masked?.contains(other.id) == true {
+          scan.guarded = true
+          continue
+        }
         if let found = scan.find(
-          other.text, beside: rows.beside(other, row: row), maskNext: rows.maskNext(other, row: row))
+          other.text, beside: rows.beside(other, row: row), maskNext: rows.maskNext(other, row: row),
+          following: rows.next(other, row: row)?.text)
         {
           return found
         }
         if scan.namedField { fieldNames.insert(other.id) }
       }
+      if scan.halted { halted.insert(line.id) }
       if fallback == nil, !scan.assignedFallback { fallback = scan.fallback }
       if scan.guarded { guarded.insert(line.id) }
     }
-    return rows.correctedValue(labels.filter { !fieldNames.contains($0.id) }) { label, other in
-      guard matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines)), isoDate(other.text) == nil,
-        !rows.booked.contains(other.id)
+    return rows.correctedValue(labels.filter { !fieldNames.contains($0.id) && !halted.contains($0.id) }) {
+      label, other in
+      let box =
+        strict
+        ? matches(amountWordBox, other.text)
+        : matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines))
+      guard box, isoDate(other.text) == nil, !rows.booked.contains(other.id), masked?.contains(other.id) != true
       else { return nil }
-      var scan = LabelScan(guarded: guarded.contains(label.id))
+      var scan = LabelScan(guarded: guarded.contains(label.id), strict: strict)
       var found = scan.find(other.text)
       found?.needsReview = true
       return found
@@ -728,8 +753,13 @@ enum ProposalBuilder {
   /// 같다).
   /// 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 `fallback`에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
   /// 밀어내지만, 받은 돈·환산액 필드(`Field`)의 금액은 밀어내지 않는다.
+  /// `strict`(단독 `金額` 경로)이면 날짜 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
+  /// 공백으로 갈라진 금액(`¥4, 808`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다(`halted`). 쉼표 형식 보정은 #86 몫이다.
   private struct LabelScan {
     var guarded = false
+    private let strict: Bool
+    /// 쉼표 뒤 공백으로 갈라진 금액을 만나 이 라벨을 더 읽지 않는지(`strict`일 때만).
+    private(set) var halted = false
     private var field = Field.none
     private var name: FieldName?
     /// 마지막 `find`에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지.
@@ -740,11 +770,15 @@ enum ProposalBuilder {
     private(set) var assignedFallback = false
     private var taxes: [String] = []
 
-    init(guarded: Bool = false) { self.guarded = guarded }
+    init(guarded: Bool = false, strict: Bool = false) {
+      self.guarded = guarded
+      self.strict = strict
+    }
 
-    mutating func find(_ raw: String, after keyword: String? = nil, beside: Beside = .none, maskNext: String? = nil)
-      -> Total?
-    {
+    mutating func find(
+      _ raw: String, after keyword: String? = nil, beside: Beside = .none, maskNext: String? = nil,
+      following: String? = nil
+    ) -> Total? {
       namedField = false
       let rawUnits = raw as NSString
       taxes +=
@@ -777,6 +811,9 @@ enum ProposalBuilder {
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
       numbers += numberShapes(text)
+      if strict {
+        numbers += ((try? NSRegularExpression(pattern: dateShape))?.matches(in: text, range: whole) ?? []).map(\.range)
+      }
       if let card = maskNext.flatMap({ splitCard(text, $0) }) { numbers.append(card) }
       // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
       // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
@@ -845,6 +882,19 @@ enum ProposalBuilder {
           } ?? true
         let jpy = jpyBehind || (front && contains(jpyBefore, before))
         let krw = krwBehind || (front && contains(krwBefore, before))
+        let value = units.substring(with: token)
+        if strict, value.hasSuffix(",") || value.hasSuffix("，") {
+          let next = firstGroup(firstChar, after) ?? following.flatMap { firstGroup(firstChar, $0) }
+          if next.map({ $0.unicodeScalars.allSatisfy { ("0"..."9").contains($0) } }) ?? true {
+            halted = true
+            return nil
+          }
+        }
+        if strict, !jpy, !krw, value.count(where: { ("0"..."9").contains($0) }) >= 10 {
+          guarded = true
+          from = NSMaxRange(token)
+          continue
+        }
         if !jpy, !krw,
           contains(letterAfter, after)
             || (contains(letterBefore, before)
@@ -1015,8 +1065,13 @@ enum ProposalBuilder {
 
     /// 좌표상 같은 행에서 `value` 바로 오른쪽 상자가 가림 표기만 있고(`maskFragment`) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그
     /// 원문.
+    /// 좌표상 같은 행에서 `value` 바로 오른쪽 상자.
+    func next(_ value: OCRLine, row: [OCRLine]) -> OCRLine? {
+      row.filter { $0.id != value.id && $0.x > value.x }.min(by: { $0.x < $1.x })
+    }
+
     func maskNext(_ value: OCRLine, row: [OCRLine]) -> String? {
-      guard let next = row.filter({ $0.id != value.id && $0.x > value.x }).min(by: { $0.x < $1.x }),
+      guard let next = next(value, row: row),
         ProposalBuilder.contains(maskFragment, next.text)
       else { return nil }
       let gap = (next.x - value.x - value.width) * Double(ocr.pixelWidth)

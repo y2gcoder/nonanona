@@ -145,10 +145,10 @@ object ProposalBuilder {
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)
         val rows = ProposalRows(ocr)
-        val total = total(rows) ?: throw ProcessingException(ProcessingFailure.MissingTotal)
-        val date = date(rows) ?: throw ProcessingException(ProcessingFailure.MissingDate)
         // 민감 라벨 줄과 같은 기울기 행·다음 행의 번호 조각, 라벨 없는 번호 형식(MaskCheck.kt).
         val selection = MaskSelector.select(ocr)
+        val total = total(rows, selection.lineIds.toSet()) ?: throw ProcessingException(ProcessingFailure.MissingTotal)
+        val date = date(rows) ?: throw ProcessingException(ProcessingFailure.MissingDate)
         val skew = selection.skew?.let(MaskSelector::degrees)
         val spread = selection.spread?.let(MaskSelector::degrees)
         val sensitive = PhotoQuality.worst(ocr.lines, selection.lineIds, ocr.lineQuality)
@@ -548,38 +548,69 @@ object ProposalBuilder {
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
 
+    /** 단독 `金額` 경로의 보정 금액 상자. 앞뒤 공백까지 [WS]로 두 앱이 같게 세고, 쉼표로 끝나는 조각(`¥4,`)은 받지 않는다. */
+    private val amountWordBox =
+        Regex("^$WS*(?:[¥￥₩W\\\\]|JPY|KRW)?$WS*[0-9](?:[0-9,，.]*[0-9])?$WS*(?:円|원|JPY|KRW)?$WS*$", RegexOption.IGNORE_CASE)
+
+    /** 단독 `金額` 경로에서 금액으로 읽지 않는 날짜 꼴(`2026/11/08`). */
+    private val dateShape = Regex("[0-9]{4}$WS*[-/.年년]$WS*[0-9]{1,2}$WS*[-/.月월]$WS*[0-9]{1,2}")
+    private val firstChar = Regex("^$WS*+(.)")
+
     /**
      * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
      * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]). 번호인지 가격인지 모호한 값은 모든 합계 라벨과
      * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자(`원화 환산 | 합계 ₩4,300`의
      * 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`([amountLabel])을 라벨로 같은 순서를 밟는다.
+     * `金額` 경로는 더 좁게 읽는다. 가림 후보 상자([masked], 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고, 오른쪽 상자는 좌표 순서로
+     * 읽으며, 그 밖은 [LabelScan]의 `strict`가 맡는다.
      */
-    private fun total(rows: ProposalRows): Total? = total(rows, totalKeyword) ?: total(rows, amountLabel)
+    private fun total(
+        rows: ProposalRows,
+        masked: Set<Int>,
+    ): Total? = total(rows, totalKeyword, null) ?: total(rows, amountLabel, masked)
 
     private fun total(
         rows: ProposalRows,
         keyword: Regex,
+        masked: Set<Int>?,
     ): Total? {
+        val strict = masked != null
         val labels = rows.lines.filter { keyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         val guarded = mutableSetOf<Int>()
         val fieldNames = mutableSetOf<Int>()
+        val halted = mutableSetOf<Int>()
         var fallback: Total? = null
         for (line in labels) {
             if (line.id in fieldNames) continue
-            val scan = LabelScan()
-            val row = listOf(line) + rows.observedRightOf(line)
-            scan.find(line.text, keyword, maskNext = rows.maskNext(line, row))?.let { return it }
-            for (other in row.drop(1)) {
+            val scan = LabelScan(strict = strict)
+            val right = rows.observedRightOf(line).let { if (strict) it.sortedBy(OcrLine::x) else it }
+            val row = listOf(line) + right
+            scan.find(line.text, keyword, maskNext = rows.maskNext(line, row), following = rows.next(line, row)?.text)?.let { return it }
+            for (other in right) {
+                if (scan.halted) break
                 if (other.id in rows.booked) continue
-                scan.find(other.text, beside = rows.beside(other, row), maskNext = rows.maskNext(other, row))?.let { return it }
+                if (masked?.contains(other.id) == true) {
+                    scan.guarded = true
+                    continue
+                }
+                scan
+                    .find(
+                        other.text,
+                        beside = rows.beside(other, row),
+                        maskNext = rows.maskNext(other, row),
+                        following = rows.next(other, row)?.text,
+                    )?.let { return it }
                 if (scan.namedField) fieldNames += other.id
             }
+            if (scan.halted) halted += line.id
             if (fallback == null && !scan.assignedFallback) fallback = scan.fallback
             if (scan.guarded) guarded += line.id
         }
-        return rows.correctedValue(labels.filter { it.id !in fieldNames }) { label, other ->
-            if (!amountBox.matches(other.text.trim()) || isoDate(other.text) != null || other.id in rows.booked) return@correctedValue null
-            LabelScan(label.id in guarded).find(other.text)?.copy(needsReview = true)
+        return rows.correctedValue(labels.filter { it.id !in fieldNames && it.id !in halted }) { label, other ->
+            val box = if (strict) amountWordBox.matches(other.text) else amountBox.matches(other.text.trim())
+            if (!box || isoDate(other.text) != null || other.id in rows.booked) return@correctedValue null
+            if (masked?.contains(other.id) == true) return@correctedValue null
+            LabelScan(label.id in guarded, strict).find(other.text)?.copy(needsReview = true)
         } ?: fallback
     }
 
@@ -588,13 +619,20 @@ object ProposalBuilder {
      * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
      * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
      * 밀어내지만, 받은 돈·환산액 필드([Field])의 금액은 밀어내지 않는다.
+     * [strict](단독 `金額` 경로)이면 날짜 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
+     * 공백으로 갈라진 금액(`¥4, 808`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다([halted]). 쉼표 형식 보정은 #86 몫이다.
      */
     private class LabelScan(
         var guarded: Boolean = false,
+        private val strict: Boolean = false,
     ) {
         private val taxes = mutableListOf<String>()
         private var field = Field.NONE
         private var name: FieldName? = null
+
+        /** 쉼표 뒤 공백으로 갈라진 금액을 만나 이 라벨을 더 읽지 않는지([strict]일 때만). */
+        var halted = false
+            private set
 
         /** 마지막 [find]에서 합계 낱말을 받은 돈·환산액 필드 이름의 일부로 읽었는지. */
         var namedField = false
@@ -614,6 +652,7 @@ object ProposalBuilder {
             keyword: Regex? = null,
             beside: Beside = Beside.NONE,
             maskNext: String? = null,
+            following: String? = null,
         ): Total? {
             namedField = false
             taxes += taxOrCount.findAll(raw).map { it.value }
@@ -627,6 +666,7 @@ object ProposalBuilder {
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
             numbers += numberShapes(text)
+            if (strict) numbers += dateShape.findAll(text).map { it.range }
             maskNext?.let { splitCard(text, it) }?.let { numbers += it }
             // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
             // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
@@ -700,6 +740,18 @@ object ProposalBuilder {
                 val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
                 val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
                 val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
+                if (strict && token.value.last() in ",，") {
+                    val next = (firstChar.find(after) ?: following?.let(firstChar::find))?.groupValues?.get(1)
+                    if (next == null || next[0] in '0'..'9') {
+                        halted = true
+                        return null
+                    }
+                }
+                if (strict && !jpy && !krw && token.value.count { it in '0'..'9' } >= 10) {
+                    guarded = true
+                    from = token.range.last + 1
+                    continue
+                }
                 if (!jpy && !krw &&
                     (letterAfter.containsMatchIn(after) || (letterBefore.containsMatchIn(before) && !totalBefore.containsMatchIn(before)))
                 ) {
@@ -811,12 +863,18 @@ object ProposalBuilder {
         /** 예약번호 라벨 아래 값 상자([BookingValues.ids]). 합계와 가게명으로 쓰지 않는다. */
         val booked by lazy { BookingValues.ids(ocr.lines, ocr.pixelWidth, ocr.pixelHeight) }
 
+        /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자. */
+        fun next(
+            value: OcrLine,
+            row: List<OcrLine>,
+        ) = row.filter { it.id != value.id && it.x > value.x }.minByOrNull { it.x }
+
         /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자가 가림 표기만 있고([maskFragment]) 겹침이 줄 높이 안, 간격이 줄 높이 두 배 안이면 그 원문. */
         fun maskNext(
             value: OcrLine,
             row: List<OcrLine>,
         ): String? {
-            val next = row.filter { it.id != value.id && it.x > value.x }.minByOrNull { it.x } ?: return null
+            val next = next(value, row) ?: return null
             if (!maskFragment.matches(next.text)) return null
             val gap = (next.x - value.x - value.width) * pixelWidth
             val height = max(value.height, next.height) * pixelHeight

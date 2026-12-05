@@ -41,8 +41,12 @@ struct KoreanOCRRulesTests {
     let needsTotalReview: Bool?
     /// 키가 없으면 가게명을 보지 않고, `null`이면 가게명이 없어야 한다(`.some(nil)`).
     let merchant: String??
+    /// 가림 후보 줄 번호. 키가 없으면 보지 않는다.
+    let masked: [Int]?
 
-    private enum CodingKeys: String, CodingKey { case amount, currency, date, failure, needsTotalReview, merchant }
+    private enum CodingKeys: String, CodingKey {
+      case amount, currency, date, failure, needsTotalReview, merchant, masked
+    }
 
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +57,7 @@ struct KoreanOCRRulesTests {
       needsTotalReview = try container.decodeIfPresent(Bool.self, forKey: .needsTotalReview)
       merchant =
         container.contains(.merchant) ? .some(try container.decodeIfPresent(String.self, forKey: .merchant)) : .none
+      masked = try container.decodeIfPresent([Int].self, forKey: .masked)
     }
   }
 
@@ -108,6 +113,7 @@ struct KoreanOCRRulesTests {
         actual =
           "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)"
           + (entry.expect.merchant == nil ? "" : " \(fields.merchant ?? "nil")")
+          + (entry.expect.masked == nil ? "" : " masked=\(stored.suggestedMaskLineIDs.sorted())")
       } catch let error as ProcessingFailure {
         actual = error.rawValue
       }
@@ -115,6 +121,7 @@ struct KoreanOCRRulesTests {
         entry.expect.failure
         ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "") \(entry.expect.needsTotalReview == true)"
         + (entry.expect.merchant.map { " \($0 ?? "nil")" } ?? "")
+        + (entry.expect.masked.map { " masked=\($0)" } ?? "")
       if actual != expected { wrong.append("\(entry.id): expected \(expected), got \(actual)") }
     }
     #expect(wrong.isEmpty, "\(wrong)")

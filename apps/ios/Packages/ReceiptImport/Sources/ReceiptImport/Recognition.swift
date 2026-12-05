@@ -299,6 +299,9 @@ enum ProposalBuilder {
   static let paymentKeyword = #"お会計|支払額|決済金額|결제\s*금액"#
   static let totalKeyword = "\(aggregateKeyword)|\(paymentKeyword)"
   static let subtotalKeyword = "小計|소계"
+  /// 카드 전표·교통카드 영수증의 단독 `金額`. 줄 맨 앞에 있고 뒤에 글자가 붙지 않을 때만 라벨이다(`上記金額`·`返金額`·품목표 머리
+  /// `品名 数量 金額`·`金額を`은 아니다). 합계 낱말(`totalKeyword`)로 금액을 찾지 못한 사진에서만 쓴다(`total`).
+  static let amountLabel = "^\(whitespace)*金額(?!\\p{L})"
   /// 세금·점수 문구의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 다르다(ADR-0013).
   static let whitespace = #"[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"#
   /// 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄 전체가 아니라 이 부분만 지운
@@ -681,16 +684,21 @@ enum ProposalBuilder {
   /// 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
   /// 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다(`LabelScan`). 번호인지 가격인지 모호한 값은 모든 합계
   /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자
-  /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다.
+  /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`(`amountLabel`)을
+  /// 라벨로 같은 순서를 밟는다.
   private static func total(_ rows: ProposalRows) -> Total? {
-    let labels = rows.lines.filter { matches(totalKeyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
+    total(rows, keyword: totalKeyword) ?? total(rows, keyword: amountLabel)
+  }
+
+  private static func total(_ rows: ProposalRows, keyword: String) -> Total? {
+    let labels = rows.lines.filter { matches(keyword, withoutTax($0.text)) && !matches(subtotalKeyword, $0.text) }
     var guarded: Set<Int> = []
     var fieldNames: Set<Int> = []
     var fallback: Total?
     for line in labels where !fieldNames.contains(line.id) {
       var scan = LabelScan()
       let row = [line] + rows.observedRight(of: line)
-      if let found = scan.find(line.text, afterKeyword: true, maskNext: rows.maskNext(line, row: row)) {
+      if let found = scan.find(line.text, after: keyword, maskNext: rows.maskNext(line, row: row)) {
         return found
       }
       for other in row.dropFirst() where !rows.booked.contains(other.id) {
@@ -734,7 +742,7 @@ enum ProposalBuilder {
 
     init(guarded: Bool = false) { self.guarded = guarded }
 
-    mutating func find(_ raw: String, afterKeyword: Bool = false, beside: Beside = .none, maskNext: String? = nil)
+    mutating func find(_ raw: String, after keyword: String? = nil, beside: Beside = .none, maskNext: String? = nil)
       -> Total?
     {
       namedField = false
@@ -746,11 +754,11 @@ enum ProposalBuilder {
       let text = withoutTax(raw)
       let units = text as NSString
       var start = 0
-      if afterKeyword {
-        guard let keyword = text.range(of: totalKeyword, options: [.regularExpression, .caseInsensitive]) else {
+      if let keyword {
+        guard let label = text.range(of: keyword, options: [.regularExpression, .caseInsensitive]) else {
           return nil
         }
-        start = NSMaxRange(NSRange(keyword, in: text))
+        start = NSMaxRange(NSRange(label, in: text))
       }
       let tokens =
         (try? NSRegularExpression(pattern: amountToken))?

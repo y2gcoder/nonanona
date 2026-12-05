@@ -257,6 +257,12 @@ object ProposalBuilder {
 
     private val totalKeyword = Regex(TOTAL, RegexOption.IGNORE_CASE)
 
+    /**
+     * 카드 전표·교통카드 영수증의 단독 `金額`. 줄 맨 앞에 있고 뒤에 글자가 붙지 않을 때만 라벨이다(`上記金額`·`返金額`·품목표 머리
+     * `品名 数量 金額`·`金額を`은 아니다). 합계 낱말([totalKeyword])로 금액을 찾지 못한 사진에서만 쓴다([total]).
+     */
+    private val amountLabel = Regex("^$WS*金額(?!\\p{L})")
+
     // 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
     private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
     private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
@@ -546,10 +552,15 @@ object ProposalBuilder {
      * 합계 낱말 뒤 금액, 없으면 같은 행 오른쪽 상자의 금액, 없으면 보정 행의 금액 상자. 라벨 줄과 오른쪽 상자 모두 세금·점수 문구를 지우고
      * 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다([LabelScan]). 번호인지 가격인지 모호한 값은 모든 합계 라벨과
      * 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자(`원화 환산 | 합계 ₩4,300`의
-     * 오른쪽)는 따로 합계 라벨로 보지 않는다.
+     * 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`([amountLabel])을 라벨로 같은 순서를 밟는다.
      */
-    private fun total(rows: ProposalRows): Total? {
-        val labels = rows.lines.filter { totalKeyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
+    private fun total(rows: ProposalRows): Total? = total(rows, totalKeyword) ?: total(rows, amountLabel)
+
+    private fun total(
+        rows: ProposalRows,
+        keyword: Regex,
+    ): Total? {
+        val labels = rows.lines.filter { keyword.containsMatchIn(withoutTax(it.text)) && !subtotal.containsMatchIn(it.text) }
         val guarded = mutableSetOf<Int>()
         val fieldNames = mutableSetOf<Int>()
         var fallback: Total? = null
@@ -557,7 +568,7 @@ object ProposalBuilder {
             if (line.id in fieldNames) continue
             val scan = LabelScan()
             val row = listOf(line) + rows.observedRightOf(line)
-            scan.find(line.text, afterKeyword = true, maskNext = rows.maskNext(line, row))?.let { return it }
+            scan.find(line.text, keyword, maskNext = rows.maskNext(line, row))?.let { return it }
             for (other in row.drop(1)) {
                 if (other.id in rows.booked) continue
                 scan.find(other.text, beside = rows.beside(other, row), maskNext = rows.maskNext(other, row))?.let { return it }
@@ -600,14 +611,14 @@ object ProposalBuilder {
 
         fun find(
             raw: String,
-            afterKeyword: Boolean = false,
+            keyword: Regex? = null,
             beside: Beside = Beside.NONE,
             maskNext: String? = null,
         ): Total? {
             namedField = false
             taxes += taxOrCount.findAll(raw).map { it.value }
             val text = withoutTax(raw)
-            var from = if (afterKeyword) totalKeyword.find(text)!!.range.last + 1 else 0
+            var from = keyword?.let { it.find(text)!!.range.last + 1 } ?: 0
             // 좌표상 번호 라벨 옆 상자는 OCR 배열에서 라벨보다 먼저 읽혀도 그 라벨을 지난 것과 같다.
             if (beside != Beside.NONE) guarded = true
             val labelled = withoutStore(text)

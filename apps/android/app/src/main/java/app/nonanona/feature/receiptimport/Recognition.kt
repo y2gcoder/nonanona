@@ -228,22 +228,36 @@ object ProposalBuilder {
     private val slipDateLabel = Regex("ご利用日|${paymentDateLabel.pattern}")
 
     /**
-     * 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 앞 낱말이 다른 날을 뜻하면(`다음 결제일`, `최근 결제일`) 독립된 라벨이 아니다.
-     * `12,000원 결제일`의 `원`은 금액 단위라 수식어가 아니다.
+     * 독립된 라벨인지 라벨 앞 글자([prefix])로 본다. 라벨 앞이 글자·숫자로 붙었으면(`원결제일자`, `次回ご利用日`) 아니다. 라벨 구간(직전 숫자·구분 기호
+     * `·|/、,;` 또는 줄 시작 뒤부터 라벨까지, 숫자 바로 뒤 금액 단위 `원`·`円`은 뺀다)에 다른 날을 뜻하는 낱말이 하나라도 있으면(`다음 정기 결제일`,
+     * `차기 결제일`) 아니다. `12,300 원 결제일`의 `원`은 금액 단위다.
      */
-    private val labelPrefix =
-        Regex("(?:[\\p{L}\\p{N}]|(?:^|[^\\p{L}\\p{N}])(?:다음|최근|예정|이전|지난|원|次回|前回)$WS*)$")
+    private fun standalone(prefix: String): Boolean {
+        if (gluedLabel.containsMatchIn(prefix)) return false
+        val segment = labelSegment.find(prefix)?.groupValues?.get(1) ?: return true
+        return !otherDay.containsMatchIn(segment)
+    }
+
+    private val gluedLabel = Regex("[\\p{L}\\p{N}]$")
+    private const val SEGMENT_BREAK = "·・|｜/／、,，;；"
+    private val labelSegment = Regex("(?:^|[$SEGMENT_BREAK]|[0-9](?:$WS*(?:원|円))?)([^0-9$SEGMENT_BREAK]*)$")
+
+    /** 미래·과거·정기 거래를 뜻하는 낱말. 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다. */
+    private val otherDay = Regex("다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月")
 
     /** [label]이 독립된 라벨로 선 자리마다 라벨 뒤 글자. */
     private fun standaloneLabels(
         label: Regex,
         text: String,
-    ) = label.findAll(text).filter { !labelPrefix.containsMatchIn(text.substring(0, it.range.first)) }.map {
+    ) = label.findAll(text).filter { standalone(text.substring(0, it.range.first)) }.map {
         text.substring(it.range.last + 1)
     }
 
-    /** 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`- 배송예정일`, `-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다. */
-    private const val LABEL_GAP = "(?:$WS|[:：(（/／])*(?:DATE(?:$WS|[:：.])*)?"
+    /**
+     * 라벨과 값 사이: 공백·콜론·괄호·`/`·`-`와 영문 병기 `DATE`(`(결제일):`, `[결제일]`, `결제일 - 2026/11/15`). 다른 낱말·번호(`- 배송예정일`,
+     * `-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다.
+     */
+    private const val LABEL_GAP = "(?:$WS|[:：(（)）\\[［\\]］/／\\-‐–−])*(?:DATE(?:$WS|[:：.])*)?"
     private val labelOnly = Regex("^$LABEL_GAP$")
     private val dateAfterLabel = Regex("^$LABEL_GAP$DATE")
 

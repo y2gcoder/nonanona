@@ -652,24 +652,35 @@ enum ProposalBuilder {
   /// 카드 전표의 `ご利用日`과 결제일 라벨.
   private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
 
-  /// 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 앞 낱말이 다른 날을 뜻하면(`다음 결제일`, `최근 결제일`) 독립된 라벨이
-  /// 아니다. `12,000원 결제일`의 `원`은 금액 단위라 수식어가 아니다.
-  private static let labelPrefix =
-    "(?:[\\p{L}\\p{N}]|(?:^|[^\\p{L}\\p{N}])(?:다음|최근|예정|이전|지난|원|次回|前回)\(whitespace)*)$"
+  /// 독립된 라벨인지 라벨 앞 글자(`prefix`)로 본다. 라벨 앞이 글자·숫자로 붙었으면(`원결제일자`, `次回ご利用日`) 아니다. 라벨 구간(직전
+  /// 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지, 숫자 바로 뒤 금액 단위 `원`·`円`은 뺀다)에 다른 날을 뜻하는 낱말이 하나라도
+  /// 있으면(`다음 정기 결제일`, `차기 결제일`) 아니다. `12,300 원 결제일`의 `원`은 금액 단위다.
+  private static func standalone(_ prefix: String) -> Bool {
+    if contains(gluedLabel, prefix) { return false }
+    guard let segment = firstGroup(labelSegment, prefix) else { return true }
+    return !contains(otherDay, segment)
+  }
+
+  private static let gluedLabel = "[\\p{L}\\p{N}]$"
+  private static let segmentBreak = "·・|｜/／、,，;；"
+  private static let labelSegment =
+    "(?:^|[\(segmentBreak)]|[0-9](?:\(whitespace)*(?:원|円))?)([^0-9\(segmentBreak)]*)$"
+
+  /// 미래·과거·정기 거래를 뜻하는 낱말. 이 낱말이 꾸미는 결제일은 이 지출의 날짜가 아니다.
+  private static let otherDay = "다음|차기|익월|예정|정기|자동|최근|이전|지난|원|次回|前回|予定|定期|翌月"
 
   /// `pattern` 라벨이 독립된 라벨로 선 자리마다 라벨 뒤 글자.
   private static func standaloneLabels(_ pattern: String, _ raw: String) -> [String] {
     guard let label = try? NSRegularExpression(pattern: pattern) else { return [] }
     let text = raw as NSString
     return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
-      contains(labelPrefix, text.substring(to: found.range.location))
-        ? nil : text.substring(from: found.range.upperBound)
+      standalone(text.substring(to: found.range.location)) ? text.substring(from: found.range.upperBound) : nil
     }
   }
 
-  /// 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`- 배송예정일`, `-- 伝票番号`, `の変更期限`)가 끼면
-  /// 라벨의 값이 아니다.
-  private static let labelGap = "(?:\(whitespace)|[:：(（/／])*(?:DATE(?:\(whitespace)|[:：.])*)?"
+  /// 라벨과 값 사이: 공백·콜론·괄호·`/`·`-`와 영문 병기 `DATE`(`(결제일):`, `[결제일]`, `결제일 - 2026/11/15`). 다른 낱말·번호
+  /// (`- 배송예정일`, `-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다.
+  private static let labelGap = "(?:\(whitespace)|[:：(（)）\\[［\\]］/／\\-‐–−])*(?:DATE(?:\(whitespace)|[:：.])*)?"
   private static let labelOnly = "^\(labelGap)$"
 
   /// 지출 날짜: 독립된 결제일 라벨 바로 뒤의 날짜, 라벨 줄에 날짜가 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 값이 없으면
@@ -681,8 +692,9 @@ enum ProposalBuilder {
       let rests = standaloneLabels(paymentDateLabel, line.text)
       if rests.isEmpty { continue }
       let afterLabel = "^\(labelGap)\(datePattern)"
-      let found = rests.lazy.compactMap { dateParts(afterLabel, joinDigits($0)).first }.first
-      if let found, let date = calendarDate(found.0, found.1, found.2) { return date }
+      let valid = rests.lazy.compactMap { dateParts(afterLabel, joinDigits($0)).first }
+        .compactMap { calendarDate($0.0, $0.1, $0.2) }
+      if let date = valid.first { return date }
       if isoDate(line.text) != nil { continue }
       labels.append(line)
       let row = rows.observedRight(of: line).sorted { $0.x < $1.x }

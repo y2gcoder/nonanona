@@ -247,19 +247,16 @@ object ProposalBuilder {
     private val slipDateLabel = Regex("ご利用日|${paymentDateLabel.pattern}")
 
     /**
-     * [slipDateLabel]이 독립된 라벨로 선 자리마다 라벨 뒤 글자. 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 라벨 구간(직전
-     * 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는 낱말이 있으면(`다음 정기 결제일`, `12,000원 결제일`) 건너뛴다.
+     * [slipDateLabel] 자리마다 라벨 뒤 글자. 라벨 구간(직전 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는 낱말이
+     * 있으면(`다음 정기 결제일`, `원결제일자`, `次回ご利用日`, `12,000원 결제일`) 건너뛴다.
      */
     private fun standaloneLabels(text: String) =
         slipDateLabel
             .findAll(text)
-            .filter {
-                val prefix = text.substring(0, it.range.first)
-                val modified = labelSegment.find(prefix)?.let { m -> otherDay.containsMatchIn(m.groupValues[1]) } == true
-                !gluedLabel.containsMatchIn(prefix) && !modified
+            .filterNot { label ->
+                labelSegment.find(text.substring(0, label.range.first))?.let { otherDay.containsMatchIn(it.groupValues[1]) } == true
             }.map { text.substring(it.range.last + 1) }
 
-    private val gluedLabel = Regex("[\\p{L}\\p{N}]$")
     private const val SEGMENT_BREAK = "·・|｜/／、,，;；"
     private val labelSegment = Regex("(?:^|[0-9$SEGMENT_BREAK])([^0-9$SEGMENT_BREAK]*)$")
 

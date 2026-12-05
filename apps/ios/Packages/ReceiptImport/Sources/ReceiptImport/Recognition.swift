@@ -666,20 +666,17 @@ enum ProposalBuilder {
   /// 카드 전표의 `ご利用日`과 결제일 라벨.
   private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
 
-  /// `slipDateLabel`이 독립된 라벨로 선 자리마다 라벨 뒤 글자. 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 라벨
-  /// 구간(직전 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는 낱말이 있으면(`다음 정기 결제일`,
-  /// `12,000원 결제일`) 건너뛴다.
+  /// `slipDateLabel` 자리마다 라벨 뒤 글자. 라벨 구간(직전 숫자·구분 기호 `·|/、,;` 또는 줄 시작 뒤부터 라벨까지)에 다른 날을 뜻하는
+  /// 낱말이 있으면(`다음 정기 결제일`, `원결제일자`, `次回ご利用日`, `12,000원 결제일`) 건너뛴다.
   private static func standaloneLabels(_ raw: String) -> [String] {
     guard let label = try? NSRegularExpression(pattern: slipDateLabel) else { return [] }
     let text = raw as NSString
     return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
-      let prefix = text.substring(to: found.range.location)
-      let modified = firstGroup(labelSegment, prefix).map { contains(otherDay, $0) } ?? false
-      return contains(gluedLabel, prefix) || modified ? nil : text.substring(from: found.range.upperBound)
+      let segment = firstGroup(labelSegment, text.substring(to: found.range.location)) ?? ""
+      return contains(otherDay, segment) ? nil : text.substring(from: found.range.upperBound)
     }
   }
 
-  private static let gluedLabel = "[\\p{L}\\p{N}]$"
   private static let segmentBreak = "·・|｜/／、,，;；"
   private static let labelSegment = "(?:^|[0-9\(segmentBreak)])([^0-9\(segmentBreak)]*)$"
 

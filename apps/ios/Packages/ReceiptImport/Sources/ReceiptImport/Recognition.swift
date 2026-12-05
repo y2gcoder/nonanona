@@ -753,8 +753,8 @@ enum ProposalBuilder {
   /// 같다).
   /// 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 `fallback`에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
   /// 밀어내지만, 받은 돈·환산액 필드(`Field`)의 금액은 밀어내지 않는다.
-  /// `strict`(단독 `金額` 경로)이면 날짜 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
-  /// 공백으로 갈라진 금액(`¥4, 808`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다(`halted`). 쉼표 형식 보정은 #86 몫이다.
+  /// `strict`(단독 `金額` 경로)이면 날짜 꼴과 카드번호 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
+  /// 공백으로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다(`halted`). 쉼표 형식 보정은 #86 몫이다.
   private struct LabelScan {
     var guarded = false
     private let strict: Bool
@@ -811,8 +811,11 @@ enum ProposalBuilder {
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
       numbers += numberShapes(text)
+      // 통화 표시 뒤 카드번호 꼴(`¥4111-1111-1111-1111`)도 번호다. 기존 경로의 `numberShapes`는 통화 표시 뒤 꼴을 가격으로 둔다.
       if strict {
-        numbers += ((try? NSRegularExpression(pattern: dateShape))?.matches(in: text, range: whole) ?? []).map(\.range)
+        for pattern in [dateShape, cardGroups] {
+          numbers += ((try? NSRegularExpression(pattern: pattern))?.matches(in: text, range: whole) ?? []).map(\.range)
+        }
       }
       if let card = maskNext.flatMap({ splitCard(text, $0) }) { numbers.append(card) }
       // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
@@ -885,7 +888,7 @@ enum ProposalBuilder {
         let value = units.substring(with: token)
         if strict, value.hasSuffix(",") || value.hasSuffix("，") {
           let next = firstGroup(firstChar, after) ?? following.flatMap { firstGroup(firstChar, $0) }
-          if next.map({ $0.unicodeScalars.allSatisfy { ("0"..."9").contains($0) } }) ?? true {
+          if next.map({ $0.unicodeScalars.first?.properties.generalCategory == .decimalNumber }) ?? true {
             halted = true
             return nil
           }

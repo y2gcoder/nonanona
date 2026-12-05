@@ -619,8 +619,8 @@ object ProposalBuilder {
      * 붙은 금액만 받는다. 앞에서 지운 같은 행의 세액 문구는 통화 보완용 원문에 함께 넣는다(`합계 | (内消費税 ¥100) | 1,200`은 한 줄과 같다).
      * 번호 라벨에 딸린 번호는 건너뛴다. 번호인지 가격인지 모호한 값은 [fallback]에 둔다. 그 뒤 통화 표시가 붙은 다른 금액이 모호한 값을
      * 밀어내지만, 받은 돈·환산액 필드([Field])의 금액은 밀어내지 않는다.
-     * [strict](단독 `金額` 경로)이면 날짜 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
-     * 공백으로 갈라진 금액(`¥4, 808`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다([halted]). 쉼표 형식 보정은 #86 몫이다.
+     * [strict](단독 `金額` 경로)이면 날짜 꼴과 카드번호 꼴은 번호처럼 건너뛰고, 통화 표시 없는 10자리 이상 수(카드·전화 길이)는 받지 않으며, 쉼표 뒤
+     * 공백으로 갈라진 금액(`¥4, 808`, `¥4, ８０８`, 다음 상자가 `808`인 `¥4,`)을 만나면 이 라벨을 더 읽지 않는다([halted]). 쉼표 형식 보정은 #86 몫이다.
      */
     private class LabelScan(
         var guarded: Boolean = false,
@@ -666,7 +666,8 @@ object ProposalBuilder {
             labelledRun.findAll(labelled).forEach { readRun(it.groups[2]!!, mask.matches(it.groupValues[1]), numbers, doubtful) }
             storeRun.findAll(text).forEach { doubtful += it.groups[1]!!.range }
             numbers += numberShapes(text)
-            if (strict) numbers += dateShape.findAll(text).map { it.range }
+            // 통화 표시 뒤 카드번호 꼴(`¥4111-1111-1111-1111`)도 번호다. 기존 경로의 [numberShapes]는 통화 표시 뒤 꼴을 가격으로 둔다.
+            if (strict) numbers += (dateShape.findAll(text) + cardGroups.findAll(text)).map { it.range }
             maskNext?.let { splitCard(text, it) }?.let { numbers += it }
             // 콜론 배정은 세금·가게 정보 문구를 지워 생긴 접점이 아니라 원문에서 라벨부터 값까지 이어질 때만 본다
             // (`承認番号： レジ番号 12,000円`, `承認番号：(内消費税 ¥100) 12,000円`의 12,000은 배정이 아니다).
@@ -742,7 +743,7 @@ object ProposalBuilder {
                 val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
                 if (strict && token.value.last() in ",，") {
                     val next = (firstChar.find(after) ?: following?.let(firstChar::find))?.groupValues?.get(1)
-                    if (next == null || next[0] in '0'..'9') {
+                    if (next == null || Character.isDigit(next.codePointAt(0))) {
                         halted = true
                         return null
                     }

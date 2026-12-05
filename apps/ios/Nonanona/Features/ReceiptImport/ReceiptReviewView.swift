@@ -334,7 +334,9 @@ struct ReceiptReviewView: View {
       .autocorrectionDisabled()
       .textInputAutocapitalization(.never)
       .plainListRow(vertical: Spacing.s)
-      if item.state == .ready, let proposal = content.proposal, proposal.fields.date == nil {
+      if item.state == .ready, let proposal = content.proposal, proposal.fields.date == nil,
+        content.review.date.trimmingCharacters(in: .whitespaces).isEmpty
+      {
         Text("사진에서 날짜를 찾지 못했어요. 영수증이나 결제 내역의 날짜를 입력해 주세요.")
           .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
           .frame(maxWidth: .infinity, alignment: .leading)

@@ -592,7 +592,8 @@ private fun Fields(
             yearRange = ReviewForm.dateYears,
             buttonModifier = Modifier.testTag("review_date"),
         )
-        if (item.state == ItemState.Ready && content.proposal != null && content.proposal.fields.date == null) {
+        val blankDate = content.proposal?.let { it.fields.date == null } == true && content.review.date.isBlank()
+        if (item.state == ItemState.Ready && blankDate) {
             Text(
                 stringResource(R.string.review_date_missing),
                 style = TextRoles.caption,

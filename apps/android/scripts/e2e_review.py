@@ -318,7 +318,7 @@ def main():
     y, m, d = DATELESS_DATE.split("-")
     pick_date(m + d + y)
     assert DATELESS_DATE in texts("review_date")
-    assert reach("review_screen", id="review_date_missing"), "날짜를 넣어도 사진에서 찾지 못한 날짜라는 안내는 남는다"
+    assert not u.find(id="review_date_missing"), "날짜를 고르면 날짜를 넣으라는 안내가 사라진다"
     hide_keyboard()
     assert u.find(id="review_confirm_next").enabled, "날짜를 고르면 확인할 수 있다"
     base.shot("android-review-edited")

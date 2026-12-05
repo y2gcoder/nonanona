@@ -95,6 +95,7 @@ final class ReceiptReviewUITests: XCTestCase {
     dismissKeyboard()
     waitFor(timeout: 5) { confirm.isEnabled }
     XCTAssertFalse(app.staticTexts["review-date-problem"].exists)
+    XCTAssertFalse(app.staticTexts["review-date-missing"].exists, "날짜를 넣으면 날짜를 넣으라는 안내가 사라진다")
     snapshot("ios-review-edited")
     confirm.tap()
     waitFor(timeout: 15) { self.currentTitle() != title }

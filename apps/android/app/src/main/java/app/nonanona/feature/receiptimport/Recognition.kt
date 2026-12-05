@@ -345,6 +345,29 @@ object ProposalBuilder {
      */
     private val amountLabel = Regex("^$WS*金額(?!\\p{L})")
 
+    /**
+     * 결제 화면·메일 캡처의 합계 라벨 `총액`·`총요금`(사이 공백 허용, 뒤에 글자가 붙은 `총액은`은 아니다). 합계 낱말([totalKeyword])과 단독
+     * `金額`으로 금액을 찾지 못한 사진에서만 쓴다([captureTotal]). `지금 결제`는 할인 문구(`지금 결제: 10,000원 할인`)와 가를 수 없어 넣지 않는다.
+     */
+    private val captureLabel = Regex("총$WS*(?:액|요금)(?!\\p{L})")
+
+    /**
+     * 결제 캡처 합계 행(관측·보정)에 있으면 그 라벨을 쓰지 않는 문구. 번호 라벨·가림 기호([NUMBER]), 번호 없이 읽힌 민감 낱말, 할인·쿠폰·포인트·적립과
+     * 조건 문구(`쿠폰 할인 총액 5,000원`, `예약 총액 10,000원 이상 무료 취소`)다.
+     */
+    private val captureBlock =
+        Regex("$NUMBER|카드|승인|회원|예약|カード|会員|予約|할인|쿠폰|포인트|적립|마일|이상|이하|미만|초과|무료|취소|환불")
+
+    /**
+     * 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 303,800원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·`W`(`₩` 오독)·
+     * `JPY`·`KRW`나 뒤의 `円`·`원`·`JPY`·`KRW` 하나이고, 표시가 없으면 쉼표 세 자리 묶음이어야 한다. 숫자는 ASCII `0-9`, 공백은 [WS]다.
+     */
+    private val captureAmount =
+        Regex(
+            "^$WS*[:：]?$WS*(?:([¥￥])|(₩|W)|(JPY|KRW))?$WS*([0-9]{1,3}(?:[,，][0-9]{3})+|[0-9]+)$WS*(?:(円)|(원)|(JPY|KRW))?$WS*$",
+        )
+    private val captureLabelOnly = Regex("^$WS*[:：]?$WS*$")
+
     // 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
     private val count = Regex("[0-9０-９][0-9０-９,，.]*点(?!\\p{L})")
     private val amountToken = Regex("([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))")
@@ -651,9 +674,57 @@ object ProposalBuilder {
         rows: ProposalRows,
         masked: Set<Int>,
     ): Total? {
-        val main = total(rows, totalKeyword, masked, strict = false) ?: return total(rows, amountLabel, masked, strict = true)
+        val main =
+            total(rows, totalKeyword, masked, strict = false)
+                ?: return total(rows, amountLabel, masked, strict = true) ?: captureTotal(rows)
         if (!commaGroups.matches(main.token) || grouped.matches(main.token)) return main
         return total(rows, amountLabel, masked, strict = true)?.takeIf { sameGroups(main, it) } ?: main
+    }
+
+    /**
+     * 결제 캡처 합계. 라벨 줄의 라벨 뒤 나머지, 라벨만 있으면 같은 행 바로 오른쪽 상자 하나를 [captureAmount]로 읽고, 관측 좌표에서 못 찾으면
+     * 보정 행의 금액 상자를 확인 안내와 함께 쓴다. 같은 행(관측, 보정 경로는 보정 행도)에 [captureBlock] 문구, 카드·전화·예약 코드 모양, 예약번호
+     * 값 상자가 있으면 그 라벨을 쓰지 않는다. 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
+     */
+    private fun captureTotal(rows: ProposalRows): Total? {
+        val labels =
+            rows.lines.filter { captureLabel.containsMatchIn(it.text) && !rows.blocked(rows.observedRow(it)) }
+        val rest = labels.associate { it.id to it.text.substring(captureLabel.find(it.text)!!.range.last + 1) }
+        for (line in labels) {
+            val value =
+                if (captureLabelOnly.matches(rest.getValue(line.id))) {
+                    rows
+                        .observedRightOf(line)
+                        .minByOrNull { it.x }
+                        ?.takeUnless { it.id in rows.booked }
+                        ?.text
+                } else {
+                    rest.getValue(line.id)
+                }
+            value?.let(::captureAmount)?.let { return it }
+        }
+        val open = labels.filter { captureLabelOnly.matches(rest.getValue(it.id)) && !rows.blocked(rows.correctedRow(it)) }
+        return rows.correctedValue(open) { _, other ->
+            if (other.id in rows.booked || hasDate(other.text)) null else captureAmount(other.text)?.copy(needsReview = true)
+        }
+    }
+
+    private fun captureAmount(text: String): Total? {
+        val m = captureAmount.find(text) ?: return null
+        val code = m.groups[3]?.value ?: m.groups[7]?.value
+        val jpy = m.groups[1] != null || m.groups[5] != null || code == "JPY"
+        val krw = m.groups[2] != null || m.groups[6] != null || code == "KRW"
+        val digits = m.groupValues[4]
+        if ((jpy && krw) || (!jpy && !krw && !grouped.matches(digits))) return null
+        val plain = digits.filter { it in '0'..'9' }
+        if (plain.length > 9 || plain.all { it == '0' }) return null
+        val currency =
+            when {
+                jpy -> "JPY"
+                krw -> "KRW"
+                else -> null
+            }
+        return Total(plain.toLong(), text, currency, digits)
     }
 
     /**
@@ -1074,6 +1145,27 @@ object ProposalBuilder {
             val height = max(value.height, next.height) * pixelHeight
             return next.text.takeIf { gap >= -height && gap <= 2 * height }
         }
+
+        /** 좌표상 [label]과 같은 행의 상자(왼쪽·오른쪽, [label] 포함). */
+        fun observedRow(label: OcrLine): List<OcrLine> {
+            val mid = label.y + label.height / 2
+            return lines.filter { it.id == label.id || abs(it.y + it.height / 2 - mid) < label.height / 2 }
+        }
+
+        /** 기울기 보정 좌표에서 [label]과 같은 행의 상자(왼쪽·오른쪽). 보정이 없으면 없다. */
+        fun correctedRow(label: OcrLine): List<OcrLine> {
+            val (boxes, correction) = geometry
+            if (correction == null) return emptyList()
+            val box = boxes.first { it.line.id == label.id }
+            return boxes.filter { it.distance(box) < 0.5 && !it.disagreesWithDirectionOf(box) }.map { it.line }
+        }
+
+        /** 결제 캡처 합계 행에 쓰지 않을 문구·번호 모양·예약번호 값 상자가 있다. */
+        fun blocked(row: List<OcrLine>) =
+            row.any {
+                it.id in booked || captureBlock.containsMatchIn(it.text) || bookingCode.containsMatchIn(it.text) ||
+                    numberShapes(it.text).isNotEmpty()
+            }
 
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2

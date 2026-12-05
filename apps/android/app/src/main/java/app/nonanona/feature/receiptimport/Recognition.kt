@@ -363,8 +363,17 @@ object ProposalBuilder {
     private val captureFollow = Regex("^[^\\p{L}\\p{N}]*(?:이상|이하|미만|초과|이내|부터|까지|시(?:$WS|$))")
     private val letter = Regex("\\p{L}")
 
+    /** 결제 캡처 라벨 위로 이어지는 구역을 할인·적립 구역으로 보는 낱말(`쿠폰 할인 내역`, `포인트 사용 내역`). */
+    private val captureSection = Regex("할인|쿠폰|포인트|적립|혜택|마일|조건")
+
+    /** 할인 항목 줄의 음수 금액(`-3,000원`, `- ₩2,000`). 날짜·번호·코드의 하이픈은 앞에 글자·숫자가 붙어 아니다. */
+    private val negativeAmount = Regex("(?<![\\p{L}\\p{N}])[-−－]$WS*[₩¥￥W]?$WS*[0-9]")
+
+    /** 결제 캡처 값 뒤 같은 행 상자가 시작가·범위 표시로 시작한다(`부터`, `~`). */
+    private val captureSuffix = Regex("^[^\\p{L}\\p{N}~〜～]*(?:부터|이상|이하|미만|초과|이내|까지|[~〜～])")
+
     /**
-     * 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 303,800원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·`W`(`₩` 오독)·
+     * 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 120,000원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·`W`(`₩` 오독)·
      * `JPY`·`KRW`나 뒤의 `円`·`원`·`JPY`·`KRW` 하나이고, 표시가 없으면 쉼표 세 자리 묶음이어야 한다. 숫자는 ASCII `0-9`, 공백은 [WS]다.
      */
     private val captureAmount =
@@ -701,7 +710,9 @@ object ProposalBuilder {
      * 행의 금액 상자를 확인 안내와 함께 쓴다. 다음이면 후보가 아니다. 같은 행(관측·보정) 왼쪽에 라벨 높이 안으로 붙은, 글자가 든 상자가 있다
      * (독립 라벨이 아니다. 두 칼럼 표의 왼쪽 항목처럼 떨어진 상자는 아니다). 같은 행이나
      * 라벨부터 값까지 가로로 겹치는 바로 위·아래 줄에 [captureBlock] 문구, 카드·전화·예약 코드 모양, 예약번호 값 상자가 있다. 바로 아래 줄이
-     * [captureFollow]로 시작한다. 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
+     * [captureFollow]로 시작한다. 라벨 위로 이어지는 구역([ProposalRows.rowsAbove], 음수 금액 할인 항목 줄을 지나 올라간다)에 [captureSection]
+     * 낱말이 있다(구역 제목이 왼쪽에 있고 라벨이 오른쪽에 있어도 같다). 값 뒤 같은 행 상자가 [captureSuffix]로 시작한다. 가림 후보는 앱마다
+     * 달라 판단에 쓰지 않는다.
      */
     private fun captureCandidate(
         rows: ProposalRows,
@@ -716,7 +727,15 @@ object ProposalBuilder {
         val end = maxOf(line.x + line.width, right?.let { it.x + it.width } ?: 0.0)
         val above = rows.adjacent(line, row, end, above = true)
         val below = rows.adjacent(line, row, end, above = false)
-        if ((row + above + below).any(rows::blocks) || below.any { captureFollow.containsMatchIn(it.text) }) return null
+        val section = rows.rowsAbove(row) { up -> up.any { negativeAmount.containsMatchIn(it.text) } }.flatten()
+        val after = row.filter { it.x > line.x && it.id != line.id && it.id != right?.id && it.x + it.width > end }
+        if ((row + above + below).any(rows::blocks) ||
+            below.any { captureFollow.containsMatchIn(it.text) } ||
+            section.any { captureSection.containsMatchIn(it.text) } ||
+            after.any { captureSuffix.containsMatchIn(it.text) }
+        ) {
+            return null
+        }
         if (!labelOnly) return captureAmount(rest)
         right
             ?.takeUnless { it.id in rows.booked }
@@ -1170,12 +1189,39 @@ object ProposalBuilder {
          * [label] 포함.
          */
         fun captureRow(label: OcrLine): List<OcrLine> {
-            val observed =
-                lines.filter {
-                    it.id == label.id ||
-                        minOf(it.y + it.height, label.y + label.height) - maxOf(it.y, label.y) >= minOf(it.height, label.height) / 2
-                }
+            val observed = lines.filter { it.id == label.id || sameRow(it, label) }
             return (observed + correctedRow(label)).distinctBy { it.id }
+        }
+
+        /** 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다(높이가 다른 상자도 같은 행이다). */
+        private fun sameRow(
+            a: OcrLine,
+            b: OcrLine,
+        ) = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y) >= minOf(a.height, b.height) / 2
+
+        /**
+         * [row] 위로 이어지는 행들, 가까운 것부터. 가로 위치는 보지 않는다. 바로 위 행(가장 가까운 상자와 그 상자와 같은 행, 세로 틈이 두 행 중
+         * 큰 높이의 두 배 안)으로 하나씩 올라가며, [through]가 참인 행이면 계속 올라가고 아니면 그 행까지 넣고 멈춘다.
+         */
+        fun rowsAbove(
+            row: List<OcrLine>,
+            through: (List<OcrLine>) -> Boolean,
+        ): List<List<OcrLine>> {
+            val found = mutableListOf<List<OcrLine>>()
+            val seen = row.map { it.id }.toMutableSet()
+            var current = row
+            while (true) {
+                val top = current.minOf { it.y }
+                val height = current.maxOf { it.height }
+                val nearest = lines.filter { it.id !in seen && it.y + it.height / 2 < top }.maxByOrNull { it.y + it.height } ?: break
+                if (top - nearest.y - nearest.height > 2 * max(height, nearest.height)) break
+                val up = lines.filter { it.id !in seen && sameRow(it, nearest) }
+                found += up
+                seen += up.map { it.id }
+                if (!through(up)) break
+                current = up
+            }
+            return found
         }
 
         /** 기울기 보정 좌표에서 [label]과 같은 행의 상자(왼쪽·오른쪽). 보정이 없으면 없다. */

@@ -314,7 +314,13 @@ enum ProposalBuilder {
     "\(numberLabel)|카드|승인|회원|예약|カード|会員|予約|할인|쿠폰|포인트|적립|혜택|마일|조건|이상|이하|미만|초과|무료|취소|환불"
   /// 결제 캡처 라벨 바로 아래 줄이 앞 줄의 조건을 잇는 시작(`이상 결제 시`, `시 무료`, `까지`).
   static let captureFollow = "^[^\\p{L}\\p{N}]*(?:이상|이하|미만|초과|이내|부터|까지|시(?:\(whitespace)|$))"
-  /// 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 303,800원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·
+  /// 결제 캡처 라벨 위로 이어지는 구역을 할인·적립 구역으로 보는 낱말(`쿠폰 할인 내역`, `포인트 사용 내역`).
+  static let captureSection = "할인|쿠폰|포인트|적립|혜택|마일|조건"
+  /// 할인 항목 줄의 음수 금액(`-3,000원`, `- ₩2,000`). 날짜·번호·코드의 하이픈은 앞에 글자·숫자가 붙어 아니다.
+  static let negativeAmount = "(?<![\\p{L}\\p{N}])[-−－]\(whitespace)*[₩¥￥W]?\(whitespace)*[0-9]"
+  /// 결제 캡처 값 뒤 같은 행 상자가 시작가·범위 표시로 시작한다(`부터`, `~`).
+  static let captureSuffix = "^[^\\p{L}\\p{N}~〜～]*(?:부터|이상|이하|미만|초과|이내|까지|[~〜～])"
+  /// 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 120,000원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·
   /// `W`(`₩` 오독)·`JPY`·`KRW`나 뒤의 `円`·`원`·`JPY`·`KRW` 하나이고, 표시가 없으면 쉼표 세 자리 묶음이어야 한다. 숫자는 ASCII `0-9`, 공백은
   /// `whitespace`다.
   static let captureAmount =
@@ -820,7 +826,9 @@ enum ProposalBuilder {
   /// 보정 행의 금액 상자를 확인 안내와 함께 쓴다. 다음이면 후보가 아니다. 같은 행(관측·보정) 왼쪽에 라벨 높이 안으로 붙은, 글자가 든 상자가
   /// 있다(독립 라벨이 아니다. 두 칼럼 표의 왼쪽 항목처럼 떨어진 상자는 아니다).
   /// 같은 행이나 라벨부터 값까지 가로로 겹치는 바로 위·아래 줄에 `captureBlock` 문구, 카드·전화·예약 코드 모양, 예약번호 값 상자가 있다. 바로
-  /// 아래 줄이 `captureFollow`로 시작한다. 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
+  /// 아래 줄이 `captureFollow`로 시작한다. 라벨 위로 이어지는 구역(`ProposalRows.rowsAbove`, 음수 금액 할인 항목 줄을 지나 올라간다)에
+  /// `captureSection` 낱말이 있다(구역 제목이 왼쪽에 있고 라벨이 오른쪽에 있어도 같다). 값 뒤 같은 행 상자가 `captureSuffix`로 시작한다.
+  /// 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
   private static func captureCandidate(_ rows: ProposalRows, _ line: OCRLine) -> Total? {
     let text = line.text as NSString
     let label = text.range(of: captureLabel, options: .regularExpression)
@@ -834,7 +842,14 @@ enum ProposalBuilder {
     let above = rows.adjacent(to: line, row: row, end: end, above: true)
     let below = rows.adjacent(to: line, row: row, end: end, above: false)
     let follows = below.contains(where: { contains(captureFollow, $0.text) })
-    if follows || (row + above + below).contains(where: rows.blocks) { return nil }
+    let section = rows.rowsAbove(row) { up in up.contains(where: { contains(negativeAmount, $0.text) }) }.joined()
+    let after = row.filter { $0.x > line.x && $0.id != line.id && $0.id != right?.id && $0.x + $0.width > end }
+    if follows || (row + above + below).contains(where: rows.blocks)
+      || section.contains(where: { contains(captureSection, $0.text) })
+      || after.contains(where: { contains(captureSuffix, $0.text) })
+    {
+      return nil
+    }
     guard labelOnly else { return captureAmount(rest) }
     if let right, !rows.booked.contains(right.id), let found = captureAmount(right.text) { return found }
     return rows.correctedValue([line]) { _, other in
@@ -1342,12 +1357,34 @@ enum ProposalBuilder {
     /// 결제 캡처 라벨의 행: 관측 좌표에서 세로 범위가 낮은 쪽 높이의 절반 이상 겹치는 상자(높이가 다른 상자도 같은 행이다)와 보정 행 상자,
     /// `label` 포함.
     func captureRow(of label: OCRLine) -> [OCRLine] {
-      let observed = lines.filter {
-        $0.id == label.id
-          || min($0.y + $0.height, label.y + label.height) - max($0.y, label.y) >= min($0.height, label.height) / 2
-      }
+      let observed = lines.filter { $0.id == label.id || sameRow($0, label) }
       let ids = Set(observed.map(\.id))
       return observed + correctedRow(of: label).filter { !ids.contains($0.id) }
+    }
+
+    /// 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다(높이가 다른 상자도 같은 행이다).
+    private func sameRow(_ a: OCRLine, _ b: OCRLine) -> Bool {
+      min(a.y + a.height, b.y + b.height) - max(a.y, b.y) >= min(a.height, b.height) / 2
+    }
+
+    /// `row` 위로 이어지는 행들, 가까운 것부터. 가로 위치는 보지 않는다. 바로 위 행(가장 가까운 상자와 그 상자와 같은 행, 세로 틈이 두 행 중
+    /// 큰 높이의 두 배 안)으로 하나씩 올라가며, `through`가 참인 행이면 계속 올라가고 아니면 그 행까지 넣고 멈춘다.
+    func rowsAbove(_ row: [OCRLine], through: ([OCRLine]) -> Bool) -> [[OCRLine]] {
+      var found: [[OCRLine]] = []
+      var seen = Set(row.map(\.id))
+      var current = row
+      while let top = current.map(\.y).min(), let height = current.map(\.height).max() {
+        let candidates = lines.filter { !seen.contains($0.id) && $0.y + $0.height / 2 < top }
+        guard let nearest = candidates.max(by: { $0.y + $0.height < $1.y + $1.height }),
+          top - nearest.y - nearest.height <= 2 * max(height, nearest.height)
+        else { break }
+        let up = lines.filter { !seen.contains($0.id) && sameRow($0, nearest) }
+        found.append(up)
+        seen.formUnion(up.map(\.id))
+        guard through(up) else { break }
+        current = up
+      }
+      return found
     }
 
     /// 기울기 보정 좌표에서 `label`과 같은 행의 상자(왼쪽·오른쪽). 보정이 없으면 없다.

@@ -128,7 +128,7 @@ struct ItemRetranslationTests {
     await processor.run()
     let item = try #require(await processor.snapshot().items.first)
     let proposal = try await processor.proposal(item.id)
-    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+    try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [])
     return (store, draft)
   }
 

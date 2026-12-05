@@ -111,7 +111,8 @@ struct ReviewProcessorTests {
     #expect(
       !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, id + ".png").path), "미리보기는 디스크에 쓰지 않는다")
 
-    let receipt = try await processor.confirm(id, fields: proposal.fields, maskLineIDs: [tel.id], regions: [region])
+    let receipt = try await processor.confirm(
+      id, fields: proposal.fields.allowed!, maskLineIDs: [tel.id], regions: [region])
     let artifact = try Data(contentsOf: store.artifactURL(draft.id, try #require(receipt.artifactFileName)))
     #expect(artifact == preview.pngData, "보여 준 미리보기와 같은 사본")
     let pixels = try blackRows(artifact)
@@ -145,7 +146,8 @@ struct ReviewProcessorTests {
 
     let ready = item(await processor.snapshot(), .ready).id
     let proposal = try await processor.proposal(ready)
-    try await processor.confirm(ready, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    try await processor.confirm(
+      ready, fields: proposal.fields.allowed!, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
     let outbound = try await processor.outboundReceipts()
     #expect(outbound.map(\.receipt.itemID) == [ready], "가린 사본이 있는 한 장만")
     #expect(await processor.outboundManualEntries().map(\.itemID) == [failed], "사본을 확인한 사진은 직접 입력이 아니다")
@@ -297,4 +299,99 @@ private final class ChangeLog: @unchecked Sendable {
   private var n = 0
   func add(_: ProcessingManifest) { lock.withLock { n += 1 } }
   var count: Int { lock.withLock { n } }
+}
+
+/// 실제 Vision으로 읽되 날짜 줄을 빼고 넘긴다. 합계는 있고 날짜가 없는 사진(결제일 없는 캡처, 날짜가 잘린 영수증)과 같다.
+private struct DatelessRecognizer: ReceiptRecognizer {
+  let base = VisionReceiptRecognizer()
+
+  func recognize(_ url: URL) throws -> OCRResult { try recognize(url, cancellation: OCRCancellation()) }
+
+  func recognize(_ url: URL, cancellation: OCRCancellation) throws -> OCRResult {
+    let ocr = try base.recognize(url, cancellation: cancellation)
+    let lines = ocr.lines.filter { $0.text.range(of: "[0-9]{4}年", options: .regularExpression) == nil }
+    return OCRResult(pixelWidth: ocr.pixelWidth, pixelHeight: ocr.pixelHeight, lines: lines)
+  }
+}
+
+struct DatelessProposalTests {
+  /// 합계가 있고 날짜가 없는 사진은 실패가 아니라 날짜가 빈 제안과 가림 후보로 검토 화면에 온다(#139). 날짜를 넣기 전에는
+  /// 확인할 값이 없고, 넣은 날짜로 확인한 사본은 가림 검증을 거쳐 경계를 지난다.
+  @Test func blankDateProposalConfirmsOnlyWithTypedDate() async throws {
+    let (_, _, withDate) = try await processed(["receipt-r01.png"])
+    let dated = try await withDate.proposal(item(await withDate.snapshot(), .ready).id)
+
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try fixture("receipt-r01.png")])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: DatelessRecognizer())
+    await processor.run()
+    let id = item(await processor.snapshot(), .ready).id
+    let proposal = try await processor.proposal(id)
+    #expect(proposal.fields.date == nil)
+    #expect(proposal.fields.allowed == nil, "날짜가 없으면 제안 그대로 확인할 수 없다")
+    #expect(
+      proposal.fields.amountMinor == dated.fields.amountMinor && proposal.fields.currency == dated.fields.currency)
+    let maskedTexts = { (p: OCRProposal) in
+      Set(p.suggestedMaskLineIDs.compactMap { id in p.ocr.lines.first { $0.id == id }?.text })
+    }
+    #expect(!proposal.suggestedMaskLineIDs.isEmpty && maskedTexts(proposal) == maskedTexts(dated), "가림 후보는 날짜와 관계없다")
+
+    let blank = ReviewDraft().resolved(with: proposal)
+    #expect(blank.date == "")
+    #expect(throws: ReviewForm.Problems([.date])) {
+      try ReviewForm.validate(
+        date: blank.date, amount: blank.amount, currency: blank.currency, merchant: blank.merchant
+      ).get()
+    }
+
+    try await processor.saveReview(id, ReviewDraft(date: "20261109"))
+    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: DatelessRecognizer())
+    #expect(try await reopened.proposal(id).fields.date == nil, "날짜가 빈 제안이 디스크에서 그대로 열린다")
+    let typed = try #require(try await reopened.review(id)).resolved(with: try await reopened.proposal(id))
+    let fields = try ReviewForm.validate(
+      date: typed.date, amount: typed.amount, currency: typed.currency, merchant: typed.merchant
+    ).get()
+    #expect(fields.date == "2026-11-09")
+    let receipt = try await reopened.confirm(id, fields: fields, maskLineIDs: typed.maskLineIDs)
+    #expect(receipt.maskVerified)
+    let outbound = try await reopened.outboundReceipts()
+    #expect(outbound.map(\.receipt.fields.date) == ["2026-11-09"], "경계를 지나는 값에는 언제나 날짜가 있다")
+  }
+
+  /// 날짜가 늘 있던 이전 판의 제안 파일(이 판 전의 저장 형식 그대로)이 같은 값으로 열리고, 그 값으로 확인된다.
+  @Test func earlierProposalFileStillOpens() async throws {
+    let (store, draft, processor) = try await processed(["receipt-r01.png"])
+    let id = item(await processor.snapshot(), .ready).id
+    let earlier = """
+      {"ocr":{"pixelWidth":600,"pixelHeight":746,"lines":[
+      {"id":0,"text":"さくら食堂","x":0.08,"y":0.06,"width":0.33,"height":0.05},
+      {"id":1,"text":"TEL 03-5550-0101","x":0.08,"y":0.22,"width":0.4,"height":0.03}]},
+      "fields":{"date":"2026-11-03","amountMinor":1408,"currency":"JPY","merchant":"さくら食堂"},
+      "suggestedMaskLineIDs":[1],"needsMaskReview":false}
+      """
+    try Data(earlier.utf8).write(to: store.proposalURL(draft.id, id))
+    let reopened = try ReceiptProcessor(store: store, draft: draft, recognizer: VisionReceiptRecognizer())
+    let proposal = try await reopened.proposal(id)
+    #expect(
+      proposal.fields == ProposedFields(date: "2026-11-03", amountMinor: 1408, currency: "JPY", merchant: "さくら食堂"))
+    let resolved = ReviewDraft().resolved(with: proposal)
+    #expect(resolved.date == "2026-11-03" && resolved.amount == "1408" && resolved.maskLineIDs == [1])
+    let fields = try ReviewForm.validate(
+      date: resolved.date, amount: resolved.amount, currency: resolved.currency, merchant: resolved.merchant
+    ).get()
+    #expect(fields == proposal.fields.allowed)
+    #expect(try await reopened.confirm(id, fields: fields, maskLineIDs: resolved.maskLineIDs).maskVerified)
+  }
+
+  /// 저장 형식: 날짜가 있으면 이전과 같은 키, 없으면 `date` 키가 빠진다.
+  @Test func storedFieldsKeepEarlierShape() throws {
+    let dated =
+      try JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(ProposedFields(date: "2026-11-03", amountMinor: 1, currency: "JPY", merchant: nil)))
+      as? [String: Any]
+    #expect(dated?["date"] as? String == "2026-11-03")
+    let blank = try JSONEncoder().encode(ProposedFields(date: nil, amountMinor: 1, currency: "KRW", merchant: "가상"))
+    #expect((try JSONSerialization.jsonObject(with: blank) as? [String: Any])?["date"] == nil)
+    #expect(try JSONDecoder().decode(ProposedFields.self, from: blank).date == nil)
+  }
 }

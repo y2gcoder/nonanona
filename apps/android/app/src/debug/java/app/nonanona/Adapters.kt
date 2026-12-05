@@ -122,7 +122,7 @@ private fun debugValue(
 
 /**
  * 검증용: files/debug-processing.properties(delayMillisPerItem, failFirstAttemptAtPosition, dropSuggestionsAtPosition,
- * unpaintedMaskAtPosition)가 있으면 읽는다.
+ * dropDateAtPosition, unpaintedMaskAtPosition)가 있으면 읽는다.
  */
 private fun processingHooks(context: Context): ProcessingHooks {
     val file = File(context.filesDir, "debug-processing.properties")
@@ -132,11 +132,12 @@ private fun processingHooks(context: Context): ProcessingHooks {
         delayMillisPerItem = p.getProperty("delayMillisPerItem")?.toLongOrNull() ?: 0,
         failFirstAttemptAtPosition = p.getProperty("failFirstAttemptAtPosition")?.toIntOrNull(),
         dropSuggestionsAtPosition = p.getProperty("dropSuggestionsAtPosition")?.toIntOrNull(),
+        dropDateAtPosition = p.getProperty("dropDateAtPosition")?.toIntOrNull(),
         unpaintedMaskAtPosition = p.getProperty("unpaintedMaskAtPosition")?.toIntOrNull(),
     )
 }
 
-/** 제안된 값과 가림을 그대로 확인한다. */
+/** 제안된 값과 가림을 그대로 확인한다. 날짜가 빈 제안은 검토 화면에서 날짜를 넣어야 하므로 확인하지 않는다. */
 private fun confirmWithSuggestions(context: Context) =
     object : DebugReceiptConfirm {
         override val label: String = context.getString(R.string.debug_receipt_confirm)
@@ -146,6 +147,7 @@ private fun confirmWithSuggestions(context: Context) =
             itemId: String,
         ) {
             val proposal = processor.proposal(itemId)
-            processor.confirm(itemId, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            val fields = proposal.fields.allowed() ?: return
+            processor.confirm(itemId, fields, proposal.suggestedMaskLineIds.toSet())
         }
     }

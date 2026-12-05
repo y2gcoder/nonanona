@@ -41,7 +41,7 @@ data class OcrResult(
 /** 기기 안에서만 쓰는 사진 분석 결과. OCR 전문을 담으므로 기기 밖으로 나가는 타입이 아니다. */
 data class OcrProposal(
     val ocr: OcrResult,
-    val fields: AllowedReceiptFields,
+    val fields: ProposedFields,
     val suggestedMaskLineIds: List<Int>,
     /** 자동 가림이 불확실한지(가림 확인 필요). 예전 제안 파일에는 없어 [MaskDoubt.Outdated]로 읽는다. */
     val maskCheck: MaskCheck = MaskCheck(),
@@ -99,7 +99,7 @@ data class OcrProposal(
                         }
                     },
                 ),
-                AllowedReceiptFields.fromJson(o.getJSONObject("fields")),
+                ProposedFields.fromJson(o.getJSONObject("fields")),
                 (0 until masks.length()).map { masks.getInt(it) },
                 // 예전 형식(가림 확인 판정 전)의 제안은 확인 필요로 연다. 가림 좌표는 굽을 때 지금 디코딩 크기로 투영한다.
                 o.optJSONObject("maskCheck")?.let(MaskCheck::fromJson) ?: MaskCheck(setOf(MaskDoubt.Outdated)),
@@ -150,7 +150,7 @@ object ProposalBuilder {
         // 민감 라벨 줄과 같은 기울기 행·다음 행의 번호 조각, 라벨 없는 번호 형식(MaskCheck.kt).
         val selection = MaskSelector.select(ocr)
         val total = total(rows, selection.lineIds.toSet()) ?: throw ProcessingException(ProcessingFailure.MissingTotal)
-        val date = date(rows) ?: throw ProcessingException(ProcessingFailure.MissingDate)
+        val date = date(rows)
         val skew = selection.skew?.let(MaskSelector::degrees)
         val spread = selection.spread?.let(MaskSelector::degrees)
         val sensitive = PhotoQuality.worst(ocr.lines, selection.lineIds, ocr.lineQuality)
@@ -160,7 +160,7 @@ object ProposalBuilder {
                 (if (selection.mixed) setOf(MaskDoubt.MixedLine) else emptySet())
         return OcrProposal(
             ocr,
-            AllowedReceiptFields(
+            ProposedFields(
                 date,
                 total.amount,
                 total.currency ?: currency(total.text, ocr.lines.map { it.text }),

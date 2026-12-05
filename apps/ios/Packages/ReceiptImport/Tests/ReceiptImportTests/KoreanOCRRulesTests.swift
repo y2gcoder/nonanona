@@ -111,7 +111,7 @@ struct KoreanOCRRulesTests {
         let stored = try JSONDecoder().decode(OCRProposal.self, from: JSONEncoder().encode(proposal))
         let fields = stored.fields
         actual =
-          "\(fields.amountMinor) \(fields.currency) \(fields.date) \(stored.needsTotalReview == true)"
+          "\(fields.amountMinor) \(fields.currency) \(fields.date ?? "-") \(stored.needsTotalReview == true)"
           + (entry.expect.merchant == nil ? "" : " \(fields.merchant ?? "nil")")
           + (entry.expect.masked == nil ? "" : " masked=\(stored.suggestedMaskLineIDs.sorted())")
       } catch let error as ProcessingFailure {
@@ -119,7 +119,7 @@ struct KoreanOCRRulesTests {
       }
       let expected =
         entry.expect.failure
-        ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "") \(entry.expect.needsTotalReview == true)"
+        ?? "\(entry.expect.amount ?? -1) \(entry.expect.currency ?? "") \(entry.expect.date ?? "-") \(entry.expect.needsTotalReview == true)"
         + (entry.expect.merchant.map { " \($0 ?? "nil")" } ?? "")
         + (entry.expect.masked.map { " masked=\($0)" } ?? "")
       if actual != expected { wrong.append("\(entry.id): expected \(expected), got \(actual)") }

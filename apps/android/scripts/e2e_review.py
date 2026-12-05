@@ -2,7 +2,7 @@
 """Android 접히는 기기 에뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드, adb + UI Automator, 표준 라이브러리만).
 
 가상 영수증 10장 공유 → 목록에서 읽는 중·대기·확인 필요·읽지 못함 → 읽지 못한 사진만 다시 읽기(입력 유지) → 직접 입력
-→ 값 고쳐 확인하고 다음 → 제안이 놓친 가림을 OCR 줄·가림 영역으로 고치고 미리보기 → 입력 중 SIGKILL → 다시 열어 이어서
+→ 날짜가 빈 제안은 날짜를 고르기 전에 확인할 수 없음 → 날짜를 고르고 값 고쳐 확인하고 다음 → 제안이 놓친 가림을 OCR 줄·가림 영역으로 고치고 미리보기 → 입력 중 SIGKILL → 다시 열어 이어서
 → 펴기(두 칸: 영수증 목록 옆 검토)·접기·큰 글자 → 올릴 곳 없음 → 참여 → 최종 확인 전 0건 → 취소 0건 → 구성원 아님 0건
 → 올리기 → 반복은 같은 지출 → 서버가 받은 사본·필드와 기기 디스크를 검사한다(apps/fixtures/review_e2e_check.py, iOS와 같은 검사).
 사전 조건: mise run local:up, 접은(바깥 화면) 접히는 기기 에뮬레이터 하나(Pixel 9 Pro Fold 프로필, emu fold/unfold 지원).
@@ -33,6 +33,10 @@ WORK = Path(tempfile.mkdtemp(prefix="nonanona-review-"))
 LOG = []
 MERCHANT = "yukimi"  # 직접 입력은 화면 자판(Gboard) 키를 눌러 친다(대문자 전환 없이)
 SUFFIX = " edit"
+# 파일 앱 선택 순서가 이름 순이면(공유 뒤 확인한다) 값 고치기 단계가 여는 사진은 r10(읽지 못함)·r01(가림 제안을 비움) 다음의
+# 2번이다. 그 사진의 제안 날짜를 처리 전에 비운다(결제일이 없는 캡처 재현, #139).
+DATELESS_POSITION = 2
+DATELESS_DATE = "2026-11-09"
 
 
 def log(msg):
@@ -193,6 +197,22 @@ def open_from_list(position):
     until(lambda: title() == f"사진 {position}", 10, f"open {position}")
 
 
+def pick_date(mmddyyyy):
+    """날짜 칸의 달력을 열고 입력 모드에서 고정 날짜를 넣는다. 실행하는 달에 상관없이 같은 날을 확인한다(en-US 에뮬레이터)."""
+    u.tap(reach("review_screen", id="review_date"))
+    u.tap(u.wait(desc="Switch to text input mode"))
+    date_editor = until(
+        lambda: next((n for n in u.dump() if n.class_name == "android.widget.EditText"), None),
+        10, "date picker editor",
+    )
+    u.tap(date_editor)
+    u.sh(f"input text {mmddyyyy}")
+    hide_keyboard()
+    date_confirm = u.wait(text="확인")
+    assert date_confirm.enabled, "달력이 고른 날짜를 확인할 수 있다"
+    u.tap(date_confirm)
+
+
 def confirm_next():
     before = title()
     hide_keyboard()
@@ -221,13 +241,17 @@ def main():
     # debug 빌드만 읽는 검증 설정: 처리를 늦추고, 파일 앱 선택 순서로 1번(r01)의 가림 제안을 비운다(놓친 가림 재현).
     u.sh(f"am start -n {PKG}/.MainActivity")
     time.sleep(2)
-    base.run_as('printf "delayMillisPerItem=2500\\ndropSuggestionsAtPosition=1\\n" > files/debug-processing.properties')
+    base.run_as(
+        'printf "delayMillisPerItem=2500\\ndropSuggestionsAtPosition=1\\n'
+        f'dropDateAtPosition={DATELESS_POSITION}\\n" > files/debug-processing.properties'
+    )
     u.sh(f"am force-stop {PKG}")
 
     base.share_from_files(NAMES, folder="NonanonaReview")
     order = inspect("order")
     log(f"photo order {order['ORDER']}; r10 at {order['FAILED_POSITION']}; r01 at {order['MISSED_POSITION']}")
     assert order["MISSED_POSITION"] == "1", "파일 앱 선택 순서로 r01이 1번이어야 가림 제안을 비운 사진이 r01이다"
+    assert order["DATELESS_POSITION"] == str(DATELESS_POSITION), "제안 날짜를 비운 사진이 값 고치기 단계가 여는 사진이어야 한다"
     failed_position = int(order["FAILED_POSITION"])
 
     # 1. 목록이 먼저: 읽는 중과 대기를 나눠 보이고, 다 읽으면 확인 필요 9 · 읽지 못함 1
@@ -259,19 +283,7 @@ def main():
     assert amount_field.text == "1760", "다시 읽기를 지나도 편집기에서 입력값을 읽을 수 있다"
     assert "금액" in texts("review_amount"), "편집기 장식 안에 라벨도 있다"
 
-    # 열린 달력의 입력 모드에서 고정 날짜를 넣는다. 실행하는 달에 상관없이 같은 날을 확인한다(en-US 에뮬레이터).
-    u.tap(reach("review_screen", id="review_date"))
-    u.tap(u.wait(desc="Switch to text input mode"))
-    date_editor = until(
-        lambda: next((n for n in u.dump() if n.class_name == "android.widget.EditText"), None),
-        10, "date picker editor",
-    )
-    u.tap(date_editor)
-    u.sh("input text 11082026")
-    hide_keyboard()
-    date_confirm = u.wait(text="확인")
-    assert date_confirm.enabled, "달력이 고른 날짜를 확인할 수 있다"
-    u.tap(date_confirm)
+    pick_date("11082026")
     assert "2026-11-08" in texts("review_date")
     assert not u.find(text="영수증에 적힌 날짜를 골라 주세요.")
 
@@ -288,17 +300,32 @@ def main():
     plan = inspect("plan", "--missed", "1")
     log(f"plan {plan}")
 
-    # 3. 값 고치기 → 확인하고 다음
+    # 3. 날짜가 빈 제안(#139): 이유를 보이고 날짜를 고르기 전에는 확인할 수 없다 → 날짜를 고르고 값 고치기 → 확인하고 다음
+    assert plan["EDIT_POSITION"] == str(DATELESS_POSITION), "값 고치기 단계가 제안 날짜를 비운 사진을 연다"
     if title() != f"사진 {plan['EDIT_POSITION']}":
         open_from_list(int(plan["EDIT_POSITION"]))
+    assert reach("review_screen", id="review_date_missing"), "사진에서 날짜를 찾지 못했다고 보인다"
+    assert not any(c.isdigit() for c in texts("review_date")), "날짜 칸이 비어 있다"
+    assert reach("review_screen", text="영수증에 적힌 날짜를 골라 주세요."), "날짜 칸에 무엇이 필요한지 보인다"
+    assert not u.find(id="review_confirm_next").enabled, "날짜가 비어 있으면 확인할 수 없다"
+    assert texts("review_confirm_hint") == "날짜를 골라야 확인할 수 있어요.", texts("review_confirm_hint")
+    base.shot("android-review-dateless")
     amount = int(reach("review_screen", id="review_amount").text.replace(",", ""))
     type_into("review_amount", str(amount + 10))
     append_into("review_merchant", SUFFIX)
     hide_keyboard()
+    assert not u.find(id="review_confirm_next").enabled, "금액·가게를 고쳐도 날짜 없이는 확인할 수 없다"
+    y, m, d = DATELESS_DATE.split("-")
+    pick_date(m + d + y)
+    assert DATELESS_DATE in texts("review_date")
+    assert reach("review_screen", id="review_date_missing"), "날짜를 넣어도 사진에서 찾지 못한 날짜라는 안내는 남는다"
+    hide_keyboard()
+    assert u.find(id="review_confirm_next").enabled, "날짜를 고르면 확인할 수 있다"
     base.shot("android-review-edited")
     confirm_next()
     assert texts("review_progress") == "확인 2/10"
-    inspect("edited", "--position", plan["EDIT_POSITION"], "--suffix", SUFFIX, out=OUT / "android-review-edited-check.json")
+    inspect("edited", "--position", plan["EDIT_POSITION"], "--suffix", SUFFIX, "--date", DATELESS_DATE,
+            out=OUT / "android-review-edited-check.json")
 
     # 4. 놓친 가림 고치기: OCR 줄 켜기 + 가림 영역 더하기 → 가린 사본 미리보기 → 확인
     if title() != "사진 1":

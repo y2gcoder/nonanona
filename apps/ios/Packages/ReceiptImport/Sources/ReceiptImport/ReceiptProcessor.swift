@@ -351,6 +351,13 @@ public actor ReceiptProcessor {
                 ocr: proposal.ocr, fields: proposal.fields, suggestedMaskLineIDs: [],
                 needsMaskReview: proposal.needsMaskReview, needsTotalReview: proposal.needsTotalReview)
             }
+            if hooks.dropDateAtPosition == item.position {
+              var fields = proposal.fields
+              fields.date = nil
+              proposal = OCRProposal(
+                ocr: proposal.ocr, fields: fields, suggestedMaskLineIDs: proposal.suggestedMaskLineIDs,
+                needsMaskReview: proposal.needsMaskReview, needsTotalReview: proposal.needsTotalReview)
+            }
             try cancellation.check()
             if proposal.needsMaskReview == false {
               proposal.needsMaskReview = Self.maskNeedsReview(proposal, original: url, cancellation: cancellation)

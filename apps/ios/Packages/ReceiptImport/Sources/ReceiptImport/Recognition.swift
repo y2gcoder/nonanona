@@ -53,7 +53,7 @@ public struct OCRResult: Codable, Equatable, Sendable {
 /// 기기 안에서만 쓰는 사진 분석 결과. OCR 전문을 담으므로 기기 밖으로 나가는 타입이 아니다.
 public struct OCRProposal: Codable, Equatable, Sendable {
   public let ocr: OCRResult
-  public let fields: AllowedReceiptFields
+  public let fields: ProposedFields
   public let suggestedMaskLineIDs: [Int]
   /// 옛 초안에는 재확인 결과가 없으므로 검토 화면에서 확인을 안내한다.
   public internal(set) var needsMaskReview: Bool? = nil
@@ -432,12 +432,12 @@ enum ProposalBuilder {
     let rows = ProposalRows(ocr: ocr)
     let masks = SensitiveLines(ocr)
     guard let total = total(rows, masked: masks.ids) else { throw .missingTotal }
-    guard let date = date(rows) else { throw .missingDate }
+    let date = date(rows)
     let merchant = merchant(rows)
     let currency = total.currency ?? currency(totalText: total.text, allTexts: ocr.lines.map(\.text))
     return OCRProposal(
       ocr: ocr,
-      fields: AllowedReceiptFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
+      fields: ProposedFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
       suggestedMaskLineIDs: masks.ids.sorted(),
       needsMaskReview: masks.unmatchedLabel || masks.isTilted,
       needsTotalReview: total.needsReview ? true : nil)

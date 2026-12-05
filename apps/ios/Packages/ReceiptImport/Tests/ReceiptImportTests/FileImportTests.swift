@@ -158,7 +158,7 @@ struct FileImportTests {
     for item in await processor.snapshot().items {
       let proposal = try await processor.proposal(item.id)
       #expect(proposal.suggestedMaskLineIDs.isEmpty)
-      try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+      try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [])
     }
     let outbound = try await processor.outboundReceipts()
     let pages = try store.photoURLs(of: draft).map { try Data(contentsOf: $0) }
@@ -183,7 +183,7 @@ struct FileImportTests {
     await processor.run()
     let item = try #require(await processor.snapshot().items.first)
     let proposal = try await processor.proposal(item.id)
-    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [PlainRecognizer.totalLine])
+    try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [PlainRecognizer.totalLine])
     let outbound = try await processor.outboundReceipts()
     #expect(outbound.map(\.artifactPNG) == [try Data(contentsOf: store.photoURL(draft.id, draft.photoFileNames[0]))])
   }
@@ -325,10 +325,11 @@ struct FileImportTests {
     for item in await processor.snapshot().items where item.state == .ready {
       let proposal = try await processor.proposal(item.id)
       #expect(!proposal.ocr.lines.contains { $0.text.contains(Self.textLayerMarker) }, "보이지 않는 글자 층은 읽히지 않는다")
-      // 검토 화면이 보이는 값처럼 정규화해 확인한다(가게 이름 앞뒤 공백 등).
+      // 검토 화면이 보이는 값처럼 정규화해 확인한다(가게 이름 앞뒤 공백 등). 날짜가 빈 제안은 사용자가 넣은 날짜로 확인한다.
       let f = proposal.fields
       let shown = ReviewForm.validate(
-        date: f.date, amount: ReviewForm.amountText(minor: f.amountMinor, currency: f.currency), currency: f.currency,
+        date: f.date ?? "2026-11-09", amount: ReviewForm.amountText(minor: f.amountMinor, currency: f.currency),
+        currency: f.currency,
         merchant: f.merchant ?? "")
       guard case .success(let fields) = shown else {
         Issue.record("\(item.id): \(shown)")

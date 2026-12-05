@@ -258,7 +258,7 @@ class ReceiptItemsTest {
                 assertEquals(ProcessorError.WrongState, e.error)
             }
             val proposal = processor.proposal(item.id)
-            processor.confirm(item.id, proposal.fields, proposal.suggestedMaskLineIds.toSet())
+            processor.confirm(item.id, proposal.fields.allowed()!!, proposal.suggestedMaskLineIds.toSet())
             processor to item.id
         }
 

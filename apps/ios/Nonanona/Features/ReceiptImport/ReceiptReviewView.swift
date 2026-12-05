@@ -334,6 +334,13 @@ struct ReceiptReviewView: View {
       .autocorrectionDisabled()
       .textInputAutocapitalization(.never)
       .plainListRow(vertical: Spacing.s)
+      if item.state == .ready, let proposal = content.proposal, proposal.fields.date == nil {
+        Text("사진에서 날짜를 찾지 못했어요. 영수증이나 결제 내역의 날짜를 입력해 주세요.")
+          .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("review-date-missing")
+          .plainListRow(vertical: Spacing.s)
+      }
       let layout =
         dynamicTypeSize.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.m))
@@ -393,6 +400,16 @@ struct ReceiptReviewView: View {
 
   private var hasConfirmBar: Bool { item.state == .ready || item.state == .failed }
 
+  /// "확인하고 다음"을 누를 수 없는 이유. 막대의 안내 문장과 버튼의 VoiceOver 힌트가 같이 쓴다.
+  /// 날짜만 비어 있으면(결제일이 없는 캡처) 무엇을 넣어야 하는지 말한다.
+  private var blockedReason: String? {
+    guard !content.problems.isEmpty else { return nil }
+    if content.problems == [.date], content.review.date.trimmingCharacters(in: .whitespaces).isEmpty {
+      return "날짜를 입력해야 확인할 수 있어요."
+    }
+    return "확인하려면 위에서 표시한 값을 고쳐 주세요."
+  }
+
   private func confirmBar(pinned: Bool) -> some View {
     BottomBar(pinned: pinned) {
       if let failure = content.confirmFailure {
@@ -410,8 +427,8 @@ struct ReceiptReviewView: View {
         }
       }
       Group {
-        if !content.problems.isEmpty {
-          Text("확인하려면 위에서 표시한 값을 고쳐 주세요.").foregroundStyle(Palette.error)
+        if let blocked = blockedReason {
+          Text(blocked).foregroundStyle(Palette.error)
         } else if item.state == .failed {
           Text("확인하면 직접 입력한 값만 저장해요.").foregroundStyle(Palette.contentSecondary)
         } else {
@@ -425,8 +442,9 @@ struct ReceiptReviewView: View {
       Button("확인하고 다음", action: actions.confirmAndNext)
         .disabled(!content.problems.isEmpty || content.busy)
         .accessibilityHint(
-          content.readyCount > 1 || (content.readyCount == 1 && item.state != .ready)
-            ? "확인한 뒤 다음 영수증을 열어요" : "확인한 뒤 목록으로 돌아가요"
+          blockedReason
+            ?? (content.readyCount > 1 || (content.readyCount == 1 && item.state != .ready)
+              ? "확인한 뒤 다음 영수증을 열어요" : "확인한 뒤 목록으로 돌아가요")
         )
         .accessibilityIdentifier("review-confirm-next")
     }

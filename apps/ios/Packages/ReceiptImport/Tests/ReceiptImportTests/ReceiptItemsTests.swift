@@ -171,13 +171,13 @@ func checkRealVisionItemReceipts() throws {
     let proposal = try ProposalBuilder.make(ocr)
     #expect(proposal.fields.date == r.date, "\(r.file)")
     #expect(proposal.fields.amountMinor == r.total, "\(r.file)")
-    let plan = try #require(ItemPlan.seed(fields: proposal.fields, ocr: ocr))
+    let plan = try #require(ItemPlan.seed(fields: proposal.fields.allowed!, ocr: ocr))
     #expect(plan.lines.map(\.originalName) == r.items.map(\.id_text), "\(r.file)")
     #expect(plan.lines.map(\.amountMinor) == r.items.map(\.amount), "\(r.file)")
     #expect(plan.lines.map { $0.flags.map(\.rawValue) } == r.items.map(\.flags), "\(r.file)")
     #expect(plan.summary.map(\.kind.rawValue) == r.summaryKinds, "\(r.file)")
     // 안정 ID: 같은 OCR에서 다시 만들어도 같은 ID다.
-    #expect(ItemPlan.seed(fields: proposal.fields, ocr: ocr)?.lines.map(\.id) == plan.lines.map(\.id))
+    #expect(ItemPlan.seed(fields: proposal.fields.allowed!, ocr: ocr)?.lines.map(\.id) == plan.lines.map(\.id))
     #expect(Set(plan.lines.map(\.id)).count == plan.lines.count)
   }
 }
@@ -307,7 +307,8 @@ struct ReceiptItemsTests {
     let item = try #require(await processor.snapshot().items.first)
     await #expect(throws: ProcessorError.wrongState) { _ = try await processor.itemPlan(item.id) }
     let proposal = try await processor.proposal(item.id)
-    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
+    try await processor.confirm(
+      item.id, fields: proposal.fields.allowed!, maskLineIDs: Set(proposal.suggestedMaskLineIDs))
     let before = try await processor.outboundReceipts()
 
     var plan = try #require(try await processor.itemPlan(item.id))
@@ -334,7 +335,7 @@ struct ReceiptItemsTests {
 
     let after = try await reopened.outboundReceipts()
     #expect(after == before)
-    #expect(after.first?.receipt.fields == proposal.fields)
+    #expect(after.first?.receipt.fields == proposal.fields.allowed)
     // 계획 파일은 초안 폴더 안 items/에만 있다.
     let file = root.appending(path: "drafts/\(draft.id)/items/\(item.id).json")
     #expect(FileManager.default.fileExists(atPath: file.path))
@@ -355,7 +356,7 @@ struct ReceiptItemsTests {
     await processor.run()
     let item = try #require(await processor.snapshot().items.first)
     let proposal = try await processor.proposal(item.id)
-    try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+    try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [])
     var plan = try #require(try await processor.itemPlan(item.id))
     plan.setName("ocr-3", "정식")
     try await processor.saveItemPlan(item.id, plan)
@@ -555,7 +556,7 @@ private func confirmedItemReceipt(_ store: ReceiptDraftStore) async throws -> (
   await processor.run()
   let item = try #require(await processor.snapshot().items.first)
   let proposal = try await processor.proposal(item.id)
-  try await processor.confirm(item.id, fields: proposal.fields, maskLineIDs: [])
+  try await processor.confirm(item.id, fields: proposal.fields.allowed!, maskLineIDs: [])
   return (processor, item, draft)
 }
 

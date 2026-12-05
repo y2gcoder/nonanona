@@ -22,6 +22,29 @@ public struct AllowedReceiptFields: Codable, Equatable, Sendable {
   }
 }
 
+/// OCR이 제안한 값. 확인한 값(`AllowedReceiptFields`)과 달리 날짜가 비어 있을 수 있다(#139). 합계를 찾았지만 사진에
+/// 날짜가 없으면(결제일이 없는 결제 화면·메일 캡처) 날짜를 비운 채 검토 화면으로 보내고, 사용자가 날짜를 넣어야 확인된다.
+/// 저장 형식은 `AllowedReceiptFields`와 같고 날짜가 없으면 `date` 키가 빠진다. 날짜가 늘 있던 이전 제안 파일도 그대로 읽는다.
+public struct ProposedFields: Codable, Equatable, Sendable {
+  /// yyyy-MM-dd. 사진에서 날짜를 찾지 못했으면 nil.
+  public var date: String?
+  public var amountMinor: Int
+  public var currency: String
+  public var merchant: String?
+
+  public init(date: String?, amountMinor: Int, currency: String, merchant: String?) {
+    self.date = date
+    self.amountMinor = amountMinor
+    self.currency = currency
+    self.merchant = merchant
+  }
+
+  /// 제안 그대로 확인할 수 있는 값. 날짜가 없으면 nil이다.
+  public var allowed: AllowedReceiptFields? {
+    date.map { AllowedReceiptFields(date: $0, amountMinor: amountMinor, currency: currency, merchant: merchant) }
+  }
+}
+
 /// 사용자가 확인한 가림을 픽셀에 구운 새 PNG. `Masking.flatten`만 만들 수 있고,
 /// 원본·OCR 결과와 다른 타입이라 실수로 원본을 내보낼 수 없다.
 public struct MaskedArtifact: Equatable, Sendable {

@@ -562,6 +562,32 @@ struct ReceiptProcessorTests {
     #expect(out.artifactSHA256 == old.artifactSHA256)
   }
 
+  /// 원본 파일과 바이트가 같은 이전 판 사본은 지금 굽기·디코드가 원본을 풀지 못해도 되돌리고 내보내지 않는다(Android main은 같은 바이트를
+  /// 막았다). 이전 확인분은 main보다 덜 보호하지 않는다(ADR-0019).
+  @Test func earlierCopyEqualToAnUndecodableOriginalReturnsForReview() async throws {
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try photo(truths[0])])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: TruthRecognizer())
+    await processor.run()
+    let id = try #require(await processor.snapshot().items.first?.id)
+    let old = try await processor.confirm(id, fields: try await processor.proposal(id).fields, maskLineIDs: [])
+    let photoURL = store.photoURLs(of: draft)[0]
+    let broken = try Data(contentsOf: photoURL).prefix(33) + Data(repeating: 0xFF, count: 4096)
+    try broken.write(to: photoURL)
+    #expect((try? Masking.flatten(original: photoURL, plan: MaskPlan(black: []))) == nil, "원본을 풀지 못한다")
+    try storeAsEarlierConfirmation(store, draft.id, old, copy: broken)
+
+    let reopened = try await reopen(store, draft)
+    let item = try #require(await reopened.snapshot().items.first)
+    #expect(item.state == .ready && item.needsReconfirm)
+    #expect(
+      !FileManager.default.fileExists(atPath: store.artifactURL(draft.id, try #require(old.artifactFileName)).path))
+    #expect(try await reopened.outboundReceipts().isEmpty)
+    let review = try #require(await reopened.review(id))
+    #expect(review.date == old.fields.date, "확인한 값 그대로")
+    #expect(review.amount == ReviewForm.amountText(minor: old.fields.amountMinor, currency: old.fields.currency))
+  }
+
   /// 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음).
   @Test func earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() async throws {
     let store = ReceiptDraftStore(root: tempRoot())

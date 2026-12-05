@@ -48,8 +48,8 @@ public actor ReceiptProcessor {
 
   private var earlierSettled = false
 
-  /// 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고 같은 원본을 지금 규칙으로 가림 없이
-  /// 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
+  /// 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 읽은 원본 파일과 바이트가 같거나
+  /// (풀지 않는다) 같은 원본을 지금 규칙으로 가림 없이 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
   /// 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. 픽셀이 다르거나 비교할 수 없으면(크기가 다름, 원본·사본을
   /// 읽거나 풀지 못함) main과 같은 수준으로 받아들여 `earlierAccepted`만 남긴다. 사용자의 가림·값·사본·해시·요청 키는 그대로이고,
   /// 해시·청크는 반출 경계가 main처럼 다시 본다.
@@ -63,10 +63,10 @@ public actor ReceiptProcessor {
       else { continue }
       let url = store.artifactURL(draftID, fileName)
       let sameAsOriginal: Bool = {
-        guard let copy = try? Data(contentsOf: url), sha256Hex(copy) == receipt.artifactSHA256,
-          let reference = try? Masking.flatten(
-            original: store.photoURL(draftID, next.items[index].photoFileName), plan: MaskPlan(black: []))
-        else { return false }
+        let photo = store.photoURL(draftID, next.items[index].photoFileName)
+        guard let copy = try? Data(contentsOf: url), sha256Hex(copy) == receipt.artifactSHA256 else { return false }
+        if (try? Data(contentsOf: photo)) == copy { return true }
+        guard let reference = try? Masking.flatten(original: photo, plan: MaskPlan(black: [])) else { return false }
         return MaskPaint.samePixels(reference: reference.pngData, copy: copy)
       }()
       guard sameAsOriginal else {

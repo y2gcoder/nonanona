@@ -84,7 +84,8 @@ object MaskPaint {
 
     /**
      * 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 [reference](같은 원본을 지금 규칙으로 가림 없이 구운 PNG)와 픽셀까지 같은지 본다.
-     * 크기·형식이 같고 두 PNG의 모든 행이 끝까지 풀려 같을 때만 참이다. 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
+     * 크기가 같고 두 PNG의 모든 행이 끝까지 풀려 픽셀마다 같을 때만 참이다. 형식은 달라도 된다(불투명 RGB와 RGBA는 같은 픽셀, iOS와 같은 판정).
+     * 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
      */
     fun samePixels(
         reference: ByteArray,
@@ -153,8 +154,24 @@ internal class PngRows private constructor(
         }.isSuccess
     }
 
-    /** 지금 행이 [other]의 지금 행과 형식·바이트까지 같은지. */
-    fun sameRow(other: PngRows): Boolean = current.contentEquals(other.current)
+    /** 지금 행이 [other]의 지금 행과 픽셀마다 같은지. 회색·RGB는 불투명으로 보고 RGBA와 비교한다. */
+    fun sameRow(other: PngRows): Boolean {
+        if (channels == other.channels) return current.contentEquals(other.current)
+        val width = current.size / channels
+        return width == other.current.size / other.channels && (0 until width).all { argb(it) == other.argb(it) }
+    }
+
+    private fun argb(x: Int): Int {
+        val i = x * channels
+
+        fun at(k: Int) = current[i + k].toInt() and 255
+        return when (channels) {
+            1 -> (255 shl 24) or (at(0) * 0x010101)
+            2 -> (at(1) shl 24) or (at(0) * 0x010101)
+            3 -> (255 shl 24) or (at(0) shl 16) or (at(1) shl 8) or at(2)
+            else -> (at(3) shl 24) or (at(0) shl 16) or (at(1) shl 8) or at(2)
+        }
+    }
 
     /** 지금 행의 [x] 픽셀이 불투명 검정인지. */
     fun isBlack(x: Int): Boolean {

@@ -101,4 +101,22 @@ struct MaskPaintTests {
   @Test func unreadableCopyIsRefused() {
     #expect(!MaskPaint.isPainted(Data([1, 2, 3]), plan: MaskPlan(black: [box(20, 30, 180, 70)])))
   }
+
+  /// 이전 확인분 비교(#129): 불투명 RGB 원본과 같은 픽셀의 RGBA 사본은 같은 픽셀이다(Android와 같은 판정). 한 픽셀이라도 다르면 다르다.
+  @Test func opaqueRgbAndRgbaWithTheSamePixelsAreTheSame() throws {
+    let reference = try photo()
+    let source = try image(reference)
+    let rgba = try #require(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    rgba.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let copy = try encode(try #require(rgba.makeImage()))
+    #expect(reference[25] == 2, "RGB")
+    #expect(copy[25] == 6, "RGBA")
+    #expect(MaskPaint.samePixels(reference: reference, copy: copy))
+    rgba.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    rgba.fill(CGRect(x: 100, y: 60, width: 1, height: 1))
+    #expect(!MaskPaint.samePixels(reference: reference, copy: try encode(try #require(rgba.makeImage()))))
+  }
 }

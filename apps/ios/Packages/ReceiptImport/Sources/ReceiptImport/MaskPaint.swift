@@ -72,7 +72,7 @@ enum MaskPaint {
   }
 
   /// 가림 검증 표시 없이 저장된 이전 확인분(#129)의 사본이 `reference`(같은 원본을 지금 규칙으로 가림 없이 구운 PNG)와 픽셀까지 같은지 본다.
-  /// 둘 다 풀리고 크기가 같고 모든 픽셀이 같을 때만 참이다. 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
+  /// 둘 다 풀리고 크기가 같고 모든 픽셀이 같을 때만 참이다. 형식은 달라도 된다(불투명 RGB와 RGBA는 같은 픽셀, Android와 같은 판정). 크기가 다르거나 어느 쪽이든 풀지 못하면 같다고 할 수 없어 거짓이다.
   static func samePixels(reference: Data, copy: Data) -> Bool {
     guard let before = rgba(reference), let after = rgba(copy), before.width == after.width,
       before.height == after.height

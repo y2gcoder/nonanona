@@ -883,6 +883,42 @@ class ReceiptProcessorTest {
             assertEquals(old.artifactSha256, out.artifactSha256)
         }
 
+    /**
+     * 원본 파일과 바이트가 같은 이전 판 사본은 지금 굽기·디코드가 원본을 풀지 못해도 되돌리고 내보내지 않는다(main은 같은 바이트를
+     * artifact_equals_original로 막았다). 이전 확인분은 main보다 덜 보호하지 않는다(ADR-0019).
+     */
+    @Test
+    fun earlierCopyEqualToAnUndecodableOriginalReturnsForReview() =
+        runBlocking {
+            val root = tmp.newFolder()
+            val store = ReceiptDraftStore(root)
+            val draft = store.create(DraftSource.Share, listOf(fixture(0)))
+            val processor = processor(store, TruthRecognizer())
+            processor.run()
+            val id =
+                processor
+                    .snapshot()
+                    .items
+                    .single()
+                    .id
+            val old = processor.confirm(id, processor.proposal(id).fields, emptySet())
+            val photo = store.photoFile(draft.id, draft.photos[0].name)
+            val broken = photo.readBytes().copyOfRange(0, 33) + ByteArray(4096) { -1 }
+            photo.writeBytes(broken)
+            assertTrue("원본을 풀지 못한다", runCatching { JvmFlattener.flatten(photo) { _, _ -> emptyList() } }.isFailure)
+            storeAsEarlierConfirmation(root, store, draft.id, old, broken)
+
+            val reopened = reopen(store)
+            val item = reopened.snapshot().items.single()
+            assertEquals(ItemState.Ready, item.state)
+            assertTrue(item.needsReconfirm)
+            assertFalse("사본은 버린다", store.artifactFile(draft.id, old.artifactFileName!!).exists())
+            assertEquals(emptyList<String>(), reopened.outboundReceipts().map { it.receipt.itemId })
+            val review = reopened.review(id)!!
+            assertEquals("확인한 값 그대로", old.fields.date, review.date)
+            assertEquals(ReviewForm.amountText(old.fields.amountMinor, old.fields.currency), review.amount)
+        }
+
     /** 가게 이름을 일부러 비워 확인한 이전 판 확인분은 값이 OCR 기본값으로 바뀌지 않고 그대로 나간다(서버 요청 키 충돌 없음). */
     @Test
     fun earlierConfirmationWithAnEmptyMerchantLeavesUnchanged() =

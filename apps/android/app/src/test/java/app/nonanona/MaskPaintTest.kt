@@ -2,6 +2,7 @@ package app.nonanona
 
 import app.nonanona.feature.receiptimport.MaskPaint
 import app.nonanona.feature.receiptimport.MaskShape
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -126,5 +127,19 @@ class MaskPaintTest {
         assertFalse(MaskPaint.isPainted(byteArrayOf(1, 2, 3)) { _, _ -> listOf(band) })
         val sixteenBit = BufferedImage(200, 120, BufferedImage.TYPE_USHORT_GRAY)
         assertFalse(MaskPaint.isPainted(png(sixteenBit)) { _, _ -> listOf(band) })
+    }
+
+    /** 이전 확인분 비교(#129): 불투명 RGB 원본과 같은 픽셀의 RGBA 사본은 같은 픽셀이다(iOS와 같은 판정). 한 픽셀이라도 다르면 다르다. */
+    @Test
+    fun opaqueRgbAndRgbaWithTheSamePixelsAreTheSame() {
+        val rgb = ImageIO.read(photo())
+        val rgba = BufferedImage(rgb.width, rgb.height, BufferedImage.TYPE_INT_ARGB)
+        rgba.createGraphics().apply { drawImage(rgb, 0, 0, null) }.dispose()
+        val (reference, copy) = png(rgb) to png(rgba)
+        assertEquals("RGB", 2, reference[25].toInt())
+        assertEquals("RGBA", 6, copy[25].toInt())
+        assertTrue(MaskPaint.samePixels(reference, copy))
+        rgba.setRGB(100, 60, 0xFF000000.toInt())
+        assertFalse(MaskPaint.samePixels(reference, png(rgba)))
     }
 }

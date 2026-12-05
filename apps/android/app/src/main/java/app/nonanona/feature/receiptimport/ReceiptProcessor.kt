@@ -61,10 +61,10 @@ class ReceiptProcessor(
     private var earlierSettled = false
 
     /**
-     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고 같은 원본을 지금 규칙으로 가림 없이
-     * 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로 되돌린다. 확인한 값(빈 가게 이름 포함)은
-     * 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. 픽셀이 다르거나 비교할 수 없으면(크기가 다름, 원본·사본을
-     * 읽거나 풀지 못함) main과 같은 수준으로 받아들여 [ConfirmedReceipt.earlierAccepted]만 남긴다. 사용자의 가림·값·사본·해시·요청 키는
+     * 가림 검증 표시 없이 저장된 이전 판 확인분(#129, ADR-0019)을 한 번 정리한다. 사본이 해시와 맞고, 읽은 원본 파일과 바이트가 같거나
+     * 같은 원본을 지금 규칙으로 가림 없이 구운 것과 픽셀까지 같을 때만, 가림 0곳이었는지 칠해지지 않았는지 알 수 없어 확인 전으로
+     * 되돌린다. 확인한 값(빈 가게 이름 포함)은 검토 입력으로 남기고, 저장돼 있지 않은 가림 선택은 비운다. 사본은 지운다. 픽셀이 다르거나
+     * 비교할 수 없으면(크기가 다름, 원본·사본을 읽거나 풀지 못함) main과 같은 수준으로 받아들여 [ConfirmedReceipt.earlierAccepted]만 남긴다. 사용자의 가림·값·사본·해시·요청 키는
      * 그대로이고, 해시·청크는 반출 경계가 main처럼 다시 본다. [mutex] 안에서 부른다.
      */
     private suspend fun settleEarlierConfirmations() {
@@ -110,14 +110,20 @@ class ReceiptProcessor(
         earlierSettled = true
     }
 
-    /** 이전 판 확인분의 사본이 해시와 맞고 원본과 픽셀까지 같다고 확인됐는지. 읽거나 풀거나 비교하지 못하면 거짓이다. */
+    /**
+     * 이전 판 확인분의 사본이 해시와 맞고 원본과 같다고 확인됐는지. 읽은 원본 파일과 바이트가 같으면 풀지 않고 같다(main이 막던 경우다).
+     * 아니면 픽셀로 비교한다. 읽거나 풀거나 비교하지 못하면 거짓이다.
+     */
     private fun sameAsOriginal(item: ProcessingItem): Boolean =
         runCatching {
             val c = item.confirmed!!
             val copy = store.artifactFile(draftId, c.artifactFileName!!).readBytes()
             val photo = store.photoFile(draftId, item.photoFileName)
             ProposalBuilder.sha256Hex(copy) == c.artifactSha256 &&
-                MaskPaint.samePixels(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
+                (
+                    photo.readBytes().contentEquals(copy) ||
+                        MaskPaint.samePixels(MaskedArtifact.flatten(flattener, photo) { _, _ -> emptyList() }.pngBytes, copy)
+                )
         }.getOrDefault(false)
 
     suspend fun snapshot(): ProcessingManifest = mutex.withLock { manifest }

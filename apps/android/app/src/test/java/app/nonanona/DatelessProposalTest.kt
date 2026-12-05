@@ -7,6 +7,7 @@ import app.nonanona.feature.receiptimport.IncomingPhoto
 import app.nonanona.feature.receiptimport.ItemState
 import app.nonanona.feature.receiptimport.OcrLine
 import app.nonanona.feature.receiptimport.OcrResult
+import app.nonanona.feature.receiptimport.ProcessingFailure
 import app.nonanona.feature.receiptimport.ProposedFields
 import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptProcessor
@@ -52,7 +53,7 @@ class DatelessProposalTest {
                 OcrLine(0, "가상스테이 해변점", 0.1, 0.05, 0.5, 0.04),
                 OcrLine(1, "체크인 12월 3일(수) 15:00", 0.1, 0.15, 0.6, 0.03),
                 OcrLine(2, "승인번호 49381234", 0.1, 0.5, 0.5, 0.02),
-                OcrLine(3, "총액 96,500원", 0.1, 0.7, 0.5, 0.03),
+                OcrLine(3, "총액 47,390원", 0.1, 0.7, 0.5, 0.03),
             ),
         )
 
@@ -68,7 +69,7 @@ class DatelessProposalTest {
             val item = processor.snapshot().items.single()
             assertEquals("날짜 없음 실패가 아니라 검토 화면으로 온다", ItemState.Ready, item.state)
             val proposal = processor.proposal(item.id)
-            assertEquals(ProposedFields(null, 96_500, "KRW", "가상스테이 해변점"), proposal.fields)
+            assertEquals(ProposedFields(null, 47_390, "KRW", "가상스테이 해변점"), proposal.fields)
             assertNull("날짜가 없으면 제안 그대로 확인할 수 없다", proposal.fields.allowed())
             assertEquals("가림 후보는 날짜와 관계없다", listOf(2), proposal.suggestedMaskLineIds)
 
@@ -84,7 +85,7 @@ class DatelessProposalTest {
             assertNull("날짜가 빈 제안이 디스크에서 그대로 열린다", reopened.proposal(item.id).fields.date)
             val typed = reopened.review(item.id)!!.resolved(reopened.proposal(item.id))
             val fields = (ReviewForm.validate(typed.date, typed.amount, typed.currency, typed.merchant) as Validation.Valid).fields
-            assertEquals(AllowedReceiptFields("2026-11-09", 96_500, "KRW", "가상스테이 해변점"), fields)
+            assertEquals(AllowedReceiptFields("2026-11-09", 47_390, "KRW", "가상스테이 해변점"), fields)
             val receipt = reopened.confirm(item.id, fields, typed.maskLineIds)
             assertTrue(receipt.maskVerified)
             assertEquals("경계를 지나는 값에는 언제나 날짜가 있다", listOf("2026-11-09"), reopened.outboundReceipts().map { it.receipt.fields.date })
@@ -125,6 +126,61 @@ class DatelessProposalTest {
                 ).fields
             assertEquals(proposal.fields.allowed(), fields)
             assertTrue(reopened.confirm(item.id, fields, resolved.maskLineIds).maskVerified)
+        }
+
+    private fun line(
+        id: Int,
+        text: String,
+        x: Double,
+        y: Double,
+        width: Double,
+    ) = OcrLine(id, text, x / 720, y / 1560, width / 720, 23.0 / 1560)
+
+    private fun fixed(vararg lines: OcrLine) = OcrResult(720, 1560, lines.toList())
+
+    /** 상단이 잘린 날짜 없는 캡처의 `승인번호 | 번호`(따로 읽힌 상자): 날짜만 넣고 확인해도 경계를 지나는 값에 번호가 없다(#141). */
+    @Test
+    fun maskedNumberNeverLeavesAsMerchant() =
+        runBlocking {
+            val ocr =
+                fixed(
+                    line(0, "승인번호", 30.0, 50.0, 56.0),
+                    line(1, "47382615", 240.0, 50.0, 112.0),
+                    line(2, "합계 12,300원", 30.0, 200.0, 154.0),
+                )
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(photo()))
+            val processor = ReceiptProcessor(store, store.list().single(), { ocr }, JvmFlattener)
+            processor.run()
+            val item = processor.snapshot().items.single()
+            assertEquals(ItemState.Ready, item.state)
+            val proposal = processor.proposal(item.id)
+            assertEquals(listOf(0, 1), proposal.suggestedMaskLineIds.sorted())
+            val review = ReviewDraft(date = "20261202").resolved(proposal)
+            val fields = (ReviewForm.validate(review.date, review.amount, review.currency, review.merchant) as Validation.Valid).fields
+            assertTrue(processor.confirm(item.id, fields, review.maskLineIds).maskVerified)
+            assertEquals(
+                AllowedReceiptFields("2026-12-02", 12_300, "KRW", null),
+                processor
+                    .outboundReceipts()
+                    .single()
+                    .receipt.fields,
+            )
+        }
+
+    /** `합계 승인번호 W1234` 한 상자: 승인 코드를 금액으로 제안하지 않아 합계 없음 실패이고 경계를 지나는 것이 없다(#141). */
+    @Test
+    fun maskedNumberNeverLeavesAsAmount() =
+        runBlocking {
+            val ocr = fixed(line(0, "가상샵", 30.0, 35.0, 42.0), line(1, "합계 승인번호 W1234", 30.0, 87.0, 182.0))
+            val store = ReceiptDraftStore(tmp.newFolder())
+            store.create(DraftSource.Share, listOf(photo()))
+            val processor = ReceiptProcessor(store, store.list().single(), { ocr }, JvmFlattener)
+            processor.run()
+            val item = processor.snapshot().items.single()
+            assertEquals(ItemState.Failed, item.state)
+            assertEquals(ProcessingFailure.MissingTotal, item.failure)
+            assertTrue(processor.outboundReceipts().isEmpty())
         }
 
     /** 저장 형식: 날짜가 있으면 이전과 같은 키, 없으면 `date` 키가 빠진다. */

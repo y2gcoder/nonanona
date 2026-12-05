@@ -314,7 +314,56 @@ private struct DatelessRecognizer: ReceiptRecognizer {
   }
 }
 
+/// 고정한 가상 OCR(720×1560)을 돌려준다.
+private struct FixedLinesRecognizer: ReceiptRecognizer {
+  let lines: [OCRLine]
+
+  func recognize(_ url: URL) throws -> OCRResult { OCRResult(pixelWidth: 720, pixelHeight: 1560, lines: lines) }
+
+  func recognize(_ url: URL, cancellation: OCRCancellation) throws -> OCRResult { try recognize(url) }
+}
+
 struct DatelessProposalTests {
+  private static func line(_ id: Int, _ text: String, x: Double, y: Double, width: Double) -> OCRLine {
+    OCRLine(id: id, text: text, x: x / 720, y: y / 1560, width: width / 720, height: 23.0 / 1560)
+  }
+
+  /// 상단이 잘린 날짜 없는 캡처의 `승인번호 | 번호`(따로 읽힌 상자): 날짜만 넣고 확인해도 경계를 지나는 값에 번호가 없다(#141).
+  @Test func maskedNumberNeverLeavesAsMerchant() async throws {
+    let recognizer = FixedLinesRecognizer(lines: [
+      Self.line(0, "승인번호", x: 30, y: 50, width: 56), Self.line(1, "47382615", x: 240, y: 50, width: 112),
+      Self.line(2, "합계 12,300원", x: 30, y: 200, width: 154),
+    ])
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try fixture("receipt-r01.png")])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: recognizer)
+    await processor.run()
+    let id = item(await processor.snapshot(), .ready).id
+    let proposal = try await processor.proposal(id)
+    #expect(proposal.suggestedMaskLineIDs == [0, 1])
+    let review = ReviewDraft(date: "20261202").resolved(with: proposal)
+    let fields = try ReviewForm.validate(
+      date: review.date, amount: review.amount, currency: review.currency, merchant: review.merchant
+    ).get()
+    #expect(try await processor.confirm(id, fields: fields, maskLineIDs: review.maskLineIDs).maskVerified)
+    let outbound = try #require(try await processor.outboundReceipts().first).receipt.fields
+    #expect(outbound == AllowedReceiptFields(date: "2026-12-02", amountMinor: 12_300, currency: "KRW", merchant: nil))
+  }
+
+  /// `합계 승인번호 W1234` 한 상자: 승인 코드를 금액으로 제안하지 않아 합계 없음 실패이고 경계를 지나는 것이 없다(#141).
+  @Test func maskedNumberNeverLeavesAsAmount() async throws {
+    let recognizer = FixedLinesRecognizer(lines: [
+      Self.line(0, "가상샵", x: 30, y: 35, width: 42), Self.line(1, "합계 승인번호 W1234", x: 30, y: 87, width: 182),
+    ])
+    let store = ReceiptDraftStore(root: tempRoot())
+    let draft = try store.create(source: .share, photos: [try fixture("receipt-r01.png")])
+    let processor = try ReceiptProcessor(store: store, draft: draft, recognizer: recognizer)
+    await processor.run()
+    let failed = item(await processor.snapshot(), .failed)
+    #expect(failed.failure == .missingTotal)
+    #expect(try await processor.outboundReceipts().isEmpty)
+  }
+
   /// 합계가 있고 날짜가 없는 사진은 실패가 아니라 날짜가 빈 제안과 가림 후보로 검토 화면에 온다(#139). 날짜를 넣기 전에는
   /// 확인할 값이 없고, 넣은 날짜로 확인한 사본은 가림 검증을 거쳐 경계를 지난다.
   @Test func blankDateProposalConfirmsOnlyWithTypedDate() async throws {

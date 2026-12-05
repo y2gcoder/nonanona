@@ -164,7 +164,7 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 total.currency ?: currency(total.text, ocr.lines.map { it.text }),
-                merchant(rows),
+                merchant(rows, selection.lineIds.toSet()),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
@@ -177,9 +177,13 @@ object ProposalBuilder {
      * 가림 표기만 있는 줄, 카드·전화·예약 코드 모양([numberShapes])이 든 줄, 예약번호 라벨 아래 값([ProposalRows.booked])은 건너뛴다. 라벨 뒤 수에
      * 지점 표기가 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다. 완전한 전화 라벨과 전화번호로
      * 끝나는 줄(`架空商店 TEL 03-1234-5678`, `架空商店電話0312345678`)과 같은 행 가림 상자에 이어진 카드 앞자리 상자(`架空商店 12345678 | ****-****`)는
-     * 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다.
+     * 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다. 그렇게 고른 줄이 가림 후보로 고른 글자 없는 줄(따로 읽힌 번호
+     * 상자)이면 가게명을 비운다(#141).
      */
-    private fun merchant(rows: ProposalRows): String? {
+    private fun merchant(
+        rows: ProposalRows,
+        masked: Set<Int>,
+    ): String? {
         var skipped = false
         for (line in rows.lines) {
             val text = line.text.trim()
@@ -200,6 +204,7 @@ object ProposalBuilder {
                 continue
             }
             if (skipped && hasDate(text) && datePattern.replace(text, "").replace(dateNoise, "").isEmpty()) return null
+            if (line.id in masked && text.none { it.isLetter() }) return null
             return text
         }
         return null
@@ -658,11 +663,20 @@ object ProposalBuilder {
      */
     private val jpyBefore = Regex("(?:[¥￥]|(?<![A-Za-z0-9])JPY)$WS*$")
     private val krwBefore = Regex("(?:₩|(?<![A-Za-z0-9])KRW|(?<![A-Za-z])W)$WS*$")
+
+    /** `₩`를 잘못 읽은 `W`. 번호 라벨을 지난 뒤에는 원 표시로 보지 않는다(`합계 승인번호 W1234`의 W1234는 승인 코드다, #141). */
+    private val bareWonBefore = Regex("(?<![A-Za-z])W$WS*$")
     private val jpyAfter = Regex("^$WS*円")
     private val krwAfter = Regex("^$WS*원(?!\\p{L})")
     private val codeAfter = Regex("^$WS*(JPY|KRW)(?![A-Za-z0-9])(?!$WS*[0-9])")
     private val gluedBefore = Regex("[A-Za-z.,]$")
     private val sharedCode = Regex("$WS*(?:JPY|KRW)$WS*")
+
+    /**
+     * 통화 표시·쉼표 묶음 없는 다섯 자리 이상 수만 든 상자. 가림 후보로 고른 이 모양의 상자는 번호다(`47382615`). 가림이 함께 고른 가격
+     * 상자(`1200`, `W265100`, `JPY12000`)는 이 모양이 아니다.
+     */
+    private val idNumberBox = Regex("^$WS*[0-9]{5,}$WS*$")
 
     // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
     private val amountBox = Regex("""^(?:[¥￥₩W\\]|JPY|KRW)?\s*[0-9][0-9,，.]*\s*(?:円|원|JPY|KRW)?$""", RegexOption.IGNORE_CASE)
@@ -682,7 +696,7 @@ object ProposalBuilder {
      * 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`([amountLabel])을 라벨로 같은 순서를 밟는다.
      * `金額` 경로는 더 좁게 읽는다. 가림 후보 상자([masked], 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고, 오른쪽 상자는 좌표 순서로
      * 읽으며, 그 밖은 [LabelScan]의 `strict`가 맡는다. 합계 낱말로 찾은 금액의 쉼표 형식이 어긋났으면 `金額` 금액이 그 근거([sameGroups])를 갖출 때만
-     * 그것으로 바꾼다.
+     * 그것으로 바꾼다. 가림 후보로 고른 오른쪽 상자가 번호 모양([idNumberBox])이면 어느 경로에서도 금액으로 읽지 않는다(#141).
      */
     private fun total(
         rows: ProposalRows,
@@ -813,7 +827,7 @@ object ProposalBuilder {
             for (other in right) {
                 if (scan.halted) break
                 if (other.id in rows.booked) continue
-                if (strict && other.id in masked) {
+                if (other.id in masked && (strict || idNumberBox.matches(other.text))) {
                     scan.guarded = true
                     continue
                 }
@@ -834,7 +848,7 @@ object ProposalBuilder {
         return rows.correctedValue(labels.filter { it.id !in fieldNames && it.id !in halted }) { label, other ->
             val box = if (strict) amountWordBox.matches(other.text) else amountBox.matches(other.text.trim())
             if (!box || hasDate(other.text) || other.id in rows.booked) return@correctedValue null
-            if (strict && other.id in masked) return@correctedValue null
+            if (other.id in masked && (strict || idNumberBox.matches(other.text))) return@correctedValue null
             LabelScan(label.id in guarded, strict).find(other.text)?.copy(needsReview = true)
         } ?: fallback
     }
@@ -969,7 +983,8 @@ object ProposalBuilder {
                 // 번호와 금액 사이의 통화 코드(`4938 JPY 12,000원`)는 금액 뒤에 표시가 없을 때만 그 금액의 표시다.
                 val front = jpyBehind == krwBehind || numberEnd?.let { sharedCode.matches(text.substring(it, token.range.first)) } != true
                 val jpy = jpyBehind || (front && jpyBefore.containsMatchIn(before))
-                val krw = krwBehind || (front && krwBefore.containsMatchIn(before))
+                val krw =
+                    krwBehind || (front && krwBefore.containsMatchIn(before) && !(guarded && bareWonBefore.containsMatchIn(before)))
                 if (strict && value.last() in ",，") {
                     val next = (firstChar.find(after) ?: following?.let(firstChar::find))?.groupValues?.get(1)
                     if (next == null || Character.isDigit(next.codePointAt(0))) {

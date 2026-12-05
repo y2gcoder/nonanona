@@ -172,7 +172,7 @@ public enum ItemExtractor {
     for row in rows(ocr) {
       let text = normalize(row.text)
       let id = "ocr-\(row.lineIDs.first ?? 0)"
-      if matches(sensitive, text) || ProposalBuilder.isoDate(text) != nil { continue }
+      if matches(sensitive, text) || ProposalBuilder.hasDate(text) { continue }
       let kind: SummaryKind? =
         if matches(discount, text) {
           .discount

@@ -119,7 +119,8 @@ fun interface ReceiptRecognizer {
  * `ProposalBuilder`와 같고, 두 앱의 시험이 같은 표(`apps/fixtures/korean/proposal-fields.json`)를 읽는다.
  */
 object ProposalBuilder {
-    private val datePattern = Regex("(\\d{4})\\s*[-/.年년]\\s*(\\d{1,2})\\s*[-/.月월]\\s*(\\d{1,2})")
+    /** 날짜 숫자는 ASCII 0-9만 읽는다. 공백은 [WS]다. 두 앱의 `\\d`·`\\s` 범위가 달라 직접 정한다. */
+    private val datePattern = Regex("([0-9]{4})$WS*[-/.年년]$WS*([0-9]{1,2})$WS*[-/.月월]$WS*([0-9]{1,2})")
 
     /**
      * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])은 받은 돈
@@ -197,7 +198,7 @@ object ProposalBuilder {
                 skipped = true
                 continue
             }
-            if (skipped && isoDate(text) != null && datePattern.replace(text, "").replace(dateNoise, "").isEmpty()) return null
+            if (skipped && hasDate(text) && datePattern.replace(text, "").replace(dateNoise, "").isEmpty()) return null
             return text
         }
         return null
@@ -220,31 +221,92 @@ object ProposalBuilder {
     private val dateNoise = Regex("[0-9:年月日년월일時分曜火水木金土월화수목금토일()（）$WS/.\\-]")
 
     /** 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다. */
-    private val paymentDateLabel = Regex("결제\\s*(?:일시|일자|일)(?![가-힣])")
+    private const val PAYMENT_DATE_LABEL = "결제$WS*(?:일시|일자|일)(?![가-힣])"
+    private val paymentDateLabel = Regex(PAYMENT_DATE_LABEL)
 
     /**
-     * 지출 날짜: 결제일 라벨 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나 날짜를 못 찾으면
-     * 위에서부터 첫 날짜.
+     * 지출 날짜: 결제일 라벨 줄에서 라벨 뒤의 날짜, 없으면 그 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이 없거나
+     * 날짜를 못 찾으면 위에서부터 첫 날짜. 이 모두에서 날짜를 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다([shortYearDate]).
      */
     private fun date(rows: ProposalRows): String? {
         val labels = rows.lines.filter { paymentDateLabel.containsMatchIn(it.text) }
         for (line in labels) {
-            isoDate(line.text)?.let { return it }
+            val afterLabel = line.text.substring(paymentDateLabel.find(line.text)!!.range.last + 1)
+            (isoDate(afterLabel) ?: isoDate(line.text))?.let { return it }
             rows
                 .observedRightOf(line)
                 .sortedBy { it.x }
                 .firstNotNullOfOrNull { isoDate(it.text) }
                 ?.let { return it }
         }
-        return rows.correctedValue(labels) { _, other -> isoDate(other.text) } ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
+        return rows.correctedValue(labels) { _, other -> isoDate(other.text) }
+            ?: rows.lines.firstNotNullOfOrNull { isoDate(it.text) }
+            ?: shortYearDate(rows)
     }
 
-    fun isoDate(text: String): String? {
-        // 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다.
-        val m = datePattern.find(text.replace(Regex("(?<=\\d)\\s+(?=\\d)"), "")) ?: return null
-        val (y, mo, d) = m.destructured
-        if (mo.toInt() !in 1..12 || d.toInt() !in 1..31) return null
-        return "%04d-%02d-%02d".format(y.toInt(), mo.toInt(), d.toInt())
+    /** 카드 전표의 `ご利用日`(앞에 글자가 붙은 `次回ご利用日`은 아니다)과 결제일 라벨. */
+    private val slipDateLabel = Regex("(?<!\\p{L})ご利用日|$PAYMENT_DATE_LABEL")
+
+    /** 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다. */
+    private const val LABEL_GAP = "(?:$WS|[:：(（/／])*(?:DATE(?:$WS|[:：.])*)?"
+    private val labelOnly = Regex("^$LABEL_GAP$")
+
+    /** 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자가 이어지면(`26/11/1507`) 날짜가 아니다. 시각은 [joinDigits]가 띄어 둔다. */
+    private val shortYear = Regex("^$LABEL_GAP([0-9]{2})$WS*[-/.年년]$WS*([0-9]{1,2})$WS*[-/.月월]$WS*([0-9]{1,2})(?![0-9])")
+
+    /**
+     * 두 자리 연도(20YY)는 `ご利用日`·결제일 라벨 바로 뒤에서만 읽는다. 라벨 줄에 라벨만 있으면 같은 행 오른쪽 상자(가까운 순), 그다음 라벨 상자와
+     * 세로로 겹치는 오른쪽 상자(값이 반 줄 낮게 찍힌 카드 전표)의 맨 앞 날짜를 읽는다.
+     */
+    private fun shortYearDate(rows: ProposalRows): String? {
+        for (line in rows.lines) {
+            for (label in slipDateLabel.findAll(line.text)) {
+                val rest = line.text.substring(label.range.last + 1)
+                shortYearDate(rest)?.let { return it }
+                if (!labelOnly.matches(rest)) continue
+                val row = rows.observedRightOf(line).sortedBy { it.x }
+                (row + rows.staggeredRightOf(line).filter { it !in row })
+                    .firstNotNullOfOrNull { shortYearDate(it.text) }
+                    ?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun shortYearDate(text: String): String? =
+        shortYear.find(joinDigits(text))?.let { m ->
+            val (y, mo, d) = m.destructured
+            calendarDate(2000 + y.toInt(), mo.toInt(), d.toInt())
+        }
+
+    /** 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다. 시각(`2:55`, `20時`) 앞 공백은 날짜와 시각의 경계라 남긴다. */
+    private val digitGap = Regex("(?<=[0-9])$WS+(?=[0-9])(?![0-9]{1,2}[:：時])")
+
+    private fun joinDigits(text: String) = digitGap.replace(text, "")
+
+    /** 지출 날짜로 쓸 첫 날짜. 달력에 없는 날(2월 30일)은 건너뛴다. */
+    fun isoDate(text: String): String? =
+        datePattern.findAll(joinDigits(text)).firstNotNullOfOrNull { m ->
+            val (y, mo, d) = m.destructured
+            calendarDate(y.toInt(), mo.toInt(), d.toInt())
+        }
+
+    /** 날짜 꼴(월 1~12, 일 1~31)이 있는지. 합계·가게명·품목에서 날짜 상자를 건너뛸 때 쓴다. 달력에 없는 날의 오독(`2026.11.31`)도 날짜 상자다. */
+    fun hasDate(text: String) =
+        datePattern.findAll(joinDigits(text)).any { m ->
+            val (_, mo, d) = m.destructured
+            mo.toInt() in 1..12 && d.toInt() in 1..31
+        }
+
+    private fun calendarDate(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): String? {
+        val leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        val days = intArrayOf(31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+        if (month !in 1..12 || day !in 1..days[month - 1]) return null
+        return "%04d-%02d-%02d".format(year, month, day)
     }
 
     /** 합계 금액, 통화 보완용 원문(금액을 읽은 상자와 그 앞에서 지운 같은 행 세액 문구), 금액 토큰에 붙은 통화 표시. */
@@ -608,7 +670,7 @@ object ProposalBuilder {
         }
         return rows.correctedValue(labels.filter { it.id !in fieldNames && it.id !in halted }) { label, other ->
             val box = if (strict) amountWordBox.matches(other.text) else amountBox.matches(other.text.trim())
-            if (!box || isoDate(other.text) != null || other.id in rows.booked) return@correctedValue null
+            if (!box || hasDate(other.text) || other.id in rows.booked) return@correctedValue null
             if (masked?.contains(other.id) == true) return@correctedValue null
             LabelScan(label.id in guarded, strict).find(other.text)?.copy(needsReview = true)
         } ?: fallback
@@ -885,6 +947,14 @@ object ProposalBuilder {
         fun observedRightOf(label: OcrLine): List<OcrLine> {
             val mid = label.y + label.height / 2
             return lines.filter { it.id != label.id && it.x > label.x && abs(it.y + it.height / 2 - mid) < label.height / 2 }
+        }
+
+        /** 라벨 상자와 세로로 겹치는 오른쪽 상자(같은 행이 아니어도), 세로 중심이 가까운 순. */
+        fun staggeredRightOf(label: OcrLine): List<OcrLine> {
+            val mid = label.y + label.height / 2
+            return lines
+                .filter { it.id != label.id && it.x > label.x && it.y < label.y + label.height && it.y + it.height > label.y }
+                .sortedBy { abs(it.y + it.height / 2 - mid) }
         }
 
         /**

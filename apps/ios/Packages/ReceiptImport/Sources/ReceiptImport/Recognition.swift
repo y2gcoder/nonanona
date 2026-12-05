@@ -304,13 +304,16 @@ enum ProposalBuilder {
   /// 카드 전표·교통카드 영수증의 단독 `金額`. 줄 맨 앞에 있고 뒤에 글자가 붙지 않을 때만 라벨이다(`上記金額`·`返金額`·품목표 머리
   /// `品名 数量 金額`·`金額を`은 아니다). 합계 낱말(`totalKeyword`)로 금액을 찾지 못한 사진에서만 쓴다(`total`).
   static let amountLabel = "^\(whitespace)*金額(?!\\p{L})"
-  /// 결제 화면·메일 캡처의 합계 라벨 `총액`·`총요금`(사이 공백 허용, 뒤에 글자가 붙은 `총액은`은 아니다). 합계 낱말(`totalKeyword`)과 단독
-  /// `金額`으로 금액을 찾지 못한 사진에서만 쓴다(`captureTotal`). `지금 결제`는 할인 문구(`지금 결제: 10,000원 할인`)와 가를 수 없어 넣지 않는다.
-  static let captureLabel = "총\(whitespace)*(?:액|요금)(?!\\p{L})"
-  /// 결제 캡처 합계 행(관측·보정)에 있으면 그 라벨을 쓰지 않는 문구. 번호 라벨·가림 기호(`numberLabel`), 번호 없이 읽힌 민감 낱말, 할인·쿠폰·
-  /// 포인트·적립과 조건 문구(`쿠폰 할인 총액 5,000원`, `예약 총액 10,000원 이상 무료 취소`)다.
+  /// 결제 화면·메일 캡처의 합계 라벨 `총액`·`총요금`(사이 공백 허용). 상자 앞에 글자·숫자가 없는 독립 라벨이어야 하고(`상품 총액`, `최소 주문
+  /// 총액`은 아니다), 뒤에 글자가 붙은 `총액은`도 아니다. 합계 낱말(`totalKeyword`)과 단독 `金額`으로 금액을 찾지 못한 사진에서만 쓴다
+  /// (`captureTotal`). `지금 결제`는 할인 문구(`지금 결제: 10,000원 할인`)와 가를 수 없어 넣지 않는다.
+  static let captureLabel = "^[^\\p{L}\\p{N}]*총\(whitespace)*(?:액|요금)(?!\\p{L})"
+  /// 결제 캡처 라벨의 행(관측·보정)과 바로 위·아래 줄에 있으면 그 라벨을 쓰지 않는 문구. 번호 라벨·가림 기호(`numberLabel`), 번호 없이 읽힌
+  /// 민감 낱말, 할인·쿠폰·포인트·적립·혜택과 조건 문구(`쿠폰 할인 내역` 아래 `총액`, `총액 10,000원` 아래 `이상 결제 시 무료 취소`)다.
   static let captureBlock =
-    "\(numberLabel)|카드|승인|회원|예약|カード|会員|予約|할인|쿠폰|포인트|적립|마일|이상|이하|미만|초과|무료|취소|환불"
+    "\(numberLabel)|카드|승인|회원|예약|カード|会員|予約|할인|쿠폰|포인트|적립|혜택|마일|조건|이상|이하|미만|초과|무료|취소|환불"
+  /// 결제 캡처 라벨 바로 아래 줄이 앞 줄의 조건을 잇는 시작(`이상 결제 시`, `시 무료`, `까지`).
+  static let captureFollow = "^[^\\p{L}\\p{N}]*(?:이상|이하|미만|초과|이내|부터|까지|시(?:\(whitespace)|$))"
   /// 결제 캡처 합계의 값. 라벨 뒤 나머지나 상자 전체가 금액 하나다(`총액 303,800원 (세금 포함)`은 아니다). 통화 표시는 앞의 `¥`·`￥`·`₩`·
   /// `W`(`₩` 오독)·`JPY`·`KRW`나 뒤의 `円`·`원`·`JPY`·`KRW` 하나이고, 표시가 없으면 쉼표 세 자리 묶음이어야 한다. 숫자는 ASCII `0-9`, 공백은
   /// `whitespace`다.
@@ -804,26 +807,37 @@ enum ProposalBuilder {
     return word
   }
 
-  /// 결제 캡처 합계. 라벨 줄의 라벨 뒤 나머지, 라벨만 있으면 같은 행 바로 오른쪽 상자 하나를 `captureAmount`로 읽고, 관측 좌표에서 못 찾으면
-  /// 보정 행의 금액 상자를 확인 안내와 함께 쓴다. 같은 행(관측, 보정 경로는 보정 행도)에 `captureBlock` 문구, 카드·전화·예약 코드 모양,
-  /// 예약번호 값 상자가 있으면 그 라벨을 쓰지 않는다. 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
+  /// 결제 캡처 합계. 라벨마다 후보를 하나 읽고(`captureCandidate`) 후보 금액이 모두 같을 때만 쓴다. 금액이 서로 다르면(할인 전 소계와 결제
+  /// 금액처럼) 어느 것이 합계인지 근거가 없어 비운다. 같은 금액이면 관측 좌표 후보, 그다음 통화 표시가 붙은 후보다.
   private static func captureTotal(_ rows: ProposalRows) -> Total? {
-    let labels = rows.lines.filter { contains(captureLabel, $0.text) && !rows.blocked(rows.observedRow(of: $0)) }
-    var rest: [Int: String] = [:]
-    for line in labels {
-      let text = line.text as NSString
-      let label = text.range(of: captureLabel, options: .regularExpression)
-      rest[line.id] = text.substring(from: NSMaxRange(label))
-    }
-    for line in labels {
-      let value =
-        contains(captureLabelOnly, rest[line.id]!)
-        ? rows.observedRight(of: line).min { $0.x < $1.x }.flatMap { rows.booked.contains($0.id) ? nil : $0.text }
-        : rest[line.id]
-      if let found = value.flatMap(captureAmount) { return found }
-    }
-    let open = labels.filter { contains(captureLabelOnly, rest[$0.id]!) && !rows.blocked(rows.correctedRow(of: $0)) }
-    return rows.correctedValue(open) { _, other in
+    let found = rows.lines.compactMap { captureCandidate(rows, $0) }
+    guard Set(found.map(\.amount)).count == 1 else { return nil }
+    let rank = { (total: Total) in (total.needsReview ? 2 : 0) + (total.currency == nil ? 1 : 0) }
+    return found.enumerated().min { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }?.element
+  }
+
+  /// 한 결제 캡처 라벨의 금액. 라벨 뒤 나머지, 라벨만 있으면 같은 행 바로 오른쪽 상자 하나를 `captureAmount`로 읽고, 관측 좌표에서 못 찾으면
+  /// 보정 행의 금액 상자를 확인 안내와 함께 쓴다. 다음이면 후보가 아니다. 같은 행(관측·보정) 왼쪽에 라벨 높이 안으로 붙은, 글자가 든 상자가
+  /// 있다(독립 라벨이 아니다. 두 칼럼 표의 왼쪽 항목처럼 떨어진 상자는 아니다).
+  /// 같은 행이나 라벨부터 값까지 가로로 겹치는 바로 위·아래 줄에 `captureBlock` 문구, 카드·전화·예약 코드 모양, 예약번호 값 상자가 있다. 바로
+  /// 아래 줄이 `captureFollow`로 시작한다. 가림 후보는 앱마다 달라 판단에 쓰지 않는다.
+  private static func captureCandidate(_ rows: ProposalRows, _ line: OCRLine) -> Total? {
+    let text = line.text as NSString
+    let label = text.range(of: captureLabel, options: .regularExpression)
+    guard label.location != NSNotFound else { return nil }
+    let row = rows.captureRow(of: line)
+    if row.contains(where: { rows.attachedLeft(line, $0) && contains("\\p{L}", $0.text) }) { return nil }
+    let rest = text.substring(from: NSMaxRange(label))
+    let labelOnly = contains(captureLabelOnly, rest)
+    let right = labelOnly ? rows.observedRight(of: line).min { $0.x < $1.x } : nil
+    let end = max(line.x + line.width, right.map { $0.x + $0.width } ?? 0)
+    let above = rows.adjacent(to: line, row: row, end: end, above: true)
+    let below = rows.adjacent(to: line, row: row, end: end, above: false)
+    let follows = below.contains(where: { contains(captureFollow, $0.text) })
+    if follows || (row + above + below).contains(where: rows.blocks) { return nil }
+    guard labelOnly else { return captureAmount(rest) }
+    if let right, !rows.booked.contains(right.id), let found = captureAmount(right.text) { return found }
+    return rows.correctedValue([line]) { _, other in
       guard !rows.booked.contains(other.id), !hasDate(other.text), var found = captureAmount(other.text)
       else { return nil }
       found.needsReview = true
@@ -840,9 +854,9 @@ enum ProposalBuilder {
     let group = { (index: Int) -> String? in
       m.range(at: index).location == NSNotFound ? nil : units.substring(with: m.range(at: index))
     }
-    let code = group(3) ?? group(7)
-    let jpy = group(1) != nil || group(5) != nil || code == "JPY"
-    let krw = group(2) != nil || group(6) != nil || code == "KRW"
+    let codes = [group(3), group(7)].compactMap { $0 }
+    let jpy = group(1) != nil || group(5) != nil || codes.contains("JPY")
+    let krw = group(2) != nil || group(6) != nil || codes.contains("KRW")
     let digits = group(4)!
     if (jpy && krw) || (!jpy && !krw && !whole(grouped, digits)) { return nil }
     let plain = digits.filter { ("0"..."9").contains($0) }
@@ -1325,25 +1339,47 @@ enum ProposalBuilder {
       return gap >= -height && gap <= 2 * height ? next.text : nil
     }
 
-    /// 좌표상 `label`과 같은 행의 상자(왼쪽·오른쪽, `label` 포함).
-    func observedRow(of label: OCRLine) -> [OCRLine] {
-      let mid = label.y + label.height / 2
-      return lines.filter { $0.id == label.id || abs($0.y + $0.height / 2 - mid) < label.height / 2 }
+    /// 결제 캡처 라벨의 행: 관측 좌표에서 세로 범위가 낮은 쪽 높이의 절반 이상 겹치는 상자(높이가 다른 상자도 같은 행이다)와 보정 행 상자,
+    /// `label` 포함.
+    func captureRow(of label: OCRLine) -> [OCRLine] {
+      let observed = lines.filter {
+        $0.id == label.id
+          || min($0.y + $0.height, label.y + label.height) - max($0.y, label.y) >= min($0.height, label.height) / 2
+      }
+      let ids = Set(observed.map(\.id))
+      return observed + correctedRow(of: label).filter { !ids.contains($0.id) }
     }
 
     /// 기울기 보정 좌표에서 `label`과 같은 행의 상자(왼쪽·오른쪽). 보정이 없으면 없다.
-    func correctedRow(of label: OCRLine) -> [OCRLine] {
+    private func correctedRow(of label: OCRLine) -> [OCRLine] {
       let (boxes, correction) = geometry
       guard correction != nil, let box = boxes.first(where: { $0.line.id == label.id }) else { return [] }
       return boxes.filter { $0.distance(to: box) < 0.5 && !$0.disagreesWithDirection(of: box) }.map(\.line)
     }
 
-    /// 결제 캡처 합계 행에 쓰지 않을 문구·번호 모양·예약번호 값 상자가 있다.
-    func blocked(_ row: [OCRLine]) -> Bool {
-      row.contains {
-        booked.contains($0.id) || ProposalBuilder.contains(captureBlock, $0.text)
-          || ProposalBuilder.contains(bookingCode, $0.text) || !ProposalBuilder.numberShapes($0.text).isEmpty
+    /// `row` 밖에서 `label`의 바로 위(`above`) 또는 아래 줄: `label` 왼쪽 끝부터 `end`까지와 가로로 겹치고, 세로 중심이 `label`보다 그쪽에
+    /// 있으며, 세로 틈이 두 상자 중 큰 높이의 두 배 안이다.
+    func adjacent(to label: OCRLine, row: [OCRLine], end: Double, above: Bool) -> [OCRLine] {
+      let mid = label.y + label.height / 2
+      let ids = Set(row.map(\.id))
+      return lines.filter { other in
+        let gap = above ? label.y - other.y - other.height : other.y - label.y - label.height
+        let side = above ? other.y + other.height / 2 < mid : other.y + other.height / 2 > mid
+        return !ids.contains(other.id) && other.x < end && other.x + other.width > label.x && side
+          && gap <= 2 * max(label.height, other.height)
       }
+    }
+
+    /// `box`가 `label` 왼쪽에 픽셀로 라벨 높이 안의 틈을 두고 붙어 있다(앞 낱말).
+    func attachedLeft(_ label: OCRLine, _ box: OCRLine) -> Bool {
+      box.x < label.x
+        && (label.x - box.x - box.width) * Double(ocr.pixelWidth) <= label.height * Double(ocr.pixelHeight)
+    }
+
+    /// 결제 캡처 라벨을 쓰지 않게 하는 상자: `captureBlock` 문구, 카드·전화·예약 코드 모양, 예약번호 값 상자.
+    func blocks(_ box: OCRLine) -> Bool {
+      booked.contains(box.id) || ProposalBuilder.contains(captureBlock, box.text)
+        || ProposalBuilder.contains(bookingCode, box.text) || !ProposalBuilder.numberShapes(box.text).isEmpty
     }
 
     func observedRight(of label: OCRLine) -> [OCRLine] {
@@ -1379,13 +1415,13 @@ enum ProposalBuilder {
     }
   }
 
-  /// 공백은 `whitespace`로 두 앱이 같게 센다(`合計 500　円`의 전각 공백). 원·円은 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는
-  /// 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드
-  /// A1KRW2·A1KRW는 아니다.
+  /// 공백은 `whitespace`, 숫자는 ASCII·전각 `0-9`로 두 앱이 같게 센다(`合計 500　円`의 전각 공백, `￥１３,３００`의 전각 숫자). 원·円은
+  /// 숫자 뒤 금액 접미사, ₩·¥는 숫자 앞, 통화 코드는 앞이 영숫자가 아니거나(뒤에 금액 가능) 독립된 금액 토큰 바로 뒤의 토큰, W는 숫자
+  /// 바로 앞(₩ 오독)만 센다. 회원번호의 '원', 상품 코드 A1KRW2·A1KRW는 아니다.
   static let krwMark =
-    #"(?<=\d)\#(whitespace)*원|₩\#(whitespace)*\d|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\#(whitespace)*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\#(whitespace)*\d)"#
+    #"(?<=[0-9０-９])\#(whitespace)*원|₩\#(whitespace)*[0-9０-９]|(?<![A-Za-z0-9])KRW(?![A-Za-z])|(?<![A-Za-z0-9.,])[0-9０-９][0-9０-９,.]*\#(whitespace)*KRW(?![A-Za-z0-9])|(?<![A-Za-z])W(?=\#(whitespace)*[0-9０-９])"#
   static let jpyMark =
-    #"(?<=\d)\#(whitespace)*円|[¥￥]\#(whitespace)*\d|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])\d[\d,.]*\#(whitespace)*JPY(?![A-Za-z0-9])"#
+    #"(?<=[0-9０-９])\#(whitespace)*円|[¥￥]\#(whitespace)*[0-9０-９]|(?<![A-Za-z0-9])JPY(?![A-Za-z])|(?<![A-Za-z0-9.,])[0-9０-９][0-9０-９,.]*\#(whitespace)*JPY(?![A-Za-z0-9])"#
 
   /// 합계 통화. 합계를 읽은 글자의 표시(금액에 붙은 円·¥, JPY / 원·₩, KRW, OCR이 ₩를 W로 읽는 경우 포함)를 먼저 본다. 둘 다 있거나 없으면
   /// 사진 전체에서 표시가 붙은 줄이 더 많은 쪽, 그래도 같으면 한글 줄이 2줄 이상이면 KRW, 아니면 JPY(기존 동작)다.

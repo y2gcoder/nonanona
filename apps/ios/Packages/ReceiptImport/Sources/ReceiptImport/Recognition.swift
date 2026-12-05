@@ -646,21 +646,45 @@ enum ProposalBuilder {
     return contains(jpyBefore, before) || contains(krwBefore, before)
   }
 
-  /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 숙소 화면의 체크인처럼 앞에 나오는 다른 날짜보다 우선한다.
+  /// 결제일 라벨(결제일·결제일시·결제 일자, 라벨 끝을 확인해 `결제 일정`은 아니다). 앞쪽 경계는 `standaloneLabels`가 본다.
   static let paymentDateLabel = "결제\(whitespace)*(?:일시|일자|일)(?![가-힣])"
 
-  /// 지출 날짜: 결제일 라벨 줄에서 라벨 뒤의 날짜, 없으면 그 줄의 날짜, 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 라벨이
-  /// 없거나 날짜를 못 찾으면 위에서부터 첫 날짜. 이 모두에서 날짜를 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다(`shortYearDate`).
+  /// 카드 전표의 `ご利用日`과 결제일 라벨.
+  private static let slipDateLabel = "ご利用日|\(paymentDateLabel)"
+
+  /// 라벨 앞이 글자·숫자로 붙었거나(`원결제일자`, `次回ご利用日`) 앞 낱말이 다른 날을 뜻하면(`다음 결제일`, `최근 결제일`) 독립된 라벨이
+  /// 아니다. `12,000원 결제일`의 `원`은 금액 단위라 수식어가 아니다.
+  private static let labelPrefix =
+    "(?:[\\p{L}\\p{N}]|(?:^|[^\\p{L}\\p{N}])(?:다음|최근|예정|이전|지난|원|次回|前回)\(whitespace)*)$"
+
+  /// `pattern` 라벨이 독립된 라벨로 선 자리마다 라벨 뒤 글자.
+  private static func standaloneLabels(_ pattern: String, _ raw: String) -> [String] {
+    guard let label = try? NSRegularExpression(pattern: pattern) else { return [] }
+    let text = raw as NSString
+    return label.matches(in: raw, range: NSRange(location: 0, length: text.length)).compactMap { found in
+      contains(labelPrefix, text.substring(to: found.range.location))
+        ? nil : text.substring(from: found.range.upperBound)
+    }
+  }
+
+  /// 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`- 배송예정일`, `-- 伝票番号`, `の変更期限`)가 끼면
+  /// 라벨의 값이 아니다.
+  private static let labelGap = "(?:\(whitespace)|[:：(（/／])*(?:DATE(?:\(whitespace)|[:：.])*)?"
+  private static let labelOnly = "^\(labelGap)$"
+
+  /// 지출 날짜: 독립된 결제일 라벨 바로 뒤의 날짜, 라벨 줄에 날짜가 없으면 그 줄과 같은 행 오른쪽 상자의 날짜(가까운 순), 결제일 값이 없으면
+  /// 위에서부터 첫 날짜(ADR-0013). 라벨 줄의 다른 자리 날짜(`결제일 - 배송예정일 2026/11/20`)는 결제일 값이 아니다. 이 모두에서 날짜를
+  /// 찾지 못했을 때만 라벨 바로 뒤의 두 자리 연도를 읽는다(`shortYearDate`).
   private static func date(_ rows: ProposalRows) -> String? {
-    let label = try? NSRegularExpression(pattern: paymentDateLabel)
     var labels: [OCRLine] = []
     for line in rows.lines {
-      let text = line.text as NSString
-      guard let found = label?.firstMatch(in: line.text, range: NSRange(location: 0, length: text.length))
-      else { continue }
+      let rests = standaloneLabels(paymentDateLabel, line.text)
+      if rests.isEmpty { continue }
+      let afterLabel = "^\(labelGap)\(datePattern)"
+      let found = rests.lazy.compactMap { dateParts(afterLabel, joinDigits($0)).first }.first
+      if let found, let date = calendarDate(found.0, found.1, found.2) { return date }
+      if isoDate(line.text) != nil { continue }
       labels.append(line)
-      let afterLabel = text.substring(from: found.range.upperBound)
-      if let date = isoDate(afterLabel) ?? isoDate(line.text) { return date }
       let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
       if let date = row.lazy.compactMap({ isoDate($0.text) }).first { return date }
     }
@@ -669,30 +693,26 @@ enum ProposalBuilder {
       ?? shortYearDate(rows)
   }
 
-  /// 카드 전표의 `ご利用日`(앞에 글자가 붙은 `次回ご利用日`은 아니다)과 결제일 라벨.
-  private static let slipDateLabel = "(?<!\\p{L})ご利用日|\(paymentDateLabel)"
-
-  /// 라벨과 값 사이: 공백·콜론·여는 괄호·`/`와 영문 병기 `DATE`. 다른 낱말·번호(`-- 伝票番号`, `の変更期限`)가 끼면 라벨의 값이 아니다.
-  private static let labelGap = "(?:\(whitespace)|[:：(（/／])*(?:DATE(?:\(whitespace)|[:：.])*)?"
-
-  /// 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자가 이어지면(`26/11/1507`) 날짜가 아니다. 시각은 `joinDigits`가 띄어 둔다.
+  /// 맨 앞의 두 자리 연도 날짜. 일 뒤에 숫자나 `-숫자`(`26/11/1507`, `26/11/15-0713`)가 이어지면 날짜가 아니다. 시각은
+  /// `joinDigits`가 띄어 둔다.
   private static let shortYear =
-    "^\(labelGap)([0-9]{2})\(whitespace)*[-/.年년]\(whitespace)*([0-9]{1,2})\(whitespace)*[-/.月월]\(whitespace)*([0-9]{1,2})(?![0-9])"
+    "^\(labelGap)([0-9]{2})\(whitespace)*[-/.年년]\(whitespace)*([0-9]{1,2})\(whitespace)*[-/.月월]\(whitespace)*([0-9]{1,2})"
+    + "(?![0-9])(?!\(whitespace)*[-‐–−][0-9])"
 
-  /// 두 자리 연도(20YY)는 `ご利用日`·결제일 라벨 바로 뒤에서만 읽는다. 라벨 줄에 라벨만 있으면 같은 행 오른쪽 상자(가까운 순), 그다음 라벨
-  /// 상자와 세로로 겹치는 오른쪽 상자(값이 반 줄 낮게 찍힌 카드 전표)의 맨 앞 날짜를 읽는다.
+  /// 두 자리 연도(20YY)는 독립된 `ご利用日`·결제일 라벨 바로 뒤에서만 읽는다. 라벨 줄에 라벨만 있으면 같은 행 오른쪽 상자(가까운 순),
+  /// 그다음 라벨 상자와 세로로 겹치는 오른쪽 상자(값이 반 줄 낮게 찍힌 카드 전표)를 보되, 따로 읽힌 `DATE` 같은 상자만 건너뛰고 처음 만난
+  /// 다른 상자에서 멈춘다(`伝票番号` 상자 너머의 번호는 이 라벨의 값이 아니다).
   private static func shortYearDate(_ rows: ProposalRows) -> String? {
-    guard let label = try? NSRegularExpression(pattern: slipDateLabel) else { return nil }
     for line in rows.lines {
-      let text = line.text as NSString
-      for found in label.matches(in: line.text, range: NSRange(location: 0, length: text.length)) {
-        let rest = text.substring(from: found.range.upperBound)
+      for rest in standaloneLabels(slipDateLabel, line.text) {
         if let date = shortYearDate(rest) { return date }
-        guard rest.range(of: "^\(labelGap)$", options: .regularExpression) != nil else { continue }
+        guard contains(labelOnly, rest) else { continue }
         let row = rows.observedRight(of: line).sorted { $0.x < $1.x }
         let ids = Set(row.map(\.id))
         let beside = row + rows.staggeredRight(of: line).filter { !ids.contains($0.id) }
-        if let date = beside.lazy.compactMap({ shortYearDate($0.text) }).first { return date }
+        if let next = beside.first(where: { !contains(labelOnly, $0.text) }), let date = shortYearDate(next.text) {
+          return date
+        }
       }
     }
     return nil
@@ -703,8 +723,9 @@ enum ProposalBuilder {
     return calendarDate(2000 + parts.0, parts.1, parts.2)
   }
 
-  /// 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다. 시각(`2:55`, `20時`) 앞 공백은 날짜와 시각의 경계라 남긴다.
-  private static let digitGap = "(?<=[0-9])\(whitespace)+(?=[0-9])(?![0-9]{1,2}[:：時])"
+  /// 실제 OCR 잡음(ML Kit에서 관찰): "2026-1 1-07" → 숫자 사이 공백을 붙인다. 시각(`2:55`, `2 :55`, `20時`, `2시55분`) 앞 공백은
+  /// 날짜와 시각의 경계라 남긴다.
+  private static let digitGap = "(?<=[0-9])\(whitespace)+(?=[0-9])(?![0-9]{1,2}\(whitespace)*[:：時시])"
 
   private static func joinDigits(_ text: String) -> String {
     text.replacingOccurrences(of: digitGap, with: "", options: .regularExpression)

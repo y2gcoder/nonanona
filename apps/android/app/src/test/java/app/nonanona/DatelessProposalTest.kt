@@ -202,13 +202,13 @@ class DatelessProposalTest {
         }
 
     /**
-     * 위가 잘린 날짜 없는 캡처의 예약·확인 코드(`예약번호 | KXJQZB`, `예약 코드 | AB12CD`): 코드 상자를 가림 후보로 골라 사진에서 가리고,
-     * 날짜만 넣고 확인해도 코드가 가게명으로 나가지 않는다(#142).
+     * 위가 잘린 날짜 없는 캡처의 예약·확인 코드(`예약번호 | KXJQZB`, `예약 코드 | AB12CD`, 반각 가타카나 `予約ｺｰﾄﾞ： | KXJQZB`): 코드 상자를
+     * 가림 후보로 골라 사진에서 가리고, 날짜만 넣고 확인해도 코드가 가게명으로 나가지 않는다(#142).
      */
     @Test
     fun bookingCodeNeverLeavesAsMerchant() =
         runBlocking {
-            for ((label, code) in listOf("예약번호" to "KXJQZB", "예약 코드" to "AB12CD")) {
+            for ((label, code) in listOf("예약번호" to "KXJQZB", "예약 코드" to "AB12CD", "予約ｺｰﾄﾞ：" to "KXJQZB")) {
                 val ocr =
                     fixed(
                         line(0, label, 30.0, 30.0, 130.0),

@@ -6,9 +6,12 @@ enum ResidualMaskCheck {
   static func hasResidue(original: OCRResult, reread: OCRResult, lineIDs: Set<Int>, polygons: [[CGPoint]]) -> Bool {
     // 덧그린 예약번호 값(`BookingValues`)도 다시 읽히면 안내한다(Android와 같다).
     let checked = lineIDs.union(BookingValues.ids(original))
+    // 글자만인 예약·확인 코드(`BookingCodes`)는 번호 판정이 값으로 보지 않으므로 코드 글자를 값으로 더한다(Android와 같다, #142).
+    let codes = BookingCodes.find(original).values
     let originalIdentifiers = original.lines.filter { checked.contains($0.id) }.map { line in
       let text = SensitiveText(line.text)
       var values = text.identifierValues
+      if let code = codes[line.id] { values.append(SensitiveText.canonical(code)) }
       if values.isEmpty, !text.hasLabel, text.isFragment(minDigits: 1) {
         let linked = SensitiveText.canonical(line.text)
         if linked.count >= 4 { values.append(linked) }

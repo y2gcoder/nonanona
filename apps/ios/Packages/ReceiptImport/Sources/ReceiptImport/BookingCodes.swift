@@ -10,23 +10,25 @@ enum BookingCodes {
   static let code = "[A-Z0-9]{5,8}|[A-Z0-9]{2,3}(?: [A-Z0-9]{2,3}){1,3}"
   static let status = ["Confirmed", "예약 확정", "확정", "予約 確定", "確定"]
   static let stopwords: Set<String> = [
-    "ABOVE", "BELOW", "CANCEL", "CHANGE", "CHECK", "DETAIL", "DETAILS", "ISSUED", "NUMBER", "PENDING", "STATUS",
+    "ABOVE", "ACTIVE", "BELOW", "CANCEL", "CHANGE", "CHECK", "DETAIL", "DETAILS", "EXPIRED", "ISSUED", "NUMBER",
+    "OFFLINE", "ONLINE", "PENDING", "STATUS", "UNPAID",
   ]
 
-  /// 코드가 든 상자(라벨과 한 상자인 것 포함)와, 코드를 따로 읽은 상자의 짝 라벨 상자.
+  /// 코드가 든 상자(라벨과 한 상자인 것 포함)와 그 코드 글자, 코드를 따로 읽은 상자의 짝 라벨 상자.
   struct Found {
-    let codes: Set<Int>
+    let values: [Int: String]
     let labels: Set<Int>
+    var codes: Set<Int> { Set(values.keys) }
   }
 
   static func find(_ ocr: OCRResult) -> Found {
     let boxes = ocr.lines.map { BookingValues.Box($0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight)) }
-    var codes: Set<Int> = []
+    var values: [Int: String] = [:]
     var labels: Set<Int> = []
     for label in boxes {
-      let text = SensitiveText.normalize(label.line.text)
+      let text = normalize(label.line.text)
       if let value = group(inBox, text), isCode(value) {
-        codes.insert(label.line.id)
+        values[label.line.id] = value
         continue
       }
       guard matches(labelOnly, text) else { continue }
@@ -40,13 +42,19 @@ enum BookingCodes {
         return abs(mid(near.v) - mid(place.v)) <= max(height, otherHeight) * 0.5
           && near.u.lowerBound >= place.u.upperBound - height * 0.5
       }.min { $0.extent(axis).u.lowerBound < $1.extent(axis).u.lowerBound }
-      guard let next, let value = group(codeOnly, SensitiveText.normalize(next.line.text)), isCode(value) else {
+      guard let next, let value = group(codeOnly, normalize(next.line.text)), isCode(value) else {
         continue
       }
-      codes.insert(next.line.id)
+      values[next.line.id] = value
       labels.insert(label.line.id)
     }
-    return Found(codes: codes, labels: labels.subtracting(codes))
+    return Found(values: values, labels: labels.subtracting(values.keys))
+  }
+
+  /// Android `SensitiveText.normalized`와 같다: NFKC, 가타카나 사이의 `一`·`-`류는 장음 `ー`.
+  private static func normalize(_ text: String) -> String {
+    SensitiveText.normalize(text).replacingOccurrences(
+      of: "(?<=[\\u30A0-\\u30FF])[一\\-‐‑‒–—―−－](?=[\\u30A0-\\u30FF])", with: "ー", options: .regularExpression)
   }
 
   private static func words(_ phrases: [String]) -> String {

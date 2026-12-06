@@ -25,7 +25,24 @@ internal object BookingCodes {
     const val CODE = "[A-Z0-9]{5,8}|[A-Z0-9]{2,3}(?: [A-Z0-9]{2,3}){1,3}"
     val STATUS = listOf("Confirmed", "예약 확정", "확정", "予約 確定", "確定")
     val STOPWORDS =
-        setOf("ABOVE", "BELOW", "CANCEL", "CHANGE", "CHECK", "DETAIL", "DETAILS", "ISSUED", "NUMBER", "PENDING", "STATUS")
+        setOf(
+            "ABOVE",
+            "ACTIVE",
+            "BELOW",
+            "CANCEL",
+            "CHANGE",
+            "CHECK",
+            "DETAIL",
+            "DETAILS",
+            "EXPIRED",
+            "ISSUED",
+            "NUMBER",
+            "OFFLINE",
+            "ONLINE",
+            "PENDING",
+            "STATUS",
+            "UNPAID",
+        )
 
     /** 코드가 든 상자(라벨과 한 상자인 것 포함)와, 코드를 따로 읽은 상자의 짝 라벨 상자. */
     data class Found(

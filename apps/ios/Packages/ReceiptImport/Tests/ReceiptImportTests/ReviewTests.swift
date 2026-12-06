@@ -373,9 +373,9 @@ struct DatelessProposalTests {
     #expect(outbound == AllowedReceiptFields(date: "2026-12-02", amountMinor: 26_510, currency: "KRW", merchant: nil))
   }
 
-  /// 위가 잘린 날짜 없는 캡처의 예약·확인 코드(`예약번호 | KXJQZB`, `예약 코드 | AB12CD`): 코드 상자를 가림 후보로 골라 사진에서
-  /// 가리고, 날짜만 넣고 확인해도 코드가 가게명으로 나가지 않는다(#142).
-  @Test(arguments: zip(["예약번호", "예약 코드"], ["KXJQZB", "AB12CD"]))
+  /// 위가 잘린 날짜 없는 캡처의 예약·확인 코드(`예약번호 | KXJQZB`, `예약 코드 | AB12CD`, 반각 가타카나 `予約ｺｰﾄﾞ： | KXJQZB`): 코드
+  /// 상자를 가림 후보로 골라 사진에서 가리고, 날짜만 넣고 확인해도 코드가 가게명으로 나가지 않는다(#142).
+  @Test(arguments: zip(["예약번호", "예약 코드", "予約ｺｰﾄﾞ："], ["KXJQZB", "AB12CD", "KXJQZB"]))
   func bookingCodeNeverLeavesAsMerchant(label: String, code: String) async throws {
     let recognizer = FixedLinesRecognizer(lines: [
       Self.line(0, label, x: 30, y: 30, width: 130), Self.line(1, code, x: 240, y: 30, width: 120),

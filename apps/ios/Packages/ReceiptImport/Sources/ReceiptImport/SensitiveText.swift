@@ -272,8 +272,10 @@ struct SensitiveText {
       && Self.fragments.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
   }
 
+  /// NFKC(Android `Normalizer.Form.NFKC`와 같다). Foundation의 호환 매핑은 반각 탁점(`ﾄﾞ`)을 `ト`와 결합 탁점으로 남겨 `ド` 라벨과
+  /// 맞지 않으므로 정준 합성을 한 번 더 한다(#142).
   static func normalize(_ text: String) -> String {
-    text.precomposedStringWithCompatibilityMapping
+    text.precomposedStringWithCompatibilityMapping.precomposedStringWithCanonicalMapping
   }
 
   static func canonical(_ text: String) -> String {
@@ -286,7 +288,7 @@ struct SensitiveText {
   }
 
   static func originalRange(_ range: NSRange, in original: String) -> Range<String.Index>? {
-    if normalize(original) == original { return Range(range, in: original) }
+    if normalize(original).utf16.elementsEqual(original.utf16) { return Range(range, in: original) }
     var offset = 0
     var start: String.Index?
     var index = original.startIndex

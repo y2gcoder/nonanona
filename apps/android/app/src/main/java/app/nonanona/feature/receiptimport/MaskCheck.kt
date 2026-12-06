@@ -900,6 +900,8 @@ internal object MaskSelector {
         }
         if (skipped.any { it !in chosen }) unpaired = true
         if (loose.any { it !in chosen }) unpaired = true
+        // 예약·확인 코드 상자(#142)는 안내를 바꾸지 않고 가림만 더한다(iOS와 같다).
+        chosen += BookingCodes.find(ocr.lines, ocr.pixelWidth, ocr.pixelHeight).codes
         val ids = ocr.lines.map { it.id }.filter { it in chosen }
         // 낱말 상자로 번호 부분을 나눈 줄([OcrLine.numberBox])은 그 부분만 덮으므로 섞인 줄 안내가 없다.
         val mixed = ocr.lines.any { it.id in chosen && it.numberBox == null && SensitiveText.isMixed(it.text) }

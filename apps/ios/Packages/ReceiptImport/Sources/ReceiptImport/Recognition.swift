@@ -460,7 +460,8 @@ enum ProposalBuilder {
   /// 건너뛴다. 라벨 뒤 수에 지점 표기가 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는
   /// 남는다. 완전한 전화 라벨과 전화번호로 끝나는 줄(`架空商店 TEL 03-1234-5678`, `架空商店電話0312345678`)과 같은 행 가림 상자에 이어진
   /// 카드 앞자리 상자(`架空商店 12345678 | ****-****`)는 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다.
-  /// 그렇게 고른 줄이 가림 후보면 번호 구간을 뺀 나머지에 이름이 있을 때만 가게명이다(`named`, #141).
+  /// 그렇게 고른 줄이 가림 후보면 번호 구간을 뺀 나머지에 이름이 있을 때만 가게명이다(`named`, #141). 예약·확인 코드(`BookingCodes`,
+  /// #142)의 짝 라벨 상자는 건너뛰고, 코드 상자에 닿으면 가게명을 비운다.
   private static func merchant(_ rows: ProposalRows, masked: Set<Int>) -> String? {
     var skipped = false
     for line in rows.lines {
@@ -475,10 +476,13 @@ enum ProposalBuilder {
         let rest = (text as NSString).substring(to: card.location).trimmingCharacters(in: .whitespaces)
         if rest.contains(where: \.isLetter), !sensitiveLine(rest) { return rest }
       }
-      if card != nil || sensitiveLine(text) || rows.booked.contains(line.id) {
+      if card != nil || sensitiveLine(text) || rows.booked.contains(line.id)
+        || rows.bookingCodes.labels.contains(line.id)
+      {
         skipped = true
         continue
       }
+      if rows.bookingCodes.codes.contains(line.id) { return nil }
       if skipped, hasDate(text),
         text.replacingOccurrences(of: datePattern, with: "", options: .regularExpression)
           .replacingOccurrences(of: dateNoise, with: "", options: .regularExpression).isEmpty
@@ -1329,6 +1333,8 @@ enum ProposalBuilder {
     private lazy var geometry = ItemRowGeometry.boxes(ocr)
     /// 예약번호 라벨 아래 값 상자(`BookingValues.ids`). 합계와 가게명으로 쓰지 않는다.
     lazy var booked = BookingValues.ids(ocr)
+    /// 예약·확인 코드 상자와 그 짝 라벨 상자(`BookingCodes`, #142). 가게명으로 쓰지 않는다.
+    lazy var bookingCodes = BookingCodes.find(ocr)
 
     init(ocr: OCRResult) { self.ocr = ocr }
 

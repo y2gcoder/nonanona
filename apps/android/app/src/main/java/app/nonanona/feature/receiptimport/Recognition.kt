@@ -178,7 +178,7 @@ object ProposalBuilder {
      * 지점 표기가 이어지는 상호(`カード館 2号店`, `架空 MEMBER 2号店`)와 가게 정보 번호가 붙은 `架空商店 レジ番号 02`는 남는다. 완전한 전화 라벨과 전화번호로
      * 끝나는 줄(`架空商店 TEL 03-1234-5678`, `架空商店電話0312345678`)과 같은 행 가림 상자에 이어진 카드 앞자리 상자(`架空商店 12345678 | ****-****`)는
      * 앞의 상호만 쓴다. 민감 줄을 건너뛴 뒤 첫 줄이 날짜뿐이면 가게명을 비운다. 그렇게 고른 줄이 가림 후보면 번호 구간을 뺀 나머지에 이름이
-     * 있을 때만 가게명이다([named], #141).
+     * 있을 때만 가게명이다([named], #141). 예약·확인 코드([BookingCodes], #142)의 짝 라벨 상자는 건너뛰고, 코드 상자에 닿으면 가게명을 비운다.
      */
     private fun merchant(
         rows: ProposalRows,
@@ -199,10 +199,11 @@ object ProposalBuilder {
                 val rest = text.substring(0, card.first).trim()
                 if (rest.any { it.isLetter() } && !sensitiveLine(rest)) return rest
             }
-            if (card != null || sensitiveLine(text) || line.id in rows.booked) {
+            if (card != null || sensitiveLine(text) || line.id in rows.booked || line.id in rows.bookingCodes.labels) {
                 skipped = true
                 continue
             }
+            if (line.id in rows.bookingCodes.codes) return null
             if (skipped && hasDate(text) && datePattern.replace(text, "").replace(dateNoise, "").isEmpty()) return null
             if (line.id in masked && !named(text)) return null
             return text
@@ -1192,6 +1193,9 @@ object ProposalBuilder {
 
         /** 예약번호 라벨 아래 값 상자([BookingValues.ids]). 합계와 가게명으로 쓰지 않는다. */
         val booked by lazy { BookingValues.ids(ocr.lines, ocr.pixelWidth, ocr.pixelHeight) }
+
+        /** 예약·확인 코드 상자와 그 짝 라벨 상자([BookingCodes], #142). 가게명으로 쓰지 않는다. */
+        val bookingCodes by lazy { BookingCodes.find(ocr.lines, ocr.pixelWidth, ocr.pixelHeight) }
 
         /** 좌표상 같은 행에서 [value] 바로 오른쪽 상자. */
         fun next(

@@ -23,11 +23,14 @@ struct SensitiveLines {
 
   /// 기존 라벨만으로 고른 가림과 안내를 그대로 두고, 새 라벨(#88)을 더해 고른 가림과 안내를 합친다. 새 라벨은 기존 라벨끼리의
   /// 값 소속과 안내를 바꾸지 않고 가림과 안내를 더하기만 한다. 기존 선택이 줄 전체를 가린 줄은 합친 뒤에도 줄 전체다.
+  /// 예약·확인 코드 상자(`BookingCodes`, #142)는 줄 전체를 더한다.
   init(_ ocr: OCRResult) {
     existing = Self.select(ocr, addedLabels: false)
     let extended = Self.select(ocr, addedLabels: true)
-    ids = existing.ids.union(extended.ids)
+    let codes = BookingCodes.find(ocr).codes
+    ids = existing.ids.union(extended.ids).union(codes)
     masks = existing.masks.merging(extended.masks) { $0.union($1) }
+      .merging(codes.map { ($0, LineMask.line) }) { $0.union($1) }
     unmatchedLabel = existing.unmatchedLabel || extended.unmatchedLabel
     tilt = existing.tilt
     isTilted = existing.isTilted

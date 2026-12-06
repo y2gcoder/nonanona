@@ -156,7 +156,7 @@ enum BookingValues {
       && !prefixes.contains { value.hasPrefix($0) }
   }
 
-  private struct Box {
+  struct Box {
     let line: OCRLine
     let quad: [CGPoint]
 

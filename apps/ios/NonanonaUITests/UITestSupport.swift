@@ -67,13 +67,28 @@ extension XCTestCase {
   /// `list`가 내용을 보이는 영역(창 좌표): 그 목록의 프레임 안에서 상단 막대 아래부터 고정 하단 막대 위까지. 막대는 대상
   /// `element`와 가로로 겹치는 것만 따진다(요소를 모르면 목록과 겹치는 것). 넓은 창에서는 상세 목록이 창 폭 전체이고 목록 열이
   /// 그 위에 떠 있어, 목록 열의 막대("사진 고르기")는 상세 열의 요소를 가리지 않는다. `list`가 없으면 창 전체를 목록으로 본다.
+  /// 요소를 모를 때(목록이 그 행을 아직 만들기 전) 막대는 그 막대를 가로로 품은 가장 좁은 목록(막대의 열)이 `list`를 품을 때만
+  /// 센다. 창 폭 전체인 상세 목록에 목록 열의 막대를 세면 넘길 영역이 상단 막대와 그 막대 사이로 줄어든다(가장 큰 글자·가로 넓은
+  /// 창에서 36pt라 한 번에 21pt씩만 넘겨 금액 칸에 닿지 못했다, #140).
   func visibleArea(of list: XCUIElement? = nil, for element: XCUIElement? = nil) -> CGRect {
     let window = nonanona.windows.firstMatch.frame
     let area = (list.flatMap { $0.exists ? $0.frame : nil } ?? window).intersection(window)
-    let column = element.flatMap { $0.exists ? $0.frame : nil } ?? area
+    let target = element.flatMap { $0.exists ? $0.frame : nil }
+    let column = target ?? area
     func overlaps(_ frame: CGRect) -> Bool { frame.minX < column.maxX && frame.maxX > column.minX }
+    func within(_ inner: CGRect, _ outer: CGRect) -> Bool {
+      outer.minX <= inner.minX + 0.5 && inner.maxX <= outer.maxX + 0.5
+    }
+    func covers(_ bar: CGRect) -> Bool {
+      guard overlaps(bar) else { return false }
+      let lists = nonanona.collectionViews.allElementsBoundByIndex.map(\.frame)
+      guard target == nil, let owner = lists.filter({ within(bar, $0) }).min(by: { $0.width < $1.width }) else {
+        return true
+      }
+      return within(area, owner)
+    }
     let navBottom = nonanona.navigationBars.allElementsBoundByIndex.map(\.frame).filter(overlaps).map(\.maxY).max()
-    let barTop = pinnedBottomBars().map(\.frame).filter(overlaps).map(\.minY).min()
+    let barTop = pinnedBottomBars().map(\.frame).filter(covers).map(\.minY).min()
     let top = max(area.minY, navBottom ?? area.minY)
     let bottom = min(area.maxY, barTop ?? area.maxY)
     return CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))

@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigInteger
 import java.text.Normalizer
+import kotlin.math.abs
 
 // 영수증 품목 후보와 품목별 나누기 계획(기기 안). OCR 줄 글자·품목 이름을 담으므로 여기 타입은 기기 밖으로 나가지 않는다.
 // 규칙은 iOS `ReceiptItems.swift`와 같고, 공통 예제(apps/fixtures/items/examples.json)로 두 앱이 같은 답을 내는지 본다.
@@ -86,7 +87,7 @@ data class ItemCandidate(
     /** 안정 ID: 그 행의 가장 작은 OCR 줄 ID(`ocr-3`). 같은 제안에서 언제나 같다. */
     val id: String,
     val sourceLineIds: List<Int>,
-    /** 행 글자 그대로(여러 OCR 상자면 왼쪽부터 공백으로 잇는다). */
+    /** OCR 글자 그대로(행은 위에서 아래로, 같은 행에서는 왼쪽부터 공백으로 잇는다). */
     val originalText: String,
     /** 금액 앞의 이름 부분(번역 입력). */
     val originalName: String,
@@ -119,17 +120,51 @@ object ItemExtractor {
     private val price = Regex("^(.*?)[\\s:：]*(-|▲|△)?\\s*(¥)?\\s*([0-9][0-9,.]*)\\s*(円)?\\s*(?:※|\\*|軽|外|内)?\\s*[)）]?\$")
     private val quantity = Regex("[0-9]+\\s*(?:個|点|本|杯|枚|皿|人前|コ)|[x×X]\\s*[0-9]+|@\\s*[0-9]+", RegexOption.IGNORE_CASE)
     private val number = Regex("[0-9][0-9,.]*")
-    private val priceBox = Regex("^[¥]?\\s*[0-9][0-9,.]*\\s*円?\$")
+    private val priceBox = Regex("^[¥]?\\s*[0-9][0-9,.]*\\s*円?\\s*軽?\$")
+    private val reducedTaxPrice = Regex("[\\s:][0-9][0-9,.]*軽\\s*\\)?\$")
+    private val unitQuantity = Regex("^@\\s*¥?\\s*([0-9][0-9,.]*)\\s*円?\\s*[x×X]\\s*([0-9]+)\$")
+    private val janCode = Regex("^(?:JAN\\s*:?\\s*)?(?:[0-9]{8}|[0-9]{13})\$", RegexOption.IGNORE_CASE)
+    private val leadingStars = Regex("^[*★\\s]+")
+    private val leadingQuantity =
+        Regex("""^(?:×\s*[0-9]+|[xX]\s+[0-9]+|[0-9]+\s*(?:[x×X]|(?:個|点|本|杯|枚|皿|人前|コ)(?!\s+(?:入|組|セット|パック))))\s+""")
     private val letter = Regex("\\p{L}")
 
     private val priceSuffixBox = Regex("^(?:[※*軽外内]\\s*\\)?|\\))$")
 
     private class Row(
-        val lineIds: List<Int>,
-        val text: String,
+        val boxes: List<ItemRowGeometry.Box>,
+        val amountBox: ItemRowGeometry.Box?,
         val separatePriceBox: Boolean,
         val uncertainLink: Boolean,
-    )
+    ) {
+        val lineIds = boxes.map { it.line.id }.sorted()
+        val text = boxes.joinToString(" ") { it.line.text.trim() }
+        val normalized = normalize(text)
+        val isJanCode = janCode.matches(normalized)
+        val excluded = isJanCode || sensitive.containsMatchIn(normalized) || ProposalBuilder.hasDate(normalized)
+        val kind =
+            when {
+                excluded -> null
+                discount.containsMatchIn(normalized) -> SummaryKind.Discount
+                subtotal.containsMatchIn(normalized) -> SummaryKind.Subtotal
+                total.containsMatchIn(normalized) -> SummaryKind.Total
+                tax.containsMatchIn(normalized) -> SummaryKind.Tax
+                payment.containsMatchIn(normalized) -> SummaryKind.Payment
+                else -> null
+            }
+        val endsItems = kind == SummaryKind.Subtotal || kind == SummaryKind.Total
+        val priceGroups = price.matchEntire(normalized)?.groupValues
+        val hasMarkedPrice =
+            priceGroups?.let {
+                it[3].isNotEmpty() || it[5].isNotEmpty() || separatePriceBox ||
+                    (reducedTaxPrice.containsMatchIn(normalized) && letter.containsMatchIn(it[1]))
+            } == true
+        val hasUnreadablePrice = priceGroups == null && (normalized.endsWith("円") || normalized.contains("¥"))
+        val unpricedName =
+            !excluded && kind == null && !hasMarkedPrice && !hasUnreadablePrice && letter.containsMatchIn(normalized) &&
+                !priceSuffixBox.matches(normalized)
+        val rightEdge = boxes.maxOf { it.line.x + it.line.width }
+    }
 
     private fun rows(ocr: OcrResult): List<Row> {
         val (boxes, correction) = ItemRowGeometry.boxes(ocr)
@@ -146,13 +181,12 @@ object ItemExtractor {
         }
         return groups.map { group ->
             val ordered = group.sortedWith(compareBy({ it.line.x }, { it.line.id }))
-            val lines = ordered.map { it.line }
             val amountIndex = ordered.indexOfLast { !priceSuffixBox.matches(normalize(it.line.text)) }
             val amountText = ordered.getOrNull(amountIndex)?.let { normalize(it.line.text) }.orEmpty()
             val separate = amountIndex > 0 && priceBox.matches(amountText)
             Row(
-                lines.map { it.id }.sorted(),
-                lines.joinToString(" ") { it.text.trim() },
+                ordered,
+                ordered.getOrNull(amountIndex),
                 separate,
                 amountIndex > 0 && isAmountBox(amountText) &&
                     uncertainLink(ordered[amountIndex], ordered.subList(0, amountIndex), sorted, correction),
@@ -209,6 +243,64 @@ object ItemExtractor {
         }
     }
 
+    private data class StackedAmount(
+        val lastRow: Int,
+        val amount: Long,
+        val bare: Boolean,
+        val hasQuantity: Boolean,
+    )
+
+    private fun stackedAmount(
+        rows: List<Row>,
+        index: Int,
+        priceEdges: List<Double>,
+    ): StackedAmount? {
+        val name = rows[index]
+        if (!name.unpricedName) return null
+        var lastRow = index + 1
+        var previous = name.boxes.first()
+        val code = rows.getOrNull(lastRow)
+        if (code != null && code.isJanCode) {
+            val box = code.boxes.first()
+            if (abs(box.line.x - previous.line.x) > 0.04 || previous.distance(box) > 2) return null
+            previous = box
+            lastRow++
+        }
+        val detail = rows.getOrNull(lastRow) ?: return null
+        val groups = detail.priceGroups ?: return null
+        val amount = groupedNumber(groups[4]) ?: return null
+        if (groups[2].isNotEmpty() || detail.excluded) return null
+        val amountBox = detail.amountBox ?: return null
+        val distance = previous.distance(amountBox)
+        if (detail.boxes
+                .first()
+                .line.x < name.rightEdge || distance > 2
+        ) {
+            return null
+        }
+        val next = rows.getOrNull(lastRow + 1)
+        if (next != null && next.unpricedName && next.rightEdge <=
+            detail.boxes
+                .first()
+                .line.x &&
+            next.boxes.first().distance(amountBox) <= distance
+        ) {
+            return null
+        }
+
+        val bare = groups[3].isEmpty() && groups[5].isEmpty()
+        if (groups[1].isEmpty()) {
+            if (bare && priceEdges.none { abs(it - detail.rightEdge) <= 0.04 }) return null
+            return StackedAmount(lastRow, amount, bare, false)
+        }
+
+        val unitAndCount = unitQuantity.matchEntire(groups[1].trim()) ?: return null
+        val unit = groupedNumber(unitAndCount.groupValues[1]) ?: return null
+        val count = groupedNumber(unitAndCount.groupValues[2]) ?: return null
+        if (unit * count != amount) return null
+        return StackedAmount(lastRow, amount, bare, true)
+    }
+
     fun extract(
         ocr: OcrResult,
         receiptTotal: Long,
@@ -217,31 +309,34 @@ object ItemExtractor {
         // 후보마다 금액에 통화 기호(¥·円)가 하나도 붙지 않았는지.
         val bare = mutableListOf<Boolean>()
         val summary = mutableListOf<ItemSummaryLine>()
-        var afterSummary = false
-        for (row in rows(ocr)) {
-            val text = normalize(row.text)
-            val id = "ocr-${row.lineIds.firstOrNull() ?: 0}"
-            if (sensitive.containsMatchIn(text) || ProposalBuilder.hasDate(text)) continue
-            val kind =
-                when {
-                    discount.containsMatchIn(text) -> SummaryKind.Discount
-                    subtotal.containsMatchIn(text) -> SummaryKind.Subtotal
-                    total.containsMatchIn(text) -> SummaryKind.Total
-                    tax.containsMatchIn(text) -> SummaryKind.Tax
-                    payment.containsMatchIn(text) -> SummaryKind.Payment
-                    else -> null
+        val rows = rows(ocr)
+        val firstSummary = rows.indexOfFirst { it.endsItems }.takeIf { it >= 0 } ?: rows.size
+        val priceEdges =
+            rows.mapIndexedNotNull { index, row ->
+                val groups = row.priceGroups ?: return@mapIndexedNotNull null
+                row.rightEdge.takeIf {
+                    groupedNumber(groups[4]) != null &&
+                        (
+                            row.endsItems || (
+                                index < firstSummary && !row.excluded && row.kind == null &&
+                                    row.hasMarkedPrice && groups[2].isEmpty() && letter.containsMatchIn(groups[1])
+                            )
+                        )
                 }
+            }
+        var linkedThrough = -1
+        for ((index, row) in rows.withIndex()) {
+            if (index <= linkedThrough || row.excluded) continue
+            val text = row.normalized
+            val id = "ocr-${row.lineIds.firstOrNull() ?: 0}"
+            val kind = row.kind
             if (kind != null) {
                 summary += ItemSummaryLine(id, kind, row.lineIds, row.text, lastAmount(text))
-                if (kind == SummaryKind.Subtotal || kind == SummaryKind.Total) afterSummary = true
                 continue
             }
-            if (afterSummary) continue
-            val m = price.find(text)
-            if (m != null) {
-                val g = m.groupValues
-                val marked = g[3].isNotEmpty() || g[5].isNotEmpty() || row.separatePriceBox
-                if (!marked) continue
+            if (index >= firstSummary) continue
+            val g = row.priceGroups
+            if (g != null && row.hasMarkedPrice) {
                 val amount = groupedNumber(g[4])
                 if (g[2].isNotEmpty()) {
                     // 부호가 붙은 금액은 할인으로 보고 품목에 넣지 않는다.
@@ -250,7 +345,7 @@ object ItemExtractor {
                 }
                 candidates += candidate(id, row, trimName(g[1]), amount, receiptTotal)
                 bare += g[3].isEmpty() && g[5].isEmpty()
-            } else if (text.endsWith("円") || text.contains("¥")) {
+            } else if (row.hasUnreadablePrice) {
                 // 가격 표시는 있는데 숫자로 읽지 못한 행.
                 val name =
                     if (text.contains("¥")) {
@@ -260,6 +355,20 @@ object ItemExtractor {
                     }
                 candidates += candidate(id, row, name, null, receiptTotal)
                 bare += false
+            } else {
+                val stack = stackedAmount(rows, index, priceEdges) ?: continue
+                val linked = Row(rows.subList(index, stack.lastRow + 1).flatMap { it.boxes }, null, false, true)
+                candidates +=
+                    candidate(
+                        "ocr-${linked.lineIds.first()}",
+                        linked,
+                        trimName(text),
+                        stack.amount,
+                        receiptTotal,
+                        stack.hasQuantity,
+                    )
+                bare += stack.bare
+                linkedThrough = stack.lastRow
             }
         }
         val misread = misreadSuspects(candidates, bare, summary, receiptTotal)
@@ -337,14 +446,18 @@ object ItemExtractor {
     private fun candidate(
         id: String,
         row: Row,
-        name: String,
+        rawName: String,
         amount: Long?,
         receiptTotal: Long,
+        stackedQuantity: Boolean = false,
     ): ItemCandidate {
+        val withoutStars = leadingStars.replaceFirst(rawName, "")
+        val prefix = leadingQuantity.find(withoutStars)
+        val name = leadingStars.replaceFirst(withoutStars.drop(prefix?.value?.length ?: 0), "")
         val flags = mutableListOf<ItemFlag>()
         if (!letter.containsMatchIn(name)) flags += ItemFlag.NameMissing
         if (amount == null) flags += ItemFlag.AmountUnreadable
-        if (quantity.containsMatchIn(name)) flags += ItemFlag.Quantity
+        if (stackedQuantity || prefix != null || quantity.containsMatchIn(rawName)) flags += ItemFlag.Quantity
         if (amount != null && amount > receiptTotal) flags += ItemFlag.ExceedsTotal
         if (row.uncertainLink) flags += ItemFlag.AmountLinkUncertain
         return ItemCandidate(id, row.lineIds, row.text, name, amount, flags)

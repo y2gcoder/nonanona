@@ -43,7 +43,7 @@ public struct ItemCandidate: Codable, Equatable, Identifiable, Sendable {
   /// 안정 ID: 그 행의 가장 작은 OCR 줄 ID(`ocr-3`). 같은 제안에서 언제나 같다.
   public let id: String
   public let sourceLineIDs: [Int]
-  /// 행 글자 그대로(여러 OCR 상자면 왼쪽부터 공백으로 잇는다).
+  /// OCR 글자 그대로(행은 위에서 아래로, 같은 행에서는 왼쪽부터 공백으로 잇는다).
   public let originalText: String
   /// 금액 앞의 이름 부분(번역 입력). 없으면 빈 글자.
   public let originalName: String
@@ -72,16 +72,74 @@ public enum ItemExtractor {
   static let price = #"^(.*?)[\s:：]*(-|▲|△)?\s*(¥)?\s*([0-9][0-9,.]*)\s*(円)?\s*(?:※|\*|軽|外|内)?\s*[)）]?$"#
   static let quantity = #"[0-9]+\s*(?:個|点|本|杯|枚|皿|人前|コ)|[x×X]\s*[0-9]+|@\s*[0-9]+"#
   static let number = #"[0-9][0-9,.]*"#
-  static let priceBox = #"^[¥]?\s*[0-9][0-9,.]*\s*円?$"#
+  static let priceBox = #"^[¥]?\s*[0-9][0-9,.]*\s*円?\s*軽?$"#
+  static let reducedTaxPrice = #"[\s:][0-9][0-9,.]*軽\s*\)?$"#
+  static let unitQuantity = #"^@\s*¥?\s*([0-9][0-9,.]*)\s*円?\s*[x×X]\s*([0-9]+)$"#
+  static let janCode = #"^(?:JAN\s*:?\s*)?(?:[0-9]{8}|[0-9]{13})$"#
+  static let leadingStars = #"^[*★\s]+"#
+  static let leadingQuantity =
+    #"^(?:×\s*[0-9]+|[xX]\s+[0-9]+|[0-9]+\s*(?:[x×X]|(?:個|点|本|杯|枚|皿|人前|コ)(?!\s+(?:入|組|セット|パック))))\s+"#
 
   static let priceSuffixBox = #"^(?:[※*軽外内]\s*\)?|\))$"#
 
   struct Row {
+    let boxes: [ItemRowGeometry.Box]
+    let amountBox: ItemRowGeometry.Box?
     let lineIDs: [Int]
     let text: String
-    /// 가격 열이 따로 읽혔다. 오른쪽 끝의 별도 세금 표시는 건너뛴다.
-    let separatePriceBox: Bool
+    let normalized: String
+    let priceGroups: [String]?
+    let isJanCode: Bool
+    let excluded: Bool
+    let kind: SummaryKind?
+    var endsItems: Bool { kind == .subtotal || kind == .total }
+    let hasMarkedPrice: Bool
+    let hasUnreadablePrice: Bool
+    let unpricedName: Bool
     let uncertainLink: Bool
+    let rightEdge: Double
+
+    init(
+      boxes: [ItemRowGeometry.Box], amountBox: ItemRowGeometry.Box?, separatePriceBox: Bool, uncertainLink: Bool
+    ) {
+      self.boxes = boxes
+      self.amountBox = amountBox
+      self.uncertainLink = uncertainLink
+      lineIDs = boxes.map(\.line.id).sorted()
+      text = boxes.map { $0.line.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+      normalized = normalize(text)
+      isJanCode = matches(janCode, normalized)
+      excluded = isJanCode || matches(sensitive, normalized) || ProposalBuilder.hasDate(normalized)
+      kind =
+        if excluded {
+          nil
+        } else if matches(discount, normalized) {
+          .discount
+        } else if matches(subtotal, normalized) {
+          .subtotal
+        } else if matches(total, normalized) {
+          .total
+        } else if matches(tax, normalized) {
+          .tax
+        } else if matches(payment, normalized) {
+          .payment
+        } else {
+          nil
+        }
+      priceGroups = captures(price, normalized)
+      if let groups = priceGroups {
+        hasMarkedPrice =
+          !groups[3].isEmpty || !groups[5].isEmpty || separatePriceBox
+          || (matches(reducedTaxPrice, normalized) && matches(#"\p{L}"#, groups[1]))
+      } else {
+        hasMarkedPrice = false
+      }
+      hasUnreadablePrice = priceGroups == nil && (normalized.hasSuffix("円") || normalized.contains("¥"))
+      unpricedName =
+        !excluded && kind == nil && !hasMarkedPrice && !hasUnreadablePrice
+        && matches(#"\p{L}"#, normalized) && !matches(priceSuffixBox, normalized)
+      rightEdge = boxes.map { $0.line.x + $0.line.width }.max() ?? 0
+    }
   }
 
   static func rows(_ ocr: OCRResult) -> [Row] {
@@ -100,7 +158,6 @@ public enum ItemExtractor {
     }
     return groups.map { group in
       let ordered = group.sorted { ($0.line.x, $0.line.id) < ($1.line.x, $1.line.id) }
-      let lines = ordered.map(\.line)
       let amountIndex = ordered.lastIndex { !matches(priceSuffixBox, normalize($0.line.text)) }
       let amountText = amountIndex.map { normalize(ordered[$0].line.text) } ?? ""
       let separate = (amountIndex ?? 0) > 0 && matches(priceBox, amountText)
@@ -112,8 +169,7 @@ public enum ItemExtractor {
           false
         }
       return Row(
-        lineIDs: lines.map(\.id).sorted(),
-        text: lines.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " "),
+        boxes: ordered, amountBox: amountIndex.map { ordered[$0] },
         separatePriceBox: separate,
         uncertainLink: uncertain)
     }
@@ -163,41 +219,80 @@ public enum ItemExtractor {
     }
   }
 
+  private struct StackedAmount {
+    let lastRow: Int
+    let amount: Int
+    let bare: Bool
+    let hasQuantity: Bool
+  }
+
+  private static func stackedAmount(rows: [Row], index: Int, priceEdges: [Double]) -> StackedAmount? {
+    let name = rows[index]
+    guard name.unpricedName, var previous = name.boxes.first else { return nil }
+    var lastRow = index + 1
+    if lastRow < rows.count, rows[lastRow].isJanCode {
+      let code = rows[lastRow]
+      guard let box = code.boxes.first, abs(box.line.x - previous.line.x) <= 0.04, previous.distance(to: box) <= 2
+      else { return nil }
+      previous = box
+      lastRow += 1
+    }
+    guard lastRow < rows.count else { return nil }
+    let detail = rows[lastRow]
+    guard let groups = detail.priceGroups, let amount = groupedNumber(groups[4]), groups[2].isEmpty,
+      !detail.excluded, let amountBox = detail.amountBox,
+      let first = detail.boxes.first, first.line.x >= name.rightEdge
+    else { return nil }
+    let distance = previous.distance(to: amountBox)
+    guard distance <= 2 else { return nil }
+    if lastRow + 1 < rows.count {
+      let next = rows[lastRow + 1]
+      if next.unpricedName, next.rightEdge <= first.line.x,
+        let nextBox = next.boxes.first, nextBox.distance(to: amountBox) <= distance
+      {
+        return nil
+      }
+    }
+
+    let bare = groups[3].isEmpty && groups[5].isEmpty
+    if groups[1].isEmpty {
+      guard !bare || priceEdges.contains(where: { abs($0 - detail.rightEdge) <= 0.04 }) else { return nil }
+      return StackedAmount(lastRow: lastRow, amount: amount, bare: bare, hasQuantity: false)
+    }
+    guard let unitAndCount = captures(unitQuantity, groups[1].trimmingCharacters(in: .whitespaces)),
+      let unit = groupedNumber(unitAndCount[1]), let count = groupedNumber(unitAndCount[2]), unit * count == amount
+    else { return nil }
+    return StackedAmount(lastRow: lastRow, amount: amount, bare: bare, hasQuantity: true)
+  }
+
   public static func extract(_ ocr: OCRResult, receiptTotal: Int) -> ItemExtraction {
     var candidates: [ItemCandidate] = []
     // 후보마다 금액에 통화 기호(¥·円)가 하나도 붙지 않았는지.
     var bare: [Bool] = []
     var summary: [ItemSummaryLine] = []
-    var afterSummary = false
-    for row in rows(ocr) {
-      let text = normalize(row.text)
+    let rows = rows(ocr)
+    let firstSummary = rows.firstIndex(where: \.endsItems) ?? rows.count
+    let priceEdges = rows.enumerated().compactMap { index, row -> Double? in
+      guard let groups = row.priceGroups, groupedNumber(groups[4]) != nil,
+        row.endsItems
+          || (index < firstSummary && !row.excluded && row.kind == nil && row.hasMarkedPrice && groups[2].isEmpty
+            && matches(#"\p{L}"#, groups[1]))
+      else { return nil }
+      return row.rightEdge
+    }
+    var linkedThrough = -1
+    for (index, row) in rows.enumerated() where index > linkedThrough && !row.excluded {
+      let text = row.normalized
       let id = "ocr-\(row.lineIDs.first ?? 0)"
-      if matches(sensitive, text) || ProposalBuilder.hasDate(text) { continue }
-      let kind: SummaryKind? =
-        if matches(discount, text) {
-          .discount
-        } else if matches(subtotal, text) {
-          .subtotal
-        } else if matches(total, text) {
-          .total
-        } else if matches(tax, text) {
-          .tax
-        } else if matches(payment, text) {
-          .payment
-        } else {
-          nil
-        }
+      let kind = row.kind
       if let kind {
         summary.append(
           ItemSummaryLine(
             id: id, kind: kind, sourceLineIDs: row.lineIDs, originalText: row.text, amountMinor: lastAmount(text)))
-        if kind == .subtotal || kind == .total { afterSummary = true }
         continue
       }
-      guard !afterSummary else { continue }
-      if let groups = captures(price, text) {
-        let marked = !groups[3].isEmpty || !groups[5].isEmpty || row.separatePriceBox
-        guard marked else { continue }
+      guard index < firstSummary else { continue }
+      if let groups = row.priceGroups, row.hasMarkedPrice {
         let name = trimName(groups[1])
         let amount = groupedNumber(groups[4])
         if !groups[2].isEmpty {
@@ -210,7 +305,7 @@ public enum ItemExtractor {
         candidates.append(
           candidate(id: id, row: row, name: name, amount: amount, receiptTotal: receiptTotal))
         bare.append(groups[3].isEmpty && groups[5].isEmpty)
-      } else if text.hasSuffix("円") || text.contains("¥") {
+      } else if row.hasUnreadablePrice {
         // 가격 표시는 있는데 숫자로 읽지 못한 행.
         let name = trimName(text.components(separatedBy: "¥").first ?? text)
         let head = text.split(separator: " ").dropLast().joined(separator: " ")
@@ -219,6 +314,16 @@ public enum ItemExtractor {
             id: id, row: row, name: text.contains("¥") ? name : trimName(head), amount: nil,
             receiptTotal: receiptTotal))
         bare.append(false)
+      } else if let stack = stackedAmount(rows: rows, index: index, priceEdges: priceEdges) {
+        let linked = Row(
+          boxes: rows[index...stack.lastRow].flatMap(\.boxes), amountBox: nil, separatePriceBox: false,
+          uncertainLink: true)
+        candidates.append(
+          candidate(
+            id: "ocr-\(linked.lineIDs.first ?? 0)", row: linked, name: trimName(text), amount: stack.amount,
+            receiptTotal: receiptTotal, stackedQuantity: stack.hasQuantity))
+        bare.append(stack.bare)
+        linkedThrough = stack.lastRow
       }
     }
     let misread = misreadSuspects(candidates, bare: bare, summary: summary, receiptTotal: receiptTotal)
@@ -294,11 +399,17 @@ public enum ItemExtractor {
     return values
   }
 
-  private static func candidate(id: String, row: Row, name: String, amount: Int?, receiptTotal: Int) -> ItemCandidate {
+  private static func candidate(
+    id: String, row: Row, name rawName: String, amount: Int?, receiptTotal: Int, stackedQuantity: Bool = false
+  ) -> ItemCandidate {
+    let withoutStars = rawName.replacingOccurrences(of: leadingStars, with: "", options: .regularExpression)
+    let prefix = withoutStars.range(of: leadingQuantity, options: .regularExpression)
+    let withoutQuantity = prefix.map { String(withoutStars[$0.upperBound...]) } ?? withoutStars
+    let name = withoutQuantity.replacingOccurrences(of: leadingStars, with: "", options: .regularExpression)
     var flags: [ItemFlag] = []
     if !matches(#"\p{L}"#, name) { flags.append(.nameMissing) }
     if amount == nil { flags.append(.amountUnreadable) }
-    if matches(quantity, name) { flags.append(.quantity) }
+    if stackedQuantity || prefix != nil || matches(quantity, rawName) { flags.append(.quantity) }
     if let amount, amount > receiptTotal { flags.append(.exceedsTotal) }
     if row.uncertainLink { flags.append(.amountLinkUncertain) }
     return ItemCandidate(

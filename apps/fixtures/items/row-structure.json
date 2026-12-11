@@ -15,6 +15,31 @@
     ]
   },
   {
+    "name": "일본어 포장 표기의 수량과 단위를 상품명에 남긴다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 2400, "ocrTotal": 2400,
+    "lines": [
+      {"id": 1, "text": "3本 入りボールペン ¥300", "x": 0.1, "y": 0.20, "width": 0.80, "height": 0.027},
+      {"id": 2, "text": "10枚　入りマスク ¥300", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.027},
+      {"id": 3, "text": "2人前 入り冷凍うどん ¥300", "x": 0.1, "y": 0.28, "width": 0.80, "height": 0.027},
+      {"id": 4, "text": "10枚 入 マスク ¥300", "x": 0.1, "y": 0.32, "width": 0.80, "height": 0.027},
+      {"id": 5, "text": "10枚 入マスク ¥300", "x": 0.1, "y": 0.36, "width": 0.80, "height": 0.027},
+      {"id": 6, "text": "5枚 組タオル ¥300", "x": 0.1, "y": 0.40, "width": 0.80, "height": 0.027},
+      {"id": 7, "text": "3本 セットボールペン ¥300", "x": 0.1, "y": 0.44, "width": 0.80, "height": 0.027},
+      {"id": 8, "text": "3個 パック豆腐 ¥300", "x": 0.1, "y": 0.48, "width": 0.80, "height": 0.027},
+      {"id": 9, "text": "合計 2400円", "x": 0.1, "y": 0.54, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-1", "sourceLineIDs": [1], "text": "3本 入りボールペン ¥300", "name": "3本 入りボールペン", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-2", "sourceLineIDs": [2], "text": "10枚　入りマスク ¥300", "name": "10枚 入りマスク", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-3", "sourceLineIDs": [3], "text": "2人前 入り冷凍うどん ¥300", "name": "2人前 入り冷凍うどん", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-4", "sourceLineIDs": [4], "text": "10枚 入 マスク ¥300", "name": "10枚 入 マスク", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-5", "sourceLineIDs": [5], "text": "10枚 入マスク ¥300", "name": "10枚 入マスク", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-6", "sourceLineIDs": [6], "text": "5枚 組タオル ¥300", "name": "5枚 組タオル", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-7", "sourceLineIDs": [7], "text": "3本 セットボールペン ¥300", "name": "3本 セットボールペン", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-8", "sourceLineIDs": [8], "text": "3個 パック豆腐 ¥300", "name": "3個 パック豆腐", "amount": 300, "flags": ["quantity"]}
+    ]
+  },
+  {
     "name": "숫자에 붙은 軽 표시는 가격으로 읽는다",
     "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 300, "ocrTotal": 300,
     "lines": [
@@ -65,20 +90,22 @@
   },
   {
     "name": "별과 앞 수량을 이름에서 빼고 숫자가 붙은 상품명은 보존한다",
-    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 870, "ocrTotal": 870,
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 1140, "ocrTotal": 1140,
     "lines": [
       {"id": 1, "text": "*★ ２個 緑茶", "x": 0.1, "y": 0.20, "width": 0.21, "height": 0.027},
       {"id": 2, "text": "¥240", "x": 0.79, "y": 0.20, "width": 0.11, "height": 0.027},
       {"id": 3, "text": "×3 ほうじ茶 ¥300", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.027},
       {"id": 4, "text": "2個入りクッキー ¥120", "x": 0.1, "y": 0.28, "width": 0.80, "height": 0.027},
       {"id": 5, "text": "x 3 麦茶 ¥210", "x": 0.1, "y": 0.32, "width": 0.80, "height": 0.027},
-      {"id": 6, "text": "合計 870円", "x": 0.1, "y": 0.38, "width": 0.80, "height": 0.027}
+      {"id": 6, "text": "3本 緑茶 ¥270", "x": 0.1, "y": 0.36, "width": 0.80, "height": 0.027},
+      {"id": 7, "text": "合計 1140円", "x": 0.1, "y": 0.42, "width": 0.80, "height": 0.027}
     ],
     "items": [
       {"id": "ocr-1", "sourceLineIDs": [1, 2], "text": "*★ ２個 緑茶 ¥240", "name": "緑茶", "amount": 240, "flags": ["quantity"]},
       {"id": "ocr-3", "sourceLineIDs": [3], "text": "×3 ほうじ茶 ¥300", "name": "ほうじ茶", "amount": 300, "flags": ["quantity"]},
       {"id": "ocr-4", "sourceLineIDs": [4], "text": "2個入りクッキー ¥120", "name": "2個入りクッキー", "amount": 120, "flags": ["quantity"]},
-      {"id": "ocr-5", "sourceLineIDs": [5], "text": "x 3 麦茶 ¥210", "name": "麦茶", "amount": 210, "flags": ["quantity"]}
+      {"id": "ocr-5", "sourceLineIDs": [5], "text": "x 3 麦茶 ¥210", "name": "麦茶", "amount": 210, "flags": ["quantity"]},
+      {"id": "ocr-6", "sourceLineIDs": [6], "text": "3本 緑茶 ¥270", "name": "緑茶", "amount": 270, "flags": ["quantity"]}
     ]
   },
   {

@@ -649,6 +649,8 @@ enum ProposalBuilder {
   /// ¥1,200`)은 아니다.
   static let pricedLabel =
     "(?:(?:\(assignedName))\(whitespace)*[:：]?|\(freeLabel)\(whitespace)*[:：])\(whitespace)*$"
+  static let pricedOwner = "\(pricedLabel)|\(mask)\(whitespace)*$"
+  static let pricedOwnerOrStart = "\(pricedOwner)|^\(whitespace)*$"
 
   /// 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호, 끝 문장부호, 콜론으로
   /// 명시한 상태 필드 포함: `承認 ¥4,938 承認済。`, `承認 ¥4,938 状態: 承認済`, `承認 ¥4,938 | 状態: 承認済`)만 있다. 상태 필드 앞
@@ -812,6 +814,7 @@ enum ProposalBuilder {
   // 보정으로 추가하는 후보는 금액 한 상자다. 날짜나 다른 라벨에서 숫자만 떼지 않는다.
   /// 통화 표시·쉼표 묶음 없는 다섯 자리 이상 수만 든 상자.
   private static let idNumberBox = "^\(whitespace)*[0-9]{5,}\(whitespace)*$"
+  private static let numberFragmentBox = "^\(whitespace)*[0-9０-９]{1,4}\(whitespace)*$"
 
   /// 합계 라벨 행의 `other`가 금액이 아닌 번호인지(#141). 같은 행에 값 없는 번호 라벨 상자가 있으면(`합계 | 47382615 | 승인번호`) 번호 모양
   /// 상자(`idNumberBox`)는 그 라벨의 값이고, 카드 길이(13자리 이상) 수만 든 상자는 라벨 없이도 번호다. 두 앱의 가림 모양이 아니라 글자로
@@ -836,8 +839,8 @@ enum ProposalBuilder {
   /// 읽는다. 라벨마다 점수·번호를 건너뛴 뒤로는 통화 표시가 붙은 금액만 받는다(`LabelScan`). 번호인지 가격인지 모호한 값은 모든 합계
   /// 라벨과 보정에서 금액을 찾지 못했을 때만 쓴다(첫 라벨의 것). 앞 라벨의 같은 행에서 받은 돈·환산액 필드 이름으로 읽은 상자
   /// (`원화 환산 | 합계 ₩4,300`의 오른쪽)는 따로 합계 라벨로 보지 않는다. 이 모두에서 금액을 찾지 못했을 때만 단독 `金額`(`amountLabel`)을
-  /// 라벨로 같은 순서를 밟는다. `金額` 경로는 더 좁게 읽는다. 가림 후보 상자(`masked`, 라벨 줄 자체는 빼고)는 번호의 값이라 읽지 않고,
-  /// 오른쪽 상자는 좌표 순서로 읽으며, 그 밖은 `LabelScan`의 `strict`가 맡는다. 합계 낱말로 찾은 금액의 쉼표 형식이 어긋났으면 `金額` 금액이
+  /// 라벨로 같은 순서를 밟는다. `金額` 경로는 오른쪽 상자를 좌표 순서로 읽고, 번호에 속하는 상자와 글자 구간을 각각
+  /// `ProposalRows.amountWordNumberBox`와 `LabelScan`에서 건너뛴다. 합계 낱말로 찾은 금액의 쉼표 형식이 어긋났으면 `金額` 금액이
   /// 그 근거(`sameGroups`)를 갖출 때만 그것으로 바꾼다. 번호 상자(`numberBox`)는 어느 경로에서도
   /// 금액으로 읽지 않는다(#141).
   private static func total(_ rows: ProposalRows, masked: Set<Int>) -> Total? {
@@ -987,6 +990,10 @@ enum ProposalBuilder {
     var fieldNames: Set<Int> = []
     var halted: Set<Int> = []
     var fallback: Total?
+
+    func blocksTail(_ line: OCRLine) -> Bool {
+      strict ? rows.amountWordNumberBox(line) : masked.contains(line.id)
+    }
     for line in labels where !fieldNames.contains(line.id) {
       var scan = LabelScan(strict: strict)
       let observed = rows.observedRight(of: line)
@@ -994,20 +1001,20 @@ enum ProposalBuilder {
       let row = [line] + right
       if let found = scan.find(
         line.text, after: keyword, maskNext: rows.maskNext(line, row: row), following: rows.next(line, row: row)?.text,
-        tail: rows.tail(line, row: row, masked: masked))
+        tail: rows.tail(line, row: row, blocked: blocksTail))
       {
         return found
       }
       for other in right where !rows.booked.contains(other.id) {
         if scan.halted { break }
-        if (strict && masked.contains(other.id)) || numberBox(other, row: row) {
+        if (strict && rows.amountWordNumberBox(other)) || numberBox(other, row: row) {
           scan.guarded = true
           scan.codeOpen = false
           continue
         }
         if let found = scan.find(
-          other.text, beside: rows.beside(other, row: row), maskNext: rows.maskNext(other, row: row),
-          following: rows.next(other, row: row)?.text, tail: rows.tail(other, row: row, masked: masked))
+          other.text, beside: rows.beside(other, row: row, strict: strict), maskNext: rows.maskNext(other, row: row),
+          following: rows.next(other, row: row)?.text, tail: rows.tail(other, row: row, blocked: blocksTail))
         {
           return found
         }
@@ -1024,11 +1031,12 @@ enum ProposalBuilder {
         strict
         ? matches(amountWordBox, other.text)
         : matches(amountBox, other.text.trimmingCharacters(in: .whitespacesAndNewlines))
-      guard box, !hasDate(other.text), !rows.booked.contains(other.id), !(strict && masked.contains(other.id)),
+      guard box, !hasDate(other.text), !rows.booked.contains(other.id), !(strict && rows.amountWordNumberBox(other)),
         !numberBox(other, row: [label] + rows.observedRight(of: label))
       else { return nil }
+      let beside = strict ? rows.beside(other, row: rows.captureRow(of: other), strict: true) : Beside.none
       var scan = LabelScan(guarded: guarded.contains(label.id), codeOpen: open.contains(label.id), strict: strict)
-      var found = scan.find(other.text)
+      var found = scan.find(other.text, beside: beside)
       found?.needsReview = true
       return found
     } ?? fallback
@@ -1098,17 +1106,21 @@ enum ProposalBuilder {
       var numbers: [NSRange] = []
       var doubtful: [NSRange] = []
       for match in (try? NSRegularExpression(pattern: labelledRun))?.matches(in: labelled, range: whole) ?? [] {
-        let label = (labelled as NSString).substring(with: match.range(at: 1))
-        readRun(
-          match.range(at: 2), in: labelled, masked: contains(mask, label), numbers: &numbers, doubtful: &doubtful)
+        let labelledUnits = labelled as NSString
+        let run = match.range(at: 2)
+        let owned =
+          contains(mask, labelledUnits.substring(with: match.range(at: 1)))
+          || (strict && contains(pricedLabel, labelledUnits.substring(to: run.location)))
+        readRun(run, in: labelled, owned: owned, numbers: &numbers, doubtful: &doubtful)
       }
       doubtful += ((try? NSRegularExpression(pattern: storeRun))?.matches(in: text, range: whole) ?? [])
         .map { $0.range(at: 1) }
       numbers += numberShapes(text)
       // 통화 표시 뒤 카드번호 꼴(`¥4111-1111-1111-1111`)도 번호다. 기존 경로의 `numberShapes`는 통화 표시 뒤 꼴을 가격으로 둔다.
       if strict {
-        for pattern in [dateShape, cardGroups] {
-          numbers += ((try? NSRegularExpression(pattern: pattern))?.matches(in: text, range: whole) ?? []).map(\.range)
+        let cardText = text.replacingOccurrences(of: "－", with: "-")
+        for (pattern, input) in [(dateShape, text), (cardGroups, cardText)] {
+          numbers += ((try? NSRegularExpression(pattern: pattern))?.matches(in: input, range: whole) ?? []).map(\.range)
         }
       }
       if let card = maskNext.flatMap({ splitCard(text, $0) }) { numbers.append(card) }
@@ -1118,15 +1130,21 @@ enum ProposalBuilder {
         ((try? NSRegularExpression(pattern: assignedRun))?.matches(in: text, range: whole) ?? [])
           .filter { raw.contains(units.substring(with: $0.range)) }
           .map { $0.range(at: 1).location })
-      for value in pricedAssignment(text, raw: raw) {
-        doubtful.append(value)
-        assigned.insert(value.location)
+      if strict {
+        let owner = beside == .none || beside == .doubt ? pricedOwner : pricedOwnerOrStart
+        numbers += pricedAssignment(text, raw: raw, label: owner)
+      } else {
+        for value in pricedAssignment(text, raw: raw) {
+          doubtful.append(value)
+          assigned.insert(value.location)
+        }
       }
       let leading = (try? NSRegularExpression(pattern: leadingRun))
       switch beside {
       case .number, .mask, .assigned:
         if let run = leading?.firstMatch(in: labelled, range: whole) {
-          readRun(run.range(at: 1), in: labelled, masked: beside == .mask, numbers: &numbers, doubtful: &doubtful)
+          readRun(
+            run.range(at: 1), in: labelled, owned: strict || beside == .mask, numbers: &numbers, doubtful: &doubtful)
           if beside == .assigned,
             (try? NSRegularExpression(pattern: assignedValue))?
               .firstMatch(in: raw, range: NSRange(location: 0, length: rawUnits.length))?.range(at: 1)
@@ -1267,10 +1285,10 @@ enum ProposalBuilder {
   }
 
   /// 번호 라벨 뒤 값 `run`을 가림의 값 구분자로 나눈 조각 단위로 읽는다. 천 단위 금액 조각 앞까지가 번호다(`4938|1,200円`의 4938). 첫
-  /// 조각이 천 단위 금액이면(`承認番号 12,000円`) 번호인지 가격인지 모호하다. 가림 기호 뒤(`masked`)의 첫 조각은 쉼표가 있어도
-  /// 번호다(`●●●● 4,938 JPY`). 조각 일부만 번호로 자르지 않는다.
+  /// 조각이 천 단위 금액이면(`承認番号 12,000円`) 번호인지 가격인지 모호하다. `owned`이면 첫 조각은 쉼표가 있어도 번호다.
+  /// 조각 일부만 번호로 자르지 않는다.
   private static func readRun(
-    _ run: NSRange, in text: String, masked: Bool, numbers: inout [NSRange], doubtful: inout [NSRange]
+    _ run: NSRange, in text: String, owned: Bool, numbers: inout [NSRange], doubtful: inout [NSRange]
   ) {
     let value = (text as NSString).substring(with: run)
     let pieces =
@@ -1279,7 +1297,7 @@ enum ProposalBuilder {
     var end = run.location
     for piece in pieces {
       let pieceText = (value as NSString).substring(with: piece.range)
-      if !(masked && end == run.location),
+      if !(owned && end == run.location),
         contains(groupedAmount, String(pieceText.reversed().drop { ",，.".contains($0) }.reversed()))
       {
         if end == run.location {
@@ -1344,7 +1362,7 @@ enum ProposalBuilder {
     /// 문구(`VISA`)는 근거가 아니다. 번호이고 라벨이 가림 기호면 `.mask`다. 번호이고 라벨 상자가 원문에서 승인번호
     /// 라벨과 콜론으로 끝나면 `.assigned`다. 값 상자도 원문에서 값 앞이 공백뿐이어야
     /// 콜론 배정이다(`LabelScan.find`). `/ 12,000円`처럼 구분자가 앞서면 아니다.
-    func beside(_ value: OCRLine, row: [OCRLine]) -> Beside {
+    func beside(_ value: OCRLine, row: [OCRLine], strict: Bool) -> Beside {
       guard let label = row.filter({ $0.id != value.id && $0.x < value.x }).max(by: { $0.x < $1.x }) else {
         return .none
       }
@@ -1356,7 +1374,9 @@ enum ProposalBuilder {
           .firstMatch(in: labelled, range: NSRange(location: 0, length: (labelled as NSString).length))
       else { return .doubt }
       let gap = (value.x - label.x - label.width) * Double(ocr.pixelWidth)
-      guard gap <= 2 * max(label.height, value.height) * Double(ocr.pixelHeight) else { return .doubt }
+      let limit = 2 * max(label.height, value.height) * Double(ocr.pixelHeight)
+      // OCR 상자의 정규화 좌표를 픽셀로 환산할 때 두 줄 높이와 같은 틈의 반올림 오차만 허용한다.
+      guard gap - limit <= (strict ? 0.000001 : 0) else { return .doubt }
       let mid = label.y + label.height / 2
       let leading = try? NSRegularExpression(pattern: leadingRun)
       let valueBelow = lines.contains {
@@ -1384,11 +1404,11 @@ enum ProposalBuilder {
     }
 
     /// 쉼표로 끝나는 `value`에 이어 붙일 수 있는 오른쪽 상자의 원문. `value`와 같은 인쇄 행(`samePrintedRow`)인 `row`의 상자 중 가장
-    /// 가까운 것만 보고, 그 상자가 가림 후보(`masked`)이거나 두 상자 사이에 `value`와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽
+    /// 가까운 것만 보고, 그 상자를 `blocked`가 제외하거나 두 상자 사이에 `value`와 세로로 겹치는 다른 상자가 끼면 없다. 더 오른쪽
     /// 상자로 건너가지 않는다.
-    func tail(_ value: OCRLine, row: [OCRLine], masked: Set<Int>) -> String? {
+    func tail(_ value: OCRLine, row: [OCRLine], blocked: (OCRLine) -> Bool) -> String? {
       let printed = row.filter { $0.id == value.id || samePrintedRow(value, $0) }
-      guard let next = next(value, row: printed), !masked.contains(next.id) else { return nil }
+      guard let next = next(value, row: printed), !blocked(next) else { return nil }
       let between = lines.contains {
         $0.id != value.id && $0.id != next.id && $0.x > value.x && $0.x < next.x
           && $0.y < value.y + value.height && $0.y + $0.height > value.y
@@ -1422,6 +1442,24 @@ enum ProposalBuilder {
       let observed = lines.filter { $0.id == label.id || sameRow($0, label) }
       let ids = Set(observed.map(\.id))
       return observed + correctedRow(of: label).filter { !ids.contains($0.id) }
+    }
+
+    /// 번호 라벨 아래의 짧은 끝 조각은 같은 행에 이어진 번호 조각이 있을 때 번호로 본다.
+    func amountWordNumberBox(_ value: OCRLine) -> Bool {
+      if bookingCodes.codes.contains(value.id) { return true }
+      let idNumber = contains(idNumberBox, value.text)
+      guard idNumber || contains(tailBox, value.text) else { return false }
+      let row = captureRow(of: value)
+      if numberBox(value, row: row) { return true }
+      let above = adjacent(to: value, row: row, end: value.x + value.width, above: true)
+        .max { $0.y + $0.height < $1.y + $1.height }
+      guard let above,
+        contains(standaloneLabel, above.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+        !contains(storeNumber, above.text)
+      else { return false }
+      if idNumber { return true }
+      guard let fragment = next(value, row: row) else { return false }
+      return attachedLeft(fragment, value) && contains(numberFragmentBox, fragment.text)
     }
 
     /// 세로 범위가 낮은 쪽 높이의 절반 이상 겹친다(높이가 다른 상자도 같은 행이다).

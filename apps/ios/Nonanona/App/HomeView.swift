@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 
 struct HomeView: View {
   @Bindable var model: AppModel
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var pickedItems: [PhotosPickerItem] = []
   @State private var pickingPDF = false
+  private let barPlacement = BottomBarPlacement()
 
   var body: some View {
     // 고른 행은 모델의 selection으로만 나타낸다. 넓은 창에서는 고른 행이 강조되고, 좁은 창에서는 그 화면이 위에 쌓인다.
@@ -47,6 +49,9 @@ struct HomeView: View {
         .accessibilityIdentifier("draft-row")
         .plainListRow(selected: model.selection == .draft(draft.id))
       }
+      if barPlacement.inline {
+        importBar(pinned: false).plainListRow(edgeToEdge: true, vertical: Spacing.s)
+      }
     }
     // 분할 보기의 사이드바 기본 모양(sidebar) 대신 디자인의 흰 바탕 목록을 쓴다.
     .plainDesignList()
@@ -54,23 +59,7 @@ struct HomeView: View {
     .adaptiveContentMargins()
     .navigationTitle("노나노나")
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      BottomBar {
-        if model.importing {
-          BottomBarNote(text: "PDF를 사진으로 바꾸는 중…")
-        } else {
-          // PDF는 쪽마다 사진 한 장이 되어 사진과 같은 초안에 담긴다.
-          Button("PDF 파일 고르기") { pickingPDF = true }
-            .buttonStyle(.textAction)
-            .accessibilityIdentifier("pick-pdfs")
-        }
-      } action: {
-        PhotosPicker(
-          selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
-        ) {
-          Label("사진 고르기", systemImage: "photo.fill")
-        }
-        .accessibilityIdentifier("pick-photos")
-      }
+      if !barPlacement.inline { importBar(pinned: true) }
     }
     .fileImporter(
       isPresented: $pickingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true
@@ -96,6 +85,30 @@ struct HomeView: View {
       Button("확인", role: .cancel) {}
     } message: {
       Text(model.importNotice ?? "")
+    }
+  }
+
+  private func importBar(pinned: Bool) -> some View {
+    BottomBar(pinned: pinned) {
+      if model.importing {
+        BottomBarNote(text: "PDF를 사진으로 바꾸는 중…")
+      } else {
+        // PDF는 쪽마다 사진 한 장이 되어 사진과 같은 초안에 담긴다.
+        Button("PDF 파일 고르기") { pickingPDF = true }
+          .buttonStyle(.textAction)
+          .accessibilityIdentifier("pick-pdfs")
+      }
+    } action: {
+      PhotosPicker(
+        selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
+      ) {
+        if dynamicTypeSize.isAccessibilitySize {
+          Text("사진 고르기").fixedSize(horizontal: false, vertical: true)
+        } else {
+          Label("사진 고르기", systemImage: "photo.fill")
+        }
+      }
+      .accessibilityIdentifier("pick-photos")
     }
   }
 

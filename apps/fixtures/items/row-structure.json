@@ -1,0 +1,103 @@
+[
+  {
+    "name": "숫자에 붙은 軽 표시는 가격으로 읽는다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 300, "ocrTotal": 300,
+    "lines": [
+      {"id": 1, "text": "緑茶", "x": 0.1, "y": 0.20, "width": 0.16, "height": 0.024},
+      {"id": 2, "text": "１２３軽", "x": 0.78, "y": 0.20, "width": 0.12, "height": 0.024},
+      {"id": 3, "text": "おにぎり 177軽", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.024},
+      {"id": 4, "text": "シリーズ2軽", "x": 0.1, "y": 0.28, "width": 0.30, "height": 0.024},
+      {"id": 5, "text": "合計 300円", "x": 0.1, "y": 0.34, "width": 0.80, "height": 0.024}
+    ],
+    "items": [
+      {"id": "ocr-1", "sourceLineIDs": [1, 2], "text": "緑茶 １２３軽", "name": "緑茶", "amount": 123, "flags": []},
+      {"id": "ocr-3", "sourceLineIDs": [3], "text": "おにぎり 177軽", "name": "おにぎり", "amount": 177, "flags": []}
+    ]
+  },
+  {
+    "name": "이름 아래 가격 열의 금액은 이름과 묶고 연결 확인을 남긴다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 530, "ocrTotal": 530,
+    "lines": [
+      {"id": 3, "text": "玄米茶", "x": 0.1, "y": 0.20, "width": 0.23, "height": 0.027},
+      {"id": 2, "text": "210", "x": 0.81, "y": 0.238, "width": 0.09, "height": 0.027},
+      {"id": 5, "text": "7 種の野菜", "x": 0.1, "y": 0.29, "width": 0.28, "height": 0.027},
+      {"id": 6, "text": "¥320", "x": 0.79, "y": 0.29, "width": 0.11, "height": 0.027},
+      {"id": 7, "text": "合計 530円", "x": 0.1, "y": 0.36, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-2", "sourceLineIDs": [2, 3], "text": "玄米茶 210", "name": "玄米茶", "amount": 210, "flags": ["amountLinkUncertain"]},
+      {"id": "ocr-5", "sourceLineIDs": [5, 6], "text": "7 種の野菜 ¥320", "name": "7 種の野菜", "amount": 320, "flags": []}
+    ]
+  },
+  {
+    "name": "JAN 코드 다음의 단가와 수량 행에서 줄 금액만 쓴다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 450, "ocrTotal": 450,
+    "lines": [
+      {"id": 1, "text": "★紅茶", "x": 0.1, "y": 0.20, "width": 0.18, "height": 0.027},
+      {"id": 2, "text": "2000000000008", "x": 0.10, "y": 0.235, "width": 0.34, "height": 0.027},
+      {"id": 3, "text": "＠150", "x": 0.54, "y": 0.27, "width": 0.10, "height": 0.027},
+      {"id": 4, "text": "×2", "x": 0.67, "y": 0.27, "width": 0.07, "height": 0.027},
+      {"id": 5, "text": "300", "x": 0.81, "y": 0.27, "width": 0.09, "height": 0.027},
+      {"id": 6, "text": "コーヒー", "x": 0.1, "y": 0.32, "width": 0.25, "height": 0.027},
+      {"id": 7, "text": "@150 × 1 150", "x": 0.53, "y": 0.36, "width": 0.37, "height": 0.027},
+      {"id": 8, "text": "合計 450円", "x": 0.1, "y": 0.43, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-1", "sourceLineIDs": [1, 2, 3, 4, 5], "text": "★紅茶 2000000000008 ＠150 ×2 300", "name": "紅茶", "amount": 300, "flags": ["quantity", "amountLinkUncertain"]},
+      {"id": "ocr-6", "sourceLineIDs": [6, 7], "text": "コーヒー @150 × 1 150", "name": "コーヒー", "amount": 150, "flags": ["quantity", "amountLinkUncertain"]}
+    ]
+  },
+  {
+    "name": "별과 앞 수량을 이름에서 빼고 숫자가 붙은 상품명은 보존한다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 660, "ocrTotal": 660,
+    "lines": [
+      {"id": 1, "text": "*★ ２個 緑茶", "x": 0.1, "y": 0.20, "width": 0.21, "height": 0.027},
+      {"id": 2, "text": "¥240", "x": 0.79, "y": 0.20, "width": 0.11, "height": 0.027},
+      {"id": 3, "text": "×3 ほうじ茶 ¥300", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.027},
+      {"id": 4, "text": "2個入りクッキー ¥120", "x": 0.1, "y": 0.28, "width": 0.80, "height": 0.027},
+      {"id": 5, "text": "合計 660円", "x": 0.1, "y": 0.34, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-1", "sourceLineIDs": [1, 2], "text": "*★ ２個 緑茶 ¥240", "name": "緑茶", "amount": 240, "flags": ["quantity"]},
+      {"id": "ocr-3", "sourceLineIDs": [3], "text": "×3 ほうじ茶 ¥300", "name": "ほうじ茶", "amount": 300, "flags": ["quantity"]},
+      {"id": "ocr-4", "sourceLineIDs": [4], "text": "2個入りクッキー ¥120", "name": "2個入りクッキー", "amount": 120, "flags": ["quantity"]}
+    ]
+  },
+  {
+    "name": "가격 열의 코드, 옆 열의 숫자, 세금과 다음 품목은 앞 이름에 붙이지 않는다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 330, "ocrTotal": 330,
+    "lines": [
+      {"id": 1, "text": "抹茶", "x": 0.1, "y": 0.20, "width": 0.15, "height": 0.027},
+      {"id": 2, "text": "20000008", "x": 0.70, "y": 0.235, "width": 0.20, "height": 0.027},
+      {"id": 3, "text": "玄米茶", "x": 0.1, "y": 0.29, "width": 0.20, "height": 0.027},
+      {"id": 4, "text": "210", "x": 0.55, "y": 0.328, "width": 0.09, "height": 0.027},
+      {"id": 5, "text": "紅茶", "x": 0.1, "y": 0.38, "width": 0.18, "height": 0.027},
+      {"id": 6, "text": "烏龍茶", "x": 0.1, "y": 0.415, "width": 0.20, "height": 0.027},
+      {"id": 7, "text": "¥300", "x": 0.79, "y": 0.415, "width": 0.11, "height": 0.027},
+      {"id": 8, "text": "珈琲", "x": 0.1, "y": 0.48, "width": 0.14, "height": 0.027},
+      {"id": 9, "text": "消費税", "x": 0.1, "y": 0.515, "width": 0.19, "height": 0.027},
+      {"id": 10, "text": "30", "x": 0.84, "y": 0.515, "width": 0.06, "height": 0.027},
+      {"id": 11, "text": "小計", "x": 0.1, "y": 0.55, "width": 0.18, "height": 0.027},
+      {"id": 12, "text": "300", "x": 0.81, "y": 0.585, "width": 0.09, "height": 0.027},
+      {"id": 13, "text": "合計 330円", "x": 0.1, "y": 0.65, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-6", "sourceLineIDs": [6, 7], "text": "烏龍茶 ¥300", "name": "烏龍茶", "amount": 300, "flags": []}
+    ]
+  },
+  {
+    "name": "금액에 더 가까운 이름이 있거나 가격 열 근거가 없으면 행을 묶지 않는다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 400, "ocrTotal": 400,
+    "lines": [
+      {"id": 1, "text": "抹茶", "x": 0.1, "y": 0.20, "width": 0.15, "height": 0.027},
+      {"id": 2, "text": "150", "x": 0.81, "y": 0.24, "width": 0.09, "height": 0.027},
+      {"id": 3, "text": "緑茶", "x": 0.1, "y": 0.26, "width": 0.15, "height": 0.027},
+      {"id": 4, "text": "消費税", "x": 0.1, "y": 0.32, "width": 0.19, "height": 0.027},
+      {"id": 5, "text": "30", "x": 0.66, "y": 0.32, "width": 0.06, "height": 0.027},
+      {"id": 6, "text": "珈琲", "x": 0.1, "y": 0.38, "width": 0.14, "height": 0.027},
+      {"id": 7, "text": "210", "x": 0.63, "y": 0.42, "width": 0.09, "height": 0.027},
+      {"id": 8, "text": "合計 400円", "x": 0.1, "y": 0.50, "width": 0.80, "height": 0.027}
+    ],
+    "items": []
+  }
+]

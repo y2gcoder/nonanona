@@ -96,8 +96,10 @@ class ReceiptItemsTest {
 
     @Test
     fun sharedRowGeometry() {
-        // 숫자 오독 표시(amount-misread.json)도 같은 모양의 공통 표로 본다.
-        val scenarios = listOf("row-geometry.json", "amount-misread.json").flatMap { JSONArray(File(dir, it).readText()).objects() }
+        val scenarios =
+            listOf("row-geometry.json", "amount-misread.json", "row-structure.json").flatMap {
+                JSONArray(File(dir, it).readText()).objects()
+            }
         for (scenario in scenarios) {
             val name = scenario.getString("name")
             val ocr = ocr(scenario.getJSONArray("lines"), scenario.getInt("pixelWidth"), scenario.getInt("pixelHeight"))
@@ -109,6 +111,7 @@ class ReceiptItemsTest {
             for ((got, want) in result.candidates.zip(items)) {
                 val ids = want.getJSONArray("sourceLineIDs")
                 assertEquals(name, (0 until ids.length()).map(ids::getInt), got.sourceLineIds)
+                if (want.has("text")) assertEquals(name, want.getString("text"), got.originalText)
                 assertEquals(name, want.getString("name"), got.originalName)
                 assertEquals(name, if (want.isNull("amount")) null else want.getLong("amount"), got.amountMinor)
                 val flags = want.getJSONArray("flags").strings()

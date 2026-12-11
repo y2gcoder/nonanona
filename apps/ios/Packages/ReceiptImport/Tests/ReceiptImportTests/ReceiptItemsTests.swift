@@ -208,6 +208,7 @@ struct ReceiptItemsTests {
       struct Expected: Decodable {
         let id: String
         let sourceLineIDs: [Int]
+        let text: String?
         let name: String
         let amount: Int?
         let flags: [String]
@@ -220,8 +221,7 @@ struct ReceiptItemsTests {
       let lines: [OCRLine]
       let items: [Expected]
     }
-    // 숫자 오독 표시(amount-misread.json)도 같은 모양의 공통 표로 본다.
-    let scenarios = try ["row-geometry.json", "amount-misread.json"].flatMap {
+    let scenarios = try ["row-geometry.json", "amount-misread.json", "row-structure.json"].flatMap {
       try JSONDecoder().decode([Scenario].self, from: Data(contentsOf: itemFixtures.appending(path: $0)))
     }
     for scenario in scenarios {
@@ -232,6 +232,7 @@ struct ReceiptItemsTests {
       #expect(result.candidates.map(\.id) == scenario.items.map(\.id), note)
       for (got, want) in zip(result.candidates, scenario.items) {
         #expect(got.sourceLineIDs == want.sourceLineIDs, note)
+        if let text = want.text { #expect(got.originalText == text, note) }
         #expect(got.originalName == want.name, note)
         #expect(got.amountMinor == want.amount, note)
         #expect(got.flags.map(\.rawValue) == want.flags, note)

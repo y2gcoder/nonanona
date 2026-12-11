@@ -87,7 +87,7 @@ data class ItemCandidate(
     /** 안정 ID: 그 행의 가장 작은 OCR 줄 ID(`ocr-3`). 같은 제안에서 언제나 같다. */
     val id: String,
     val sourceLineIds: List<Int>,
-    /** 행 글자 그대로(여러 OCR 상자면 왼쪽부터 공백으로 잇는다). */
+    /** OCR 글자 그대로(행은 위에서 아래로, 같은 행에서는 왼쪽부터 공백으로 잇는다). */
     val originalText: String,
     /** 금액 앞의 이름 부분(번역 입력). */
     val originalName: String,
@@ -139,7 +139,8 @@ object ItemExtractor {
         val lineIds = boxes.map { it.line.id }.sorted()
         val text = boxes.joinToString(" ") { it.line.text.trim() }
         val normalized = normalize(text)
-        val excluded = sensitive.containsMatchIn(normalized) || ProposalBuilder.hasDate(normalized)
+        val isJanCode = janCode.matches(normalized)
+        val excluded = isJanCode || sensitive.containsMatchIn(normalized) || ProposalBuilder.hasDate(normalized)
         val kind =
             when {
                 excluded -> null
@@ -160,7 +161,7 @@ object ItemExtractor {
         val hasUnreadablePrice = priceGroups == null && (normalized.endsWith("円") || normalized.contains("¥"))
         val unpricedName =
             !excluded && kind == null && !hasMarkedPrice && !hasUnreadablePrice && letter.containsMatchIn(normalized) &&
-                !priceSuffixBox.matches(normalized) && !janCode.matches(normalized)
+                !priceSuffixBox.matches(normalized)
         val rightEdge = boxes.maxOf { it.line.x + it.line.width }
     }
 
@@ -258,8 +259,8 @@ object ItemExtractor {
         var lastRow = index + 1
         var previous = name.boxes.first()
         val code = rows.getOrNull(lastRow)
-        if (code != null && janCode.matches(code.normalized)) {
-            val box = code.boxes.singleOrNull() ?: return null
+        if (code != null && code.isJanCode) {
+            val box = code.boxes.first()
             if (abs(box.line.x - previous.line.x) > 0.04 || previous.distance(box) > 2) return null
             previous = box
             lastRow++
@@ -267,7 +268,7 @@ object ItemExtractor {
         val detail = rows.getOrNull(lastRow) ?: return null
         val groups = detail.priceGroups ?: return null
         val amount = groupedNumber(groups[4]) ?: return null
-        if (groups[2].isNotEmpty() || janCode.matches(detail.normalized)) return null
+        if (groups[2].isNotEmpty() || detail.excluded) return null
         val amountBox = detail.amountBox ?: return null
         val distance = previous.distance(amountBox)
         if (detail.boxes

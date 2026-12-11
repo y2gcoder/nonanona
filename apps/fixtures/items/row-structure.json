@@ -34,7 +34,8 @@
     "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 450, "ocrTotal": 450,
     "lines": [
       {"id": 1, "text": "★紅茶", "x": 0.1, "y": 0.20, "width": 0.18, "height": 0.027},
-      {"id": 2, "text": "2000000000008", "x": 0.10, "y": 0.235, "width": 0.34, "height": 0.027},
+      {"id": 9, "text": "JAN", "x": 0.10, "y": 0.235, "width": 0.07, "height": 0.027},
+      {"id": 2, "text": "2000000000008", "x": 0.18, "y": 0.235, "width": 0.33, "height": 0.027},
       {"id": 3, "text": "＠150", "x": 0.54, "y": 0.27, "width": 0.10, "height": 0.027},
       {"id": 4, "text": "×2", "x": 0.67, "y": 0.27, "width": 0.07, "height": 0.027},
       {"id": 5, "text": "300", "x": 0.81, "y": 0.27, "width": 0.09, "height": 0.027},
@@ -43,7 +44,7 @@
       {"id": 8, "text": "合計 450円", "x": 0.1, "y": 0.43, "width": 0.80, "height": 0.027}
     ],
     "items": [
-      {"id": "ocr-1", "sourceLineIDs": [1, 2, 3, 4, 5], "text": "★紅茶 2000000000008 ＠150 ×2 300", "name": "紅茶", "amount": 300, "flags": ["quantity", "amountLinkUncertain"]},
+      {"id": "ocr-1", "sourceLineIDs": [1, 2, 3, 4, 5, 9], "text": "★紅茶 JAN 2000000000008 ＠150 ×2 300", "name": "紅茶", "amount": 300, "flags": ["quantity", "amountLinkUncertain"]},
       {"id": "ocr-6", "sourceLineIDs": [6, 7], "text": "コーヒー @150 × 1 150", "name": "コーヒー", "amount": 150, "flags": ["quantity", "amountLinkUncertain"]}
     ]
   },
@@ -74,6 +75,8 @@
       {"id": 5, "text": "紅茶", "x": 0.1, "y": 0.38, "width": 0.18, "height": 0.027},
       {"id": 6, "text": "烏龍茶", "x": 0.1, "y": 0.415, "width": 0.20, "height": 0.027},
       {"id": 7, "text": "¥300", "x": 0.79, "y": 0.415, "width": 0.11, "height": 0.027},
+      {"id": 14, "text": "JAN", "x": 0.10, "y": 0.45, "width": 0.07, "height": 0.027},
+      {"id": 15, "text": "20000008", "x": 0.18, "y": 0.45, "width": 0.24, "height": 0.027},
       {"id": 8, "text": "珈琲", "x": 0.1, "y": 0.48, "width": 0.14, "height": 0.027},
       {"id": 9, "text": "消費税", "x": 0.1, "y": 0.515, "width": 0.19, "height": 0.027},
       {"id": 10, "text": "30", "x": 0.84, "y": 0.515, "width": 0.06, "height": 0.027},

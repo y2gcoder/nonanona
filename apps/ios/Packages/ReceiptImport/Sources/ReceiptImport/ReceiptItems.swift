@@ -43,7 +43,7 @@ public struct ItemCandidate: Codable, Equatable, Identifiable, Sendable {
   /// 안정 ID: 그 행의 가장 작은 OCR 줄 ID(`ocr-3`). 같은 제안에서 언제나 같다.
   public let id: String
   public let sourceLineIDs: [Int]
-  /// 행 글자 그대로(여러 OCR 상자면 왼쪽부터 공백으로 잇는다).
+  /// OCR 글자 그대로(행은 위에서 아래로, 같은 행에서는 왼쪽부터 공백으로 잇는다).
   public let originalText: String
   /// 금액 앞의 이름 부분(번역 입력). 없으면 빈 글자.
   public let originalName: String
@@ -88,6 +88,7 @@ public enum ItemExtractor {
     let text: String
     let normalized: String
     let priceGroups: [String]?
+    let isJanCode: Bool
     let excluded: Bool
     let kind: SummaryKind?
     var endsItems: Bool { kind == .subtotal || kind == .total }
@@ -106,7 +107,8 @@ public enum ItemExtractor {
       lineIDs = boxes.map(\.line.id).sorted()
       text = boxes.map { $0.line.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
       normalized = normalize(text)
-      excluded = matches(sensitive, normalized) || ProposalBuilder.hasDate(normalized)
+      isJanCode = matches(janCode, normalized)
+      excluded = isJanCode || matches(sensitive, normalized) || ProposalBuilder.hasDate(normalized)
       kind =
         if excluded {
           nil
@@ -134,7 +136,7 @@ public enum ItemExtractor {
       hasUnreadablePrice = priceGroups == nil && (normalized.hasSuffix("円") || normalized.contains("¥"))
       unpricedName =
         !excluded && kind == nil && !hasMarkedPrice && !hasUnreadablePrice
-        && matches(#"\p{L}"#, normalized) && !matches(priceSuffixBox, normalized) && !matches(janCode, normalized)
+        && matches(#"\p{L}"#, normalized) && !matches(priceSuffixBox, normalized)
       rightEdge = boxes.map { $0.line.x + $0.line.width }.max() ?? 0
     }
   }
@@ -227,17 +229,17 @@ public enum ItemExtractor {
     let name = rows[index]
     guard name.unpricedName, var previous = name.boxes.first else { return nil }
     var lastRow = index + 1
-    if lastRow < rows.count, matches(janCode, rows[lastRow].normalized) {
-      let code = rows[lastRow].boxes
-      guard code.count == 1, abs(code[0].line.x - previous.line.x) <= 0.04, previous.distance(to: code[0]) <= 2
+    if lastRow < rows.count, rows[lastRow].isJanCode {
+      let code = rows[lastRow]
+      guard let box = code.boxes.first, abs(box.line.x - previous.line.x) <= 0.04, previous.distance(to: box) <= 2
       else { return nil }
-      previous = code[0]
+      previous = box
       lastRow += 1
     }
     guard lastRow < rows.count else { return nil }
     let detail = rows[lastRow]
     guard let groups = detail.priceGroups, let amount = groupedNumber(groups[4]), groups[2].isEmpty,
-      !matches(janCode, detail.normalized), let amountBox = detail.amountBox,
+      !detail.excluded, let amountBox = detail.amountBox,
       let first = detail.boxes.first, first.line.x >= name.rightEdge
     else { return nil }
     let distance = previous.distance(to: amountBox)

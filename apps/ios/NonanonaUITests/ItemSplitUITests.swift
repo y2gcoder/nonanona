@@ -330,25 +330,7 @@ final class ItemSplitUITests: XCTestCase {
 
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    let ids = ["item-split-screen", "expense-review-screen"]
-    for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
-      let list = self.list(containing: element, preferring: ids)
-      if isClearOfBars(element, in: list) { return element }
-      // 자판이 목록 아래를 가리면 닫고 다시 본다.
-      if app.keyboards.firstMatch.exists, app.buttons["keyboard-done"].firstMatch.exists {
-        app.buttons["keyboard-done"].firstMatch.tap()
-        continue
-      }
-      if !drag(toward: element, in: list) {
-        scrollStep(list, up: direction)
-      }
-      Thread.sleep(forTimeInterval: 0.8)
-    }
-    let list = self.list(containing: element, preferring: ids)
-    XCTAssertTrue(
-      isClearOfBars(element, in: list),
-      "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
-    return element
+    scrollTo(element, preferring: ["item-split-screen", "expense-review-screen"], dismissKeyboardWhenScrolling: true)
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

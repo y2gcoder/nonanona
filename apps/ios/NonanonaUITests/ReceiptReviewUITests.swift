@@ -390,26 +390,11 @@ final class ReceiptReviewUITests: XCTestCase {
     waitFor(timeout: 45) { status.exists && status.label == text }
   }
 
-  /// 목록을 아래로(그다음 위로) 넘기며, 상단 막대와 하단 확인 막대에 가리지 않는 자리로 가져온다.
-  /// (가려진 요소도 XCUI는 눌릴 수 있다고 보므로, 그 자리를 누르면 위에 있는 "확인하고 다음"이 눌린다.)
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
     if isClear(element) { return element }
     dismissKeyboard()
-    for direction in Array(repeating: true, count: 30) + Array(repeating: false, count: 50) {
-      if isClear(element) { return element }
-      let list = self.list(containing: element, preferring: Self.lists)
-      // 자리를 알면 모자란 만큼만 끈다(큰 글자에서 한 번 넘기기가 틈을 건너뛰지 않게).
-      if !drag(toward: element, in: list) {
-        scrollStep(list, up: direction)
-      }
-      // 목록이 멈춘 뒤에 누른다(움직이는 목록의 첫 탭은 스크롤만 멈춘다).
-      Thread.sleep(forTimeInterval: 0.8)
-    }
-    let list = self.list(containing: element, preferring: Self.lists)
-    XCTAssertTrue(
-      isClear(element), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list, for: element))")
-    return element
+    return scrollTo(element, preferring: Self.lists)
   }
 
   /// 검토 화면과 초안 목록. 넓은 창에서는 초안 목록 옆 상세 열에 검토 화면이 있다.

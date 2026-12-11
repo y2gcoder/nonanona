@@ -165,6 +165,35 @@ extension XCTestCase {
       withVelocity: .fast, thenHoldForDuration: 0)
   }
 
+  @discardableResult
+  func scrollTo(
+    _ element: XCUIElement, preferring lists: [String], attempts: (up: Int, down: Int) = (30, 50),
+    settleDelay: TimeInterval = 0.8, dismissKeyboardWhenScrolling: Bool = false,
+    file: StaticString = #filePath, line: UInt = #line
+  ) -> XCUIElement {
+    for direction in Array(repeating: true, count: attempts.up) + Array(repeating: false, count: attempts.down) {
+      let list = self.list(containing: element, preferring: lists)
+      if isClearOfBars(element, in: list) { return element }
+      if dismissKeyboardWhenScrolling, nonanona.keyboards.firstMatch.exists,
+        nonanona.buttons["keyboard-done"].firstMatch.exists
+      {
+        nonanona.buttons["keyboard-done"].firstMatch.tap()
+        continue
+      }
+      if !drag(toward: element, in: list) {
+        scrollStep(list, up: direction)
+      }
+      // 목록이 멈춘 뒤에 누른다(움직이는 목록의 첫 탭은 스크롤만 멈춘다).
+      Thread.sleep(forTimeInterval: settleDelay)
+    }
+    let list = self.list(containing: element, preferring: lists)
+    XCTAssertTrue(
+      isClearOfBars(element, in: list),
+      "\(element) not reachable: \(element.exists ? element.frame.debugDescription : "not in accessibility tree")"
+        + " in \(visibleArea(of: list, for: element))", file: file, line: line)
+    return element
+  }
+
   /// 글자 칸의 오른쪽 끝을 눌러 커서를 글자 끝에 둔다. 금액 칸은 오른쪽 정렬이라, 가운데를 누르면 커서가 글자 앞에 가서
   /// 지우기가 아무것도 지우지 못한다.
   func tapAtTextEnd(_ field: XCUIElement) {

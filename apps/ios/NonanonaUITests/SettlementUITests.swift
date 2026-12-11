@@ -635,21 +635,9 @@ final class SettlementUITests: XCTestCase {
     return element.exists && element.isHittable
   }
 
-  /// 상단 막대와 하단 막대에 가리지 않는 자리까지 넘긴다.
-  /// (가려진 요소도 XCUI는 눌릴 수 있다고 보므로, 그 자리를 누르면 위에 있는 막대의 단추가 눌린다.)
   @discardableResult
   private func scrollTo(_ element: XCUIElement) -> XCUIElement {
-    // 넓은 창(목록 옆 상세)에서는 목록이 둘이다. 검토 화면이 있으면 그 목록을 먼저 본다.
-    func list() -> XCUIElement { self.list(containing: element, preferring: ["expense-review-screen"]) }
-    func clear() -> Bool { isClearOfBars(element, in: list()) }
-    for direction in Array(repeating: true, count: 8) + Array(repeating: false, count: 16) {
-      if clear() { return element }
-      // 자리를 알면 두 막대 사이로 모자란 만큼만 끈다(넘기기 한 번이 틈을 건너뛰지 않게).
-      if !drag(toward: element, in: list()) { scrollStep(list(), up: direction) }
-      Thread.sleep(forTimeInterval: 0.5)
-    }
-    XCTAssertTrue(clear(), "\(element) not reachable: \(element.frame) in \(visibleArea(of: list(), for: element))")
-    return element
+    scrollTo(element, preferring: ["expense-review-screen"], attempts: (up: 8, down: 16), settleDelay: 0.5)
   }
 
   private func replaceText(_ field: XCUIElement, _ text: String) {

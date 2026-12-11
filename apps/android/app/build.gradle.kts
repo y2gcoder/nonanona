@@ -68,13 +68,27 @@ android {
     }
 }
 
-// 공통 시험표만 바뀌어도 단위 시험을 다시 실행한다.
+// JVM 단위 시험이 저장소에서 직접 읽는 공통 fixture를 Gradle 입력에 등록한다.
 tasks.withType<Test>().configureEach {
+    val sharedFixtures =
+        layout.projectDirectory.dir("../../fixtures").asFileTree.matching {
+            include(
+                "items/*.json",
+                "items/receipt-i02.png",
+                "korean/language-choice.json",
+                "korean/proposal-fields.json",
+                "masking/*.json",
+                "masking/*.png",
+                "receipts/ground-truth.json",
+                "receipts/*.png",
+                "settlement/examples.json",
+                "settlement/fx-responses/*.json",
+                "settlement/proposal-responses/ledger-*.json",
+            )
+        }
     inputs
-        .file(layout.projectDirectory.file("../../fixtures/masking/common-policy.json"))
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs
-        .dir(layout.projectDirectory.dir("../../fixtures/korean"))
+        .files(sharedFixtures)
+        .withPropertyName("sharedFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 

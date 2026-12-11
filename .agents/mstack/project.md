@@ -10,7 +10,7 @@
 
 ## Shipping and merge
 
-`AGENTS.md`의 `위임`과 `사용자 결정이 필요한 것`을 따른다. 병합 준비를 보고하기 전에 PR head의 CI 통과를 확인한다. `main`의 필수 체크는 `gitleaks`다. 동작이 바뀌는 코드는 Codex와 Claude 사이의 독립 검토에서 병합을 막는 지적이 없어야 한다. 위임 범위에 속하는 PR은 오케스트레이터 세션이 squash로 병합한다.
+병합 권한은 `AGENTS.md`의 `위임`과 `사용자 결정이 필요한 것`을 따른다. 병합 준비를 보고하기 전에 PR head의 CI 통과를 확인한다. `main`의 필수 체크는 `gitleaks`다. 동작이 바뀌는 코드는 Codex와 Claude 사이의 독립 검토에서 병합을 막는 지적이 없어야 한다. 병합 방식은 squash다.
 
 ## Plan unit
 

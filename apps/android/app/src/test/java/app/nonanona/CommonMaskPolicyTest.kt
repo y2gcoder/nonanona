@@ -2,10 +2,12 @@ package app.nonanona
 
 import app.nonanona.feature.receiptimport.MaskDoubt
 import app.nonanona.feature.receiptimport.Masking
+import app.nonanona.feature.receiptimport.NumberSpan
 import app.nonanona.feature.receiptimport.OcrLine
 import app.nonanona.feature.receiptimport.OcrResult
 import app.nonanona.feature.receiptimport.OcrTiles
 import app.nonanona.feature.receiptimport.ProposalBuilder
+import app.nonanona.feature.receiptimport.SensitiveText
 import app.nonanona.feature.receiptimport.covers
 import app.nonanona.feature.receiptimport.rereadLeaks
 import org.json.JSONArray
@@ -139,26 +141,33 @@ class CommonMaskPolicyTest {
                         listOf(point.getDouble(0) / width, point.getDouble(1) / height)
                     }
                 } ?: listOf(l, t, r, t, r, b, l, b)
-            // 섞인 줄의 번호 부분 상자: 앱에서는 ML Kit 낱말 상자(NumberSpan)가 정한다.
+            val text = line.getString("text")
+            val words = line.optJSONArray("words")
             val numberBox =
-                line.optJSONArray("numberBox")?.let { n ->
-                    listOf(n.getDouble(0) / width, n.getDouble(1) / height, n.getDouble(2) / width, n.getDouble(3) / height)
+                if (words != null && SensitiveText.isMixed(text)) {
+                    NumberSpan.box(
+                        words.objects().map { word -> word.getString("text") to word.getJSONArray("box").normalizedBox(width, height) },
+                    )
+                } else {
+                    line.optJSONArray("numberBox")?.normalizedBox(width, height)
                 }
-            OcrLine(id, line.getString("text"), l, t, r - l, b - t, corners, numberBox)
+            OcrLine(id, text, l, t, r - l, b - t, corners, numberBox)
         },
     )
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 
+    private fun JSONArray.normalizedBox(
+        width: Int,
+        height: Int,
+    ) = listOf(getDouble(0) / width, getDouble(1) / height, getDouble(2) / width, getDouble(3) / height)
+
     // 고친 동작의 단언 ID는 지운다. 다음 행 값의 소유 판단 차이는 #77·#79에서 iOS와 맞춘다.
-    // 같은 상자 앞 라벨 안내(카드시퀀스번호·승인번호 CARDNO)는 #123에서 맞춘다.
     private val knownFailures =
         setOf(
             "table-flight-number-other-column-kept:visible.flight",
             "tilted-known-field-keeps-booking-fragment-mask:masked.fragment",
             "booking-overlay-keeps-other-column-flight:visible.other",
             "booking-overlay-keeps-other-column-flight:missing.unpairedLabel",
-            "card-sequence-three-digit-value-keeps-review:missing.unpairedLabel",
-            "approval-then-new-cardno-in-one-box-keeps-review:missing.unpairedLabel",
         )
 }

@@ -658,6 +658,26 @@ internal object SensitiveText {
         return alphanumericValue.containsMatchIn(label.replace(withoutPricesAndDates(text), " "))
     }
 
+    private val separateNumberLabel = Regex("番号|號碼|CARDNO|TELEPHONE", RegexOption.IGNORE_CASE)
+
+    /** 뒤 번호 라벨에만 값이 있는 줄의 확인 안내. 번호 낱말의 가림 범위 판정에는 [hasPayload]를 쓴다. */
+    fun hasUnpairedLeadingLabel(text: String): Boolean {
+        val p = withoutPricesAndDates(text)
+        val labels = label.findAll(p).filter { statusWord.matchAt(p, it.range.first) == null }.toList()
+        val first = labels.firstOrNull() ?: return false
+        return (1 until labels.size).any { index ->
+            val number = labels[index]
+            if (!separateNumberLabel.matches(number.value)) return@any false
+            val preceding = p.substring(first.range.last + 1, number.range.first)
+            if (preceding.any { it.isDigit() } || stars(preceding) >= 3) return@any false
+            val gap = p.substring(labels[index - 1].range.last + 1, number.range.first)
+            // 会員 番号처럼 바로 이은 번호 접미사는 앞 낱말과 한 라벨이다.
+            if ((number.value == "番号" || number.value == "號碼") && gap.isBlank()) return@any false
+            val end = labels.getOrNull(index + 1)?.range?.first ?: p.length
+            hasPayload(p.substring(number.range.last + 1, end))
+        }
+    }
+
     /** 라벨과 같은 행·다음 행에 따로 읽힌 번호 조각: 가나·한자·한글·가격 표시 없이 숫자 [minDigits]자리 이상, 카드 표기나 별표 3개 이상. */
     fun isNumberFragment(
         text: String,
@@ -778,7 +798,8 @@ internal object MaskSelector {
             val (left, right) = g.uRange(theta)
             val center = (top + bottom) / 2
             val h = maxOf(bottom - top, 1.0)
-            var paired = SensitiveText.hasPayload(text)
+            val inlinePayload = SensitiveText.hasPayload(text)
+            var nearbyPayload = false
             // 다음 행 후보: 라벨 아래, 라벨과 가로로 겹치거나 한 줄 높이 안에 있는 줄.
             val below = mutableListOf<Pair<LineGeometry, Double>>()
             val far = mutableListOf<Pair<LineGeometry, Double>>()
@@ -820,7 +841,7 @@ internal object MaskSelector {
                         if (near && ol >= left && SensitiveText.startsWithNumberWord(other) &&
                             SensitiveText.hasPayload(other)
                         ) {
-                            paired = true
+                            nearbyPayload = true
                         }
                         continue
                     }
@@ -836,7 +857,7 @@ internal object MaskSelector {
                     }
                     if (short || SensitiveText.isStrongFragment(other) || SensitiveText.isNumberFormat(other)) {
                         chosen += o.line.id
-                        paired = true
+                        nearbyPayload = true
                     }
                 } else if (gap > 0 && gap <= 2.1 * h) {
                     if (apart <= h) below += o to gap else far += o to gap
@@ -865,14 +886,15 @@ internal object MaskSelector {
                 val aligned = below.any { it.first === o }
                 if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {
                     chosen += o.line.id
-                    paired = true
+                    nearbyPayload = true
                 }
             }
+            val paired = inlinePayload || nearbyPayload
             if (status && !paired && !candidate) {
                 if (SensitiveText.isNameWord(text) && !SensitiveText.isNumberFormat(text)) chosen -= g.line.id
                 continue
             }
-            if (!paired) unpaired = true
+            if (!paired || (!nearbyPayload && SensitiveText.hasUnpairedLeadingLabel(text))) unpaired = true
             // 라벨 오른쪽 가까이(글자 높이 12배 안)의 한 자리 숫자 조각은 가림 띠가 덮는다. 그 사이에 띠가 멈추는 상자(가격·날짜·가게
             // 정보·필드명)가 있거나 가격·날짜 상자의 왼쪽 경계와 겹치면 번호가 남을 수 있어 확인을 안내한다.
             val stops =

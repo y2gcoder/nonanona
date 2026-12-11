@@ -584,7 +584,8 @@ object ProposalBuilder {
      * (`承認：¥4,938`, `AUTH CODE: ¥4,938`) 본다. 구분자(`/`, `(`) 뒤 독립 가격과 콜론 없는 낱말 라벨 뒤 가격(`Sample Member ¥1,200`)은 아니다.
      */
     private val pricedLabel = Regex("(?:(?:$ASSIGNED)$WS*[:：]?|$FREE_LABEL$WS*[:：])$WS*$")
-    private val pricedLabelOrStart = Regex("${pricedLabel.pattern}|^$WS*$")
+    private val pricedOwner = Regex("${pricedLabel.pattern}|$MASK$WS*$")
+    private val pricedOwnerOrStart = Regex("${pricedOwner.pattern}|^$WS*$")
 
     /**
      * 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호, 끝 문장부호, 콜론으로 명시한
@@ -971,7 +972,7 @@ object ProposalBuilder {
                     .map { it.groups[1]!!.range.first }
                     .toMutableSet()
             if (strict) {
-                val owner = if (beside == Beside.NONE || beside == Beside.DOUBT) pricedLabel else pricedLabelOrStart
+                val owner = if (beside == Beside.NONE || beside == Beside.DOUBT) pricedOwner else pricedOwnerOrStart
                 numbers += pricedAssignment(text, raw, owner)
             } else {
                 for (value in pricedAssignment(text, raw)) {

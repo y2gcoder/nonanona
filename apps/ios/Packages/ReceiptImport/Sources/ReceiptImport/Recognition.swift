@@ -649,7 +649,8 @@ enum ProposalBuilder {
   /// ¥1,200`)은 아니다.
   static let pricedLabel =
     "(?:(?:\(assignedName))\(whitespace)*[:：]?|\(freeLabel)\(whitespace)*[:：])\(whitespace)*$"
-  static let pricedLabelOrStart = "\(pricedLabel)|^\(whitespace)*$"
+  static let pricedOwner = "\(pricedLabel)|\(mask)\(whitespace)*$"
+  static let pricedOwnerOrStart = "\(pricedOwner)|^\(whitespace)*$"
 
   /// 줄 전체가 승인 필드인 것: 짧은 승인 라벨, 통화 표시 값(뒤 통화 단위 포함: `承認 JPY 4,938円`), 승인 상태(괄호, 끝 문장부호, 콜론으로
   /// 명시한 상태 필드 포함: `承認 ¥4,938 承認済。`, `承認 ¥4,938 状態: 承認済`, `承認 ¥4,938 | 状態: 承認済`)만 있다. 상태 필드 앞
@@ -1130,7 +1131,7 @@ enum ProposalBuilder {
           .filter { raw.contains(units.substring(with: $0.range)) }
           .map { $0.range(at: 1).location })
       if strict {
-        let owner = beside == .none || beside == .doubt ? pricedLabel : pricedLabelOrStart
+        let owner = beside == .none || beside == .doubt ? pricedOwner : pricedOwnerOrStart
         numbers += pricedAssignment(text, raw: raw, label: owner)
       } else {
         for value in pricedAssignment(text, raw: raw) {

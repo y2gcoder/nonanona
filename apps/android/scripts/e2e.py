@@ -134,6 +134,21 @@ def open_invite(code):
     u.wait(text="여행방에 초대받았어요", timeout=20)
 
 
+def check_home(detail_id):
+    nodes = u.dump()
+    home = u.find(nodes, id="home_screen")
+    detail = u.find(nodes, id=detail_id)
+    assert detail, f"expected {detail_id} before checking home"
+    if home:
+        assert home.bounds[2] <= detail.bounds[0], f"expected home beside {detail_id}"
+        log(f"two panes with home {home.bounds} beside {detail_id} {detail.bounds}")
+    else:
+        u.back()
+        u.wait(id="home_screen", timeout=15)
+        u.gone(id=detail_id)
+        log(f"single pane returned to home from {detail_id} with Back")
+
+
 def invite_failures_recover():
     """debug 테스트 구현체의 가상 초대 코드로 실패와 복구를 확인한다. 앞 단계의 초안과 로그인 상태를 이어 쓴다."""
     # 연결 실패 → 같은 초대로 다시 시도 → 참여.
@@ -144,7 +159,7 @@ def invite_failures_recover():
     shot("android-invite-network-failure")
     u.tap(u.wait(id="invite_primary"))
     u.wait(id="room_status", timeout=20)
-    u.back()
+    check_home("room_screen")
 
     # 만료된 초대 → 새 링크 요청 문구, 다시 시도 버튼 없음, 초대 카드 사라짐.
     open_invite("SYNTHEXPIRED01")
@@ -153,7 +168,7 @@ def invite_failures_recover():
     assert u.texts_within("invite_status") == ["초대 만료됨"]
     assert not u.find(id="invite_primary"), "expired invite offers no retry"
     shot("android-invite-expired")
-    u.back()
+    check_home("invite_screen")
     u.wait(id="draft_row", timeout=15)
     assert not u.find(id="pending_invite_card")
 
@@ -165,7 +180,7 @@ def invite_failures_recover():
     shot("android-invite-session-expired")
     expired = state("after-session-expired")
     assert expired["drafts"] == "1" and expired["pending_invite"] == "SYNTHSESSION01" and expired["test_session"] == "no", expired
-    u.back()
+    check_home("invite_screen")
     u.wait(id="pending_invite_card", timeout=15)
     assert u.texts_within("account_status") == ["로그인 안 됨"] and u.find(id="draft_row")
     u.tap(u.scroll_to(id="pending_invite_open"))
@@ -226,7 +241,7 @@ def main():
     u.sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n {PKG}/.MainActivity")
     u.wait(text="여행방에 초대받았어요", timeout=20)
     log("reopened from launcher: back on the invite")
-    u.back()
+    check_home("invite_screen")
     u.wait(id="draft_row", timeout=15)
     assert u.texts_within("account_status") == ["로그인 안 됨"]
     assert u.find(id="pending_invite_card")
@@ -241,7 +256,7 @@ def main():
     assert u.texts_within("room_status") == ["참여함"]
     assert u.find(text="가상 도쿄 여행") and u.find(text="다라") and u.find(text="가나")
     shot("android-room")
-    u.back()
+    check_home("room_screen")
     u.wait(text="로그인됨 · 가나", timeout=15)
     assert u.texts_within("account_status") == ["로그인됨 · 가나"]
     assert u.find(id="draft_row"), "draft stays after sign-in"

@@ -27,24 +27,29 @@ final class AdaptiveLayoutUITests: XCTestCase {
     app.activate()
     XCTAssertEqual(XCUIDevice.shared.orientation, .portrait)
     openTwoPhotoDraft()
-    let summary = app.staticTexts["processing-summary"]
-    XCTAssertTrue(summary.waitForExistence(timeout: 10))
-    XCTAssertLessThan(processed(summary), 2, "처리를 늦췄으므로 아직 읽는 중이어야 한다")
+    let summary = twoPhotoSummary
+    let initialProgress = processed(summary)
+    XCTAssertGreaterThanOrEqual(initialProgress, 0)
+    XCTAssertLessThan(initialProgress, 2, "처리를 늦췄으므로 아직 읽는 중이어야 한다")
     XCTAssertFalse(listBeside(), "세로 창은 한 화면씩 보인다")
 
     XCUIDevice.shared.orientation = .landscapeLeft
-    XCTAssertTrue(twoPhotoHeader().waitForExistence(timeout: 10), "돌린 뒤에도 같은 초안")
-    XCTAssertTrue(summary.exists)
-    XCTAssertEqual(listBeside(), expectWideLandscape, "넓은 가로 창에서만 목록과 초안이 나란히 보인다")
+    waitForLayout(landscape: true)
+    XCTAssertTrue(summary.waitForExistence(timeout: 10), "돌린 뒤에도 사진 2장 초안의 처리 요약이 보인다")
+    let landscapeProgress = processed(summary)
+    XCTAssertGreaterThanOrEqual(landscapeProgress, initialProgress)
     snapshot("ios-adaptive-landscape-reading")
 
     XCUIDevice.shared.orientation = .portrait
-    XCTAssertTrue(twoPhotoHeader().waitForExistence(timeout: 10), "되돌린 뒤에도 같은 초안")
-    waitFor(timeout: 60) { self.processed(summary) == 2 }
-    let confirm = app.buttons["item-1-debug-confirm"]
-    XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+    waitForLayout(landscape: false)
+    XCTAssertTrue(summary.waitForExistence(timeout: 10), "되돌린 뒤에도 사진 2장 초안의 처리 요약이 보인다")
+    XCTAssertGreaterThanOrEqual(processed(summary), landscapeProgress)
+    waitFor(timeout: 60) { summary.exists && self.processed(summary) == 2 }
+    let draft = app.collectionViews["draft-screen"]
+    let confirm = draft.buttons["item-1-debug-confirm"]
+    XCTAssertTrue(scrollTo(confirm, in: draft).isHittable)
     confirm.tap()
-    waitFor(timeout: 30) { self.app.staticTexts["item-1-status"].label == "확인함" }
+    waitFor(timeout: 30) { draft.staticTexts["item-1-status"].label == "확인함" }
     snapshot("ios-adaptive-portrait-read")
   }
 
@@ -88,9 +93,10 @@ final class AdaptiveLayoutUITests: XCTestCase {
   func testA4_LargeTextLandscapeScrollsToEveryControl() throws {
     app.activate()
     XCUIDevice.shared.orientation = .landscapeLeft
-    if !listBeside() { goBackToList() }
-    openTwoPhotoDraft()
-    XCTAssertTrue(scrollTo(app.staticTexts["item-2-status"], in: app.collectionViews["draft-screen"]).isHittable)
+    waitForLayout(landscape: true)
+    XCTAssertTrue(twoPhotoSummary.waitForExistence(timeout: 10), "올리기를 마친 사진 2장 초안이 열려 있다")
+    let draft = app.collectionViews["draft-screen"]
+    XCTAssertTrue(scrollTo(draft.staticTexts["item-2-status"], in: draft).isHittable)
     snapshot("ios-adaptive-large-text-landscape-draft")
 
     // 세션 만료 초대(첫 시도만 실패)로 로그인 시트를 연다.
@@ -236,30 +242,36 @@ final class AdaptiveLayoutUITests: XCTestCase {
     app.staticTexts.matching(NSPredicate(format: "label == '사진 2장'")).firstMatch
   }
 
+  // A1에서 만든 두 초안은 장수가 다르다. 상세의 처리 요약으로 지금 열린 초안을 확인한다.
+  private var twoPhotoSummary: XCUIElement {
+    app.collectionViews["draft-screen"].staticTexts
+      .matching(NSPredicate(format: "identifier == 'processing-summary' AND label ENDSWITH '/2'"))
+      .firstMatch
+  }
+
   private func openTwoPhotoDraft() {
     let row = app.buttons.matching(NSPredicate(format: "identifier == 'draft-row' AND label CONTAINS '사진 2장'"))
       .firstMatch
     XCTAssertTrue(app.collectionViews["home-screen"].waitForExistence(timeout: 10))
     scrollTo(row, in: app.collectionViews["home-screen"]).tap()
-    // 큰 글자의 낮은 창에서는 사진 목록 머리말이 화면 밖일 수 있다. 맨 위의 처리 요약(…/2)으로 같은 초안인지 본다.
-    let summary = app.staticTexts["processing-summary"]
-    waitFor(timeout: 10) { summary.exists && summary.label.hasSuffix("/2") }
+    XCTAssertTrue(twoPhotoSummary.waitForExistence(timeout: 10))
   }
 
-  /// 목록(홈)과 고른 화면이 함께 보이는지. 쌓인 화면에서는 목록의 행이 눌리지 않는다.
+  /// 목록(홈)과 고른 화면이 함께 보이는지. 초안 행은 스크롤 위치에 따라 화면 밖에 있을 수 있다.
   private func listBeside() -> Bool {
-    let row = app.buttons["draft-row"].firstMatch
-    return app.collectionViews["draft-screen"].exists && row.exists && row.isHittable
+    let home = app.collectionViews["home-screen"]
+    return app.collectionViews["draft-screen"].exists && home.exists && home.isHittable
+  }
+
+  private func waitForLayout(landscape: Bool) {
+    waitFor(timeout: 10) {
+      let window = self.app.windows.firstMatch.frame
+      return (window.width > window.height) == landscape && self.listBeside() == (landscape && self.expectWideLandscape)
+    }
   }
 
   private func goBack() {
     if !listBeside() { backButton().tap() }
-  }
-
-  private func goBackToList() {
-    for _ in 0..<3 where !app.buttons["draft-row"].firstMatch.isHittable {
-      backButton().tap()
-    }
   }
 
   /// iPhone Duo 바깥 화면처럼 막대가 옆(세로)에 놓이면 뒤로 버튼은 내비게이션 막대가 아니라 세로 도구 막대에 있다.

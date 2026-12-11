@@ -70,7 +70,7 @@ def ime_type(text):
         time.sleep(0.3)
 
 
-def find(nodes=None, *, id=None, text=None, contains=None, desc=None, child_text=None):
+def find(nodes=None, *, id=None, text=None, contains=None, desc=None, child_text=None, class_name=None):
     nodes = dump() if nodes is None else nodes
     for n in nodes:
         if id and not (n.id == id or n.id.endswith("/" + id)):
@@ -80,6 +80,8 @@ def find(nodes=None, *, id=None, text=None, contains=None, desc=None, child_text
         if contains is not None and contains not in n.text:
             continue
         if desc is not None and n.desc != desc:
+            continue
+        if class_name is not None and n.class_name != class_name:
             continue
         if child_text is not None and child_text not in texts_in_bounds(nodes, n):
             continue
@@ -120,6 +122,11 @@ def long_press(node):
 def back():
     sh("input keyevent KEYCODE_BACK")
     time.sleep(0.8)
+
+
+def hide_keyboard():
+    if "mInputShown=true" in sh("dumpsys input_method | grep mInputShown", check=False):
+        back()
 
 
 def _physical_displays():

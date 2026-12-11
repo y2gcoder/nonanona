@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adbui as u  # noqa: E402
+from adbui import hide_keyboard  # noqa: E402
 import e2e as base  # noqa: E402  (같은 인자 순서: <apk> [증거 폴더])
 import e2e_adaptive as adaptive  # noqa: E402
 import e2e_local as local  # noqa: E402
@@ -179,11 +180,6 @@ def append_into(id_, suffix):
     time.sleep(0.5)
 
 
-def hide_keyboard():
-    if "mInputShown=true" in u.sh("dumpsys input_method | grep mInputShown", check=False):
-        u.back()
-
-
 def title():
     return text("review_title")
 
@@ -195,22 +191,6 @@ def open_from_list(position):
     u.wait(id="draft_screen", timeout=10)
     u.tap(reach("draft_screen", id=f"item_{position}_open"))
     until(lambda: title() == f"사진 {position}", 10, f"open {position}")
-
-
-def pick_date(mmddyyyy):
-    """날짜 칸의 달력을 열고 입력 모드에서 고정 날짜를 넣는다. 실행하는 달에 상관없이 같은 날을 확인한다(en-US 에뮬레이터)."""
-    u.tap(reach("review_screen", id="review_date"))
-    u.tap(u.wait(desc="Switch to text input mode"))
-    date_editor = until(
-        lambda: next((n for n in u.dump() if n.class_name == "android.widget.EditText"), None),
-        10, "date picker editor",
-    )
-    u.tap(date_editor)
-    u.sh(f"input text {mmddyyyy}")
-    hide_keyboard()
-    date_confirm = u.wait(text="확인")
-    assert date_confirm.enabled, "달력이 고른 날짜를 확인할 수 있다"
-    u.tap(date_confirm)
 
 
 def confirm_next():
@@ -283,7 +263,7 @@ def main():
     assert amount_field.text == "1760", "다시 읽기를 지나도 편집기에서 입력값을 읽을 수 있다"
     assert "금액" in texts("review_amount"), "편집기 장식 안에 라벨도 있다"
 
-    pick_date("11082026")
+    base.pick_review_date(reach("review_screen", id="review_date"), "2026-11-08")
     assert "2026-11-08" in texts("review_date")
     assert not u.find(text="영수증에 적힌 날짜를 골라 주세요.")
 
@@ -315,8 +295,7 @@ def main():
     append_into("review_merchant", SUFFIX)
     hide_keyboard()
     assert not u.find(id="review_confirm_next").enabled, "금액·가게를 고쳐도 날짜 없이는 확인할 수 없다"
-    y, m, d = DATELESS_DATE.split("-")
-    pick_date(m + d + y)
+    base.pick_review_date(reach("review_screen", id="review_date"), DATELESS_DATE)
     assert DATELESS_DATE in texts("review_date")
     assert not u.find(id="review_date_missing"), "날짜를 고르면 날짜를 넣으라는 안내가 사라진다"
     hide_keyboard()

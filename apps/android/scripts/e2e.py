@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,6 +84,18 @@ def share_from_files(name, folder="Nonanona"):
     time.sleep(1.5)
     shot("android-system-share-sheet")
     u.tap(u.wait(text="노나노나"))
+
+
+def pick_review_date(field, iso_date):
+    """날짜 선택기의 텍스트 모드에서 en-US 에뮬레이터의 날짜 형식으로 입력한다."""
+    u.tap(field)
+    u.tap(u.wait(desc="Switch to text input mode"))
+    u.tap(u.wait(class_name="android.widget.EditText", timeout=10))
+    u.sh(f'input text {date.fromisoformat(iso_date):%m%d%Y}')
+    u.hide_keyboard()
+    confirm = u.wait(text="확인")
+    assert confirm.enabled, "달력이 고른 날짜를 확인할 수 있다"
+    u.tap(confirm)
 
 
 def demo_status_bar(on):

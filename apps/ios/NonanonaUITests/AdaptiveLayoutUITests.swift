@@ -113,6 +113,56 @@ final class AdaptiveLayoutUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["참여함"].waitForExistence(timeout: 15))
   }
 
+  func testA5_LargestTextLandscapeHomeReachesDraftAndPickers() throws {
+    app.launch()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    let home = app.collectionViews["home-screen"]
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    snapshot("ios-adaptive-largest-landscape-home")
+
+    let draft = app.buttons.matching(NSPredicate(format: "identifier == 'draft-row' AND label CONTAINS '사진 2장'"))
+      .firstMatch
+    revealHomeControl(draft, in: home)
+    draft.tap()
+    let summary = app.staticTexts["processing-summary"]
+    waitFor(timeout: 10) { summary.exists && summary.label.hasSuffix("/2") }
+    if !expectWideLandscape { goBack() }
+
+    let pdf = app.buttons["pick-pdfs"]
+    revealHomeControl(pdf, in: home)
+    pdf.tap()
+    let openPDF = app.buttons["Open"].firstMatch
+    XCTAssertTrue(openPDF.waitForExistence(timeout: 10), "PDF 파일 선택기가 열린다")
+    snapshot("ios-adaptive-largest-landscape-pdf-picker")
+    app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "취소"])).firstMatch.tap()
+    XCTAssertTrue(openPDF.waitForNonExistence(timeout: 10))
+
+    let photos = app.buttons["pick-photos"]
+    revealHomeControl(photos, in: home)
+    snapshot("ios-adaptive-largest-landscape-home-pickers")
+    photos.tap()
+    let photoPicker = app.navigationBars["Photos"].firstMatch
+    XCTAssertTrue(photoPicker.waitForExistence(timeout: 10), "사진 선택기가 열린다")
+    snapshot("ios-adaptive-largest-landscape-photo-picker")
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(photoPicker.waitForExistence(timeout: 10), "사진 선택기를 연 채 회전해도 선택기가 유지된다")
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(photoPicker.waitForNonExistence(timeout: 10))
+  }
+
+  private func revealHomeControl(_ element: XCUIElement, in home: XCUIElement) {
+    for _ in 0..<10 {
+      if isClearOfBars(element, in: home) { return }
+      if !drag(toward: element, in: home) {
+        scrollStep(home, up: true)
+      }
+    }
+    let frame = element.exists ? element.frame.debugDescription : "not in accessibility tree"
+    XCTAssertTrue(
+      isClearOfBars(element, in: home), "Home control not reachable: \(frame) in \(visibleArea(of: home, for: element))"
+    )
+  }
+
   // MARK: iPhone Duo 자세
   //
   // 자세는 `simctl`·XCTest로 바꿀 수 없어 Device Hub의 자세 버튼을 눌러야 한다(`scripts/e2e-posture.sh`).

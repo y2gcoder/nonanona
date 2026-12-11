@@ -74,6 +74,9 @@ run_test testA3_UploadConfirmationSurvivesRotation
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
 log "text size accessibility-extra-large"
 run_test testA4_LargeTextLandscapeScrollsToEveryControl
+xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
+log "text size accessibility-extra-extra-extra-large"
+run_test testA5_LargestTextLandscapeHomeReachesDraftAndPickers
 attempts final
 
 python3 -I - "$WORK/attachments" "$OUT/screens" "$TAG" <<'PY'

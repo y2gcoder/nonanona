@@ -115,34 +115,38 @@ fun interface ReceiptRecognizer {
 }
 
 /**
- * OCR 줄에서 날짜·합계·통화·가게와 가림 후보를 고른다(native-batch-import 실험에서 옮김). 합계 낱말·통화·날짜 규칙은 iOS
- * `ProposalBuilder`와 같고, 두 앱의 시험이 같은 표(`apps/fixtures/korean/proposal-fields.json`)를 읽는다.
+ * OCR 줄에서 날짜·합계·통화·가게와 가림 후보를 고른다(native-batch-import 실험에서 옮김). 두 앱의 시험이
+ * 같은 표(`apps/fixtures/korean/proposal-fields.json`)를 읽는다.
  */
 object ProposalBuilder {
+    /** 공백은 유니코드 White_Space 25자로 직접 정한다(ADR-0013). */
+    private const val WS = "[\\t\\n\\u000B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+    private const val DATE = "([0-9]{4})$WS*[-/.年년]$WS*([0-9]{1,2})$WS*[-/.月월]$WS*([0-9]{1,2})"
+
     /** 날짜 숫자는 ASCII 0-9만 읽는다. 공백은 [WS]다. 두 앱의 `\\d`·`\\s` 범위가 달라 직접 정한다. */
     private val datePattern = Regex(DATE)
 
     /**
      * 합계 낱말. 한국어 결제 화면의 "총 결제 금액"·"결제금액"과 영수증의 "합계"를 포함한다(ADR-0013). 일반 집계 낱말([AGGREGATE])은 받은 돈
-     * 문구가 꾸밀 수 있다([FieldName]).
+     * 문구가 꾸밀 수 있다([FieldName]). ML Kit은 `合計` 사이에 공백을 넣어 읽기도 한다.
      */
-    private const val AGGREGATE = "合計|total|합계|총\\s*금액"
+    private const val JAPANESE_TOTAL = "合$WS*計"
+    private const val AGGREGATE = "$JAPANESE_TOTAL|total|합계|총\\s*금액"
     private const val PAYMENT = "お会計|支払額|決済金額|결제\\s*금액"
     private const val TOTAL = "$AGGREGATE|$PAYMENT"
 
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
 
-    /** 세금·점수 문구의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 다르다(ADR-0013). */
-    private const val WS = "[\\t\\n\\u000B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
-    private const val DATE = "([0-9]{4})$WS*[-/.年년]$WS*([0-9]{1,2})$WS*[-/.月월]$WS*([0-9]{1,2})"
-
     /**
      * 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄 전체가 아니라 이 부분만 지운 나머지로
      * 합계를 찾는다. 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
      */
     private val taxOrCount =
-        Regex("(?:税額$WS*合計|内$WS*消費税等?(?:$WS*合計)?|合計$WS*税抜|合計$WS*点数)[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?")
+        Regex(
+            "(?:税額$WS*$JAPANESE_TOTAL|内$WS*消費税等?(?:$WS*$JAPANESE_TOTAL)?|$JAPANESE_TOTAL$WS*(?:税抜|点数))" +
+                "[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?",
+        )
 
     fun make(ocr: OcrResult): OcrProposal {
         if (ocr.lines.isEmpty()) throw ProcessingException(ProcessingFailure.Unreadable)

@@ -56,7 +56,7 @@ class KoreanOcrRulesTest {
                         OcrLine(id, line.getString("text"), l, t, b.getDouble(2) / width - l, b.getDouble(3) / height - t, corners)
                     }
                 val ocr = OcrResult(width.toInt(), height.toInt(), lines)
-                val expect = case.getJSONObject("expect")
+                val expect = case.optJSONObject("expectAndroid") ?: case.getJSONObject("expect")
                 val actual =
                     try {
                         val proposal = OcrProposal.fromJson(ProposalBuilder.make(ocr).toJson())

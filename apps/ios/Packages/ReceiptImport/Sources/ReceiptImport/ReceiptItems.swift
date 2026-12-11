@@ -77,7 +77,7 @@ public enum ItemExtractor {
   static let unitQuantity = #"^@\s*¥?\s*([0-9][0-9,.]*)\s*円?\s*[x×X]\s*([0-9]+)$"#
   static let janCode = #"^(?:JAN\s*:?\s*)?(?:[0-9]{8}|[0-9]{13})$"#
   static let leadingStars = #"^[*★\s]+"#
-  static let leadingQuantity = #"^(?:[x×X]\s*[0-9]+|[0-9]+\s*(?:[x×X]|個|点|本|杯|枚|皿|人前|コ))\s+"#
+  static let leadingQuantity = #"^(?:×\s*[0-9]+|[xX]\s+[0-9]+|[0-9]+\s*(?:[x×X]|個(?!\s*入り)|点|本|杯|枚|皿|人前|コ))\s+"#
 
   static let priceSuffixBox = #"^(?:[※*軽外内]\s*\)?|\))$"#
 

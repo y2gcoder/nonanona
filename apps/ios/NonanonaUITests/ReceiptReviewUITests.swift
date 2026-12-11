@@ -256,8 +256,26 @@ final class ReceiptReviewUITests: XCTestCase {
     openFromList(Int(env["TYPED_POSITION"]!)!)
     rotate(.landscapeLeft)
     replaceText(app.textFields["review-amount"], "777")
+    let keyboard = app.keyboards.firstMatch
+    let done = app.buttons["keyboard-done"].firstMatch
+    var previousFrames: (keyboard: CGRect, done: CGRect)?
+    // 자판이 올라오는 중에는 "완료"가 곧 자판에 가려질 자리에서도 눌릴 수 있다고 나온다.
+    waitFor(timeout: 5) {
+      guard keyboard.exists, done.exists, done.isHittable else {
+        previousFrames = nil
+        return false
+      }
+      let keyboardFrame = keyboard.frame
+      let doneFrame = done.frame
+      defer { previousFrames = (keyboardFrame, doneFrame) }
+      let window = self.app.windows.firstMatch.frame
+      return !keyboardFrame.intersection(window).isEmpty && !doneFrame.isEmpty
+        && window.contains(doneFrame) && doneFrame.maxY <= keyboardFrame.minY + 0.5
+        && keyboardFrame == previousFrames?.keyboard && doneFrame == previousFrames?.done
+    }
     snapshot("ios-review-largest-landscape-keyboard")
-    dismissKeyboard()
+    done.tap()
+    waitFor(timeout: 5) { !keyboard.exists }
     XCTAssertTrue(isClear(scrollTo(app.textFields["review-amount"])), "금액 칸 전체가 두 막대 사이에 보인다")
     XCTAssertTrue(scrollTo(app.staticTexts["review-save-error"]).exists)
     XCTAssertTrue(scrollTo(app.buttons["review-save-retry"]).isHittable)

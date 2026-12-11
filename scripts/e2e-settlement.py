@@ -46,6 +46,7 @@ LOG = []
 sys.argv = [sys.argv[0], str(APK), str(OUT)]
 sys.path.insert(0, str(ANDROID / "scripts"))
 import adbui as u  # noqa: E402
+from adbui import hide_keyboard  # noqa: E402
 import e2e as abase  # noqa: E402
 
 
@@ -183,11 +184,6 @@ def until(fn, timeout=30, what=""):
     raise AssertionError(f"timed out: {what}")
 
 
-def hide_keyboard():
-    if "mInputShown=true" in u.sh("dumpsys input_method | grep mInputShown", check=False):
-        u.back()
-
-
 def reach(screen, **query):
     """화면(screen) 목록 안에서 위아래로 넘겨 가리지 않는 자리로 가져온다."""
     hide_keyboard()
@@ -320,9 +316,12 @@ def a_member_share_confirm_manual():
     u.wait(id="review_screen", timeout=10)
     type_into("review_screen", "review_merchant", "ticket")
     type_into("review_screen", "review_amount", "38000")
-    type_into("review_screen", "review_date", "20261108")
-    hide_keyboard()
-    u.tap(reach("review_screen", id="review_currency_KRW"))
+    manual_date = "2026-11-08"
+    abase.pick_review_date(reach("review_screen", id="review_date"), manual_date)
+    u.wait(id="review_date", child_text=manual_date, timeout=10)
+    log(f"Android manual entry shows saved date {manual_date} before confirmation")
+    u.tap(reach("review_screen", id="review_currency"))
+    u.tap(u.wait(text="KRW"))
     a_shot("android-settlement-manual-entry")
     hide_keyboard()
     button = until(lambda: (lambda b: b if b and b.enabled else None)(u.find(id="review_confirm_next")), 10, "confirm enabled")

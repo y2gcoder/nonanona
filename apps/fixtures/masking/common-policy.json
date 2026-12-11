@@ -2132,8 +2132,8 @@
     },
     {
       "id": "card-sequence-three-digit-value-keeps-review",
-      "reviews": ["issue:88", "review:codex-pr112-1"],
-      "note": "같은 상자의 뒤 라벨(番号)에 값이 있어도 앞 라벨(カード)의 짝 없는 안내는 남는다. Android는 줄 전체의 숫자로 짝을 정해 안내하지 않는다.",
+      "reviews": ["issue:88", "review:codex-pr112-1", "issue:123"],
+      "note": "같은 상자의 뒤 라벨(番号)에 값이 있어도 앞 라벨(カード)의 짝 없는 안내는 남는다.",
       "lines": [
         {"text": "カードシーケンス番号 123", "box": [40, 600, 300, 620]}
       ],
@@ -2190,7 +2190,7 @@
     },
     {
       "id": "approval-then-new-cardno-in-one-box-keeps-review",
-      "reviews": ["issue:88", "review:codex-pr112-2"],
+      "reviews": ["issue:88", "review:codex-pr112-2", "issue:123"],
       "note": "한 상자의 서로 다른 라벨. 카드번호 값은 가리고, 값이 없는 승인번호 라벨의 확인 안내는 남는다.",
       "lines": [
         {"text": "승인번호 CARDNO AB12", "box": [40, 600, 300, 620]}
@@ -2203,6 +2203,25 @@
       "note": "정상 대조. 공백으로 이은 번호 접미사(会員 番号)는 한 라벨이라 값 하나로 짝이 된다.",
       "lines": [
         {"text": "会員 番号 4938", "box": [40, 600, 300, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-then-new-cardno-with-nearby-value",
+      "reviews": ["issue:123"],
+      "note": "한 상자에서 승인번호가 먼저 읽혔어도 같은 행에 따로 읽힌 값으로 짝을 찾으면 안내하지 않는다.",
+      "lines": [
+        {"text": "승인번호 CARDNO AB12", "box": [40, 600, 300, 620]},
+        {"text": "4938", "box": [320, 600, 360, 620]}
+      ],
+      "expect": {"masked": {"line": [42, 603, 298, 617], "value": [322, 603, 358, 617]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "approval-then-new-cardno-with-inline-values",
+      "reviews": ["issue:123"],
+      "note": "한 상자의 앞뒤 라벨에 각자 값이 있으면 안내하지 않는다.",
+      "lines": [
+        {"text": "승인번호 551207 CARDNO AB12", "box": [40, 600, 300, 620]}
       ],
       "expect": {"masked": {"line": [42, 603, 298, 617]}, "visible": {}, "needsReview": false, "reasons": []}
     },
@@ -2396,9 +2415,17 @@
     {
       "id": "parenthesized-card-label-with-total-masks-line",
       "reviews": ["issue:123", "review:codex-pr120-4"],
-      "note": "괄호 낀 카드 라벨 낱말(カード番号(下4桁):…4938)과 TOTAL·18.00이 한 OCR 줄이다. 낱말 상자로 번호 부분을 나누지 못하면(numberBox 없음) main처럼 줄 전체를 가리고 섞인 줄을 안내한다.",
+      "note": "괄호 낀 카드 라벨 낱말(カード番号(下4桁):…4938)과 TOTAL·18.00이 한 OCR 줄이다. Android는 낱말 상자로 번호를 분리해 보고, TOTAL과 겹쳐 분리할 수 없으므로 줄 전체를 가리고 섞인 줄을 안내한다.",
       "lines": [
-        {"text": "カード番号(下4桁):************4938 TOTAL 18.00", "box": [40, 600, 370, 620]}
+        {
+          "text": "カード番号(下4桁):************4938 TOTAL 18.00",
+          "box": [40, 600, 370, 620],
+          "words": [
+            {"text": "カード番号(下4桁):************4938", "box": [40, 600, 240, 620]},
+            {"text": "TOTAL", "box": [270, 600, 320, 620]},
+            {"text": "18.00", "box": [330, 600, 370, 620]}
+          ]
+        }
       ],
       "expect": {"masked": {"line": [42, 603, 368, 617]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
     },

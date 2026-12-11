@@ -125,7 +125,8 @@ object ItemExtractor {
     private val unitQuantity = Regex("^@\\s*¥?\\s*([0-9][0-9,.]*)\\s*円?\\s*[x×X]\\s*([0-9]+)\$")
     private val janCode = Regex("^(?:JAN\\s*:?\\s*)?(?:[0-9]{8}|[0-9]{13})\$", RegexOption.IGNORE_CASE)
     private val leadingStars = Regex("^[*★\\s]+")
-    private val leadingQuantity = Regex("""^(?:×\s*[0-9]+|[xX]\s+[0-9]+|[0-9]+\s*(?:[x×X]|個(?!\s*入り)|点|本|杯|枚|皿|人前|コ))\s+""")
+    private val leadingQuantity =
+        Regex("""^(?:×\s*[0-9]+|[xX]\s+[0-9]+|[0-9]+\s*(?:[x×X]|(?:個|点|本|杯|枚|皿|人前|コ)(?!\s+(?:入|組|セット|パック))))\s+""")
     private val letter = Regex("\\p{L}")
 
     private val priceSuffixBox = Regex("^(?:[※*軽外内]\\s*\\)?|\\))$")

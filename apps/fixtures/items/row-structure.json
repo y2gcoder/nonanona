@@ -1,5 +1,20 @@
 [
   {
+    "name": "모델 번호와 포장 수량은 상품명에 남긴다",
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 430, "ocrTotal": 430,
+    "lines": [
+      {"id": 1, "text": "X5 ケーブル ¥150", "x": 0.1, "y": 0.20, "width": 0.80, "height": 0.027},
+      {"id": 2, "text": "x5 アダプター ¥160", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.027},
+      {"id": 3, "text": "2個 入りクッキー ¥120", "x": 0.1, "y": 0.28, "width": 0.80, "height": 0.027},
+      {"id": 4, "text": "合計 430円", "x": 0.1, "y": 0.34, "width": 0.80, "height": 0.027}
+    ],
+    "items": [
+      {"id": "ocr-1", "sourceLineIDs": [1], "text": "X5 ケーブル ¥150", "name": "X5 ケーブル", "amount": 150, "flags": ["quantity"]},
+      {"id": "ocr-2", "sourceLineIDs": [2], "text": "x5 アダプター ¥160", "name": "x5 アダプター", "amount": 160, "flags": ["quantity"]},
+      {"id": "ocr-3", "sourceLineIDs": [3], "text": "2個 入りクッキー ¥120", "name": "2個 入りクッキー", "amount": 120, "flags": ["quantity"]}
+    ]
+  },
+  {
     "name": "숫자에 붙은 軽 표시는 가격으로 읽는다",
     "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 300, "ocrTotal": 300,
     "lines": [
@@ -50,18 +65,20 @@
   },
   {
     "name": "별과 앞 수량을 이름에서 빼고 숫자가 붙은 상품명은 보존한다",
-    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 660, "ocrTotal": 660,
+    "pixelWidth": 1000, "pixelHeight": 1000, "receiptTotal": 870, "ocrTotal": 870,
     "lines": [
       {"id": 1, "text": "*★ ２個 緑茶", "x": 0.1, "y": 0.20, "width": 0.21, "height": 0.027},
       {"id": 2, "text": "¥240", "x": 0.79, "y": 0.20, "width": 0.11, "height": 0.027},
       {"id": 3, "text": "×3 ほうじ茶 ¥300", "x": 0.1, "y": 0.24, "width": 0.80, "height": 0.027},
       {"id": 4, "text": "2個入りクッキー ¥120", "x": 0.1, "y": 0.28, "width": 0.80, "height": 0.027},
-      {"id": 5, "text": "合計 660円", "x": 0.1, "y": 0.34, "width": 0.80, "height": 0.027}
+      {"id": 5, "text": "x 3 麦茶 ¥210", "x": 0.1, "y": 0.32, "width": 0.80, "height": 0.027},
+      {"id": 6, "text": "合計 870円", "x": 0.1, "y": 0.38, "width": 0.80, "height": 0.027}
     ],
     "items": [
       {"id": "ocr-1", "sourceLineIDs": [1, 2], "text": "*★ ２個 緑茶 ¥240", "name": "緑茶", "amount": 240, "flags": ["quantity"]},
       {"id": "ocr-3", "sourceLineIDs": [3], "text": "×3 ほうじ茶 ¥300", "name": "ほうじ茶", "amount": 300, "flags": ["quantity"]},
-      {"id": "ocr-4", "sourceLineIDs": [4], "text": "2個入りクッキー ¥120", "name": "2個入りクッキー", "amount": 120, "flags": ["quantity"]}
+      {"id": "ocr-4", "sourceLineIDs": [4], "text": "2個入りクッキー ¥120", "name": "2個入りクッキー", "amount": 120, "flags": ["quantity"]},
+      {"id": "ocr-5", "sourceLineIDs": [5], "text": "x 3 麦茶 ¥210", "name": "麦茶", "amount": 210, "flags": ["quantity"]}
     ]
   },
   {

@@ -736,13 +736,8 @@ internal object NumberSpan {
 
     fun hasAttachedDate(text: String) = attachedDate.matches(compact(text))
 
-    /** [words]는 (낱말 글자, [왼, 위, 오, 아래] 픽셀). */
-    fun box(
-        words: List<Pair<String, List<Double>>>,
-        lineText: String = words.joinToString("") { it.first },
-        lineHeight: Double? = null,
-    ): List<Double>? {
-        if (hasAttachedDate(lineText)) return attachedDateBox(lineText, words, lineHeight)
+    /** [words]는 (낱말 글자, [왼, 위, 오, 아래]). */
+    fun box(words: List<Pair<String, List<Double>>>): List<Double>? {
         if (words.isEmpty() || words.any { SensitiveText.isMixed(it.first) }) return null
         val protected = words.filter { SensitiveText.isProtectedBox(it.first) }
         val number =
@@ -757,12 +752,13 @@ internal object NumberSpan {
         return box.takeUnless { overlaps }
     }
 
-    // 日·일이 일과 거래번호의 경계를 확정한다. OCR 상자도 그 경계에서 갈라지고 두 범위가 겹치지 않아야 한다.
+    // 日·일에서 갈라진 OCR 상자로 날짜 범위를 확인한다. 사이 여백과 번호는 가림 띠 안에 남는다.
     fun attachedDateBox(
-        lineText: String,
+        line: LineGeometry,
         parts: List<Pair<String, List<Double>>>,
-        lineHeight: Double?,
     ): List<Double>? {
+        if (!line.isReliablyHorizontal) return null
+        val lineText = line.line.text
         val text = compact(lineText)
         val date = attachedDate.matchEntire(text)?.groupValues?.get(1) ?: return null
         if (ProposalBuilder.isoDate(date) == null || compact(parts.joinToString("") { it.first }) != text) return null
@@ -772,10 +768,9 @@ internal object NumberSpan {
         if (parts.any { (_, b) -> b[0] >= b[2] || b[1] >= b[3] }) return null
         val dateBox = enclosingBox(parts.take(boundary))
         val numberBox = enclosingBox(parts.drop(boundary))
-        val height = lineHeight ?: (maxOf(dateBox[3], numberBox[3]) - minOf(dateBox[1], numberBox[1]))
-        val pad = ceil(maxOf(8.0, height * 0.3)) + 1
+        val pad = ceil(maxOf(8.0, line.textHeight * 0.3)) + 1
         val verticalOverlap = minOf(dateBox[3], numberBox[3]) - maxOf(dateBox[1], numberBox[1])
-        return numberBox.takeIf {
+        return dateBox.takeIf {
             numberBox[0] - dateBox[2] >= pad && verticalOverlap >= 0.5 * minOf(dateBox[3] - dateBox[1], numberBox[3] - numberBox[1])
         }
     }
@@ -965,8 +960,8 @@ internal object MaskSelector {
         // 예약·확인 코드 상자(#142)는 안내를 바꾸지 않고 가림만 더한다(iOS와 같다).
         chosen += BookingCodes.find(ocr.lines, ocr.pixelWidth, ocr.pixelHeight).codes
         val ids = ocr.lines.map { it.id }.filter { it in chosen }
-        // 낱말 상자로 번호 부분을 나눈 줄([OcrLine.numberBox])은 그 부분만 덮으므로 섞인 줄 안내가 없다.
-        val mixed = ocr.lines.any { it.id in chosen && it.numberBox == null && SensitiveText.isMixed(it.text) }
+        // 번호 또는 날짜의 위치가 확인된 줄은 섞인 줄 안내를 하지 않는다.
+        val mixed = ocr.lines.any { it.id in chosen && it.numberBox == null && it.dateBox == null && SensitiveText.isMixed(it.text) }
         return MaskSelection(ids, unpaired, skew, LineGeometry.spread(geometry), mixed)
     }
 
@@ -1151,6 +1146,7 @@ object OcrTiles {
                             height = l.height * tile.height / height,
                             corners = l.corners?.mapIndexed { i, v -> if (i % 2 == 0) v else (tile.top + v * tile.height) / height },
                             numberBox = l.numberBox?.mapIndexed { i, v -> if (i % 2 == 0) v else (tile.top + v * tile.height) / height },
+                            dateBox = l.dateBox?.mapIndexed { i, v -> if (i % 2 == 0) v else (tile.top + v * tile.height) / height },
                         )
                     val top = line.y * height
                     val bottom = (line.y + line.height) * height

@@ -1,6 +1,8 @@
 package app.nonanona
 
+import app.nonanona.feature.receiptimport.LineGeometry
 import app.nonanona.feature.receiptimport.NumberSpan
+import app.nonanona.feature.receiptimport.OcrLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,6 +33,14 @@ class MaskSpanTest {
     }
 
     @Test
+    fun aNarrowGapKeepsTheExistingWordSplit() {
+        val date = "2026年11月08日" to listOf(40.0, 600.0, 150.0, 620.0)
+        val number = "012345" to listOf(152.0, 600.0, 226.0, 620.0)
+        assertEquals(number.second, NumberSpan.box(listOf(date, number)))
+        assertNull(NumberSpan.box(listOf(date.first + number.first to listOf(40.0, 600.0, 226.0, 620.0))))
+    }
+
+    @Test
     fun attachedDateNeedsAnExplicitBoundaryAndCompleteSymbolBounds() {
         val date = "2026年11月08日"
         val text = date + "012345"
@@ -39,10 +49,25 @@ class MaskSpanTest {
                 val x = index * 10.0 + if (index >= date.length) 10 else 0
                 glyph.toString() to listOf(x, 600.0, x + 10, 620.0)
             }
-        assertEquals(listOf(120.0, 600.0, 180.0, 620.0), NumberSpan.attachedDateBox(text, symbols, 20.0))
-        assertNull(NumberSpan.attachedDateBox(text, symbols.dropLast(1), 20.0))
-        val undelimited = text.replace("08日", "08")
-        assertNull(NumberSpan.attachedDateBox(undelimited, symbols.filter { it.first != "日" }, 20.0))
+        val line = OcrLine(1, text, 0.0, 0.6, 0.18, 0.02, listOf(0.0, 0.6, 0.18, 0.6, 0.18, 0.62, 0.0, 0.62))
+        val geometry = LineGeometry.of(line, 1000, 1000)
+        val dateBox = listOf(0.0, 600.0, 110.0, 620.0)
+        assertEquals(dateBox, NumberSpan.attachedDateBox(geometry, symbols))
+        val elements =
+            listOf(
+                "2026年" to listOf(0.0, 600.0, 50.0, 620.0),
+                "11月" to listOf(50.0, 600.0, 80.0, 620.0),
+                "08日" to listOf(80.0, 600.0, 110.0, 620.0),
+                "012345" to listOf(120.0, 600.0, 180.0, 620.0),
+            )
+        assertNull(NumberSpan.box(elements))
+        assertEquals(dateBox, NumberSpan.attachedDateBox(geometry, elements))
+        assertNull(NumberSpan.attachedDateBox(geometry, symbols.dropLast(1)))
+        val undelimited = line.copy(text = text.replace("08日", "08"))
+        assertNull(NumberSpan.attachedDateBox(LineGeometry.of(undelimited, 1000, 1000), symbols.filter { it.first != "日" }))
+        val tilted = line.copy(corners = listOf(0.0, 0.6, 0.18, 0.62, 0.18, 0.64, 0.0, 0.62))
+        assertNull(NumberSpan.attachedDateBox(LineGeometry.of(tilted, 1000, 1000), symbols))
+        assertNull(NumberSpan.attachedDateBox(LineGeometry.of(line.copy(corners = null), 1000, 1000), symbols))
     }
 
     @Test

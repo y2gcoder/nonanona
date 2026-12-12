@@ -199,6 +199,51 @@ class MaskContractTest {
     }
 
     @Test
+    fun attachedDateCutsOnlyItsOwnMask() {
+        val line = box(1, "2026年11月08日012345", 0.05, 0.5, 0.3, 0.025)
+        val date = listOf(0.05, 0.5, 0.19, 0.525)
+        val proposal = propose(line.copy(dateBox = date))
+        val decoded = OcrProposal.fromJson(proposal.toJson())
+        assertEquals(
+            date,
+            decoded.ocr.lines
+                .last()
+                .dateBox,
+        )
+        val masks = shapesOf(decoded)
+        assertFalse(masks.covers(100.5, 615.5))
+        // OCR이 놓친 첫 자리는 날짜 상자와 인식한 여섯 자리 사이에 있어도 덮는다.
+        for (x in 152 until 180) assertTrue(masks.covers(x + 0.5, 615.5))
+        assertTrue(masks.covers(200.5, 615.5))
+        assertTrue(masks.covers(350.5, 615.5))
+        assertTrue(masks.covers(100.5, 596.5))
+
+        val selected = setOf(1)
+        val required = Masking.mustCover(decoded.ocr.lines, selected, selected, width, height)
+        assertFalse(required.covers(100.5, 615.5))
+        assertTrue(required.covers(165.5, 615.5))
+        assertTrue(Masking.shapes(decoded.ocr.lines, selected, emptySet(), width, height).covers(100.5, 615.5))
+
+        val manual = box(2, "メモ", 0.11, 0.51, 0.03, 0.01)
+        assertTrue(Masking.shapes(decoded.ocr.lines + manual, selected + 2, selected, width, height).covers(100.5, 615.5))
+
+        val legacy = OcrProposal.fromJson(propose(line).toJson())
+        assertEquals(
+            null,
+            legacy.ocr.lines
+                .last()
+                .dateBox,
+        )
+        assertTrue(shapesOf(legacy).covers(100.5, 615.5))
+        assertTrue(MaskDoubt.MixedLine in legacy.maskCheck.doubts)
+        assertFalse(MaskDoubt.MixedLine in decoded.maskCheck.doubts)
+
+        val tile = OcrTiles.Tile(600, 800)
+        val merged = OcrTiles.merge(width, 1600, listOf(tile to OcrResult(width, tile.height, decoded.ocr.lines.takeLast(1))))
+        assertEquals(listOf(0.05, 0.625, 0.19, 0.6375), merged.lines.single().dateBox)
+    }
+
+    @Test
     fun janAmountRestoreDoesNotUncoverOtherBandOrAnOverlappingFragment() {
         fun at(
             id: Int,
@@ -237,6 +282,10 @@ class MaskContractTest {
 
         val fragment = at(7, "3", 230, 594, 237, 600)
         assertTrue(shapesOf(propose(jan, *rows, fragment)).covers(x, above))
+
+        val labeledRows = rows.copyOf()
+        labeledRows[0] = rows[0].copy(text = "取引番号")
+        assertTrue(shapesOf(propose(jan, *labeledRows)).covers(x, above))
     }
 
     @Test

@@ -168,27 +168,69 @@ object Masking {
                     band(g, theta, width, height, uFrom, uTo)
                 }
             }
+        val dateBoxes =
+            chosen.mapIndexed { index, line ->
+                line.dateBox
+                    ?.takeIf {
+                        line.id in suggested && line.numberBox == null && bands[index] is MaskShape.Rect && it.size == 4 &&
+                            NumberSpan.hasAttachedDate(line.text)
+                    }?.let { (l, t, r, b) ->
+                        MaskShape.Rect(
+                            ceil(l * width).toInt(),
+                            ceil(t * height).toInt(),
+                            floor(r * width).toInt(),
+                            floor(b * height).toInt(),
+                        )
+                    }
+            }
         val itemAmounts = janNeighborAmounts(geometry, chosen, suggested, bands)
         val restores = (keeps + itemAmounts).map { MaskShape.Restore(boxShape(it.line, null, width, height)) }
         // 반드시 덮을 상자: 사용자가 더한 줄은 줄 상자 전체(숫자 유무와 무관, 사용자가 고른 것이라 되돌리지 않는다). 추천 줄은
         // 번호(숫자·가림 기호)가 든 줄만(섞인 줄은 번호 부분). 숫자 없는 추천 라벨 줄(승인, 결제 카드)은 띠로만 덮어 보존 상자는 되돌린다.
         val covers =
-            chosen.mapNotNull { line ->
-                when {
-                    line.id !in suggested -> {
-                        boxShape(line, null, width, height)
-                    }
+            chosen.flatMapIndexed { index, line ->
+                if (line.id !in suggested) return@flatMapIndexed listOf(boxShape(line, null, width, height))
+                if (SensitiveText.normalized(line.text).none { it.isDigit() || it in "*●•#×" }) return@flatMapIndexed emptyList()
+                val part = line.numberBox?.takeIf { it.size == 4 && SensitiveText.isMixed(line.text) }
+                boxShape(line, part, width, height).exceptDate(dateBoxes[index])
+            }
+        // 이 줄의 띠와 상자에서만 날짜를 뺀다. 번호 앞 여백과 다른 가림의 겹친 픽셀은 남는다.
+        val visibleDateBands = bands.flatMapIndexed { index, shape -> shape.exceptDate(dateBoxes[index]) }
+        return Triple(visibleDateBands, restores, covers + fragmentCovers.distinct().map { boxShape(it, null, width, height) })
+    }
 
-                    SensitiveText.normalized(line.text).any { it.isDigit() || it in "*●•#×" } -> {
-                        boxShape(line, line.numberBox?.takeIf { it.size == 4 && SensitiveText.isMixed(line.text) }, width, height)
-                    }
+    private fun MaskShape.exceptDate(date: MaskShape.Rect?): List<MaskShape> {
+        if (date == null) return listOf(this)
+        val box =
+            when (this) {
+                is MaskShape.Rect -> {
+                    this
+                }
 
-                    else -> {
-                        null
-                    }
+                is MaskShape.Quad -> {
+                    MaskShape.Rect(
+                        floor(xs.min()).toInt(),
+                        floor(ys.min()).toInt(),
+                        ceil(xs.max()).toInt(),
+                        ceil(ys.max()).toInt(),
+                    )
+                }
+
+                is MaskShape.Restore -> {
+                    return listOf(this)
                 }
             }
-        return Triple(bands, restores, covers + fragmentCovers.distinct().map { boxShape(it, null, width, height) })
+        val left = maxOf(box.left, date.left)
+        val right = minOf(box.right, date.right)
+        val top = maxOf(box.top, date.top)
+        val bottom = minOf(box.bottom, date.bottom)
+        if (left >= right || top >= bottom) return listOf(this)
+        return listOf(
+            box.copy(bottom = top),
+            box.copy(top = bottom),
+            box.copy(right = left),
+            box.copy(left = right),
+        ).filter { it.left < it.right && it.top < it.bottom }
     }
 
     private val janCode = Regex("(?:JAN(?:コード)?\\s*:?\\s*)?((?:45|49)[0-9]{11})", RegexOption.IGNORE_CASE)

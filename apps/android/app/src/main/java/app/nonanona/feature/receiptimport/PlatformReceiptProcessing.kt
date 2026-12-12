@@ -11,7 +11,6 @@ import android.graphics.Rect
 import android.media.ExifInterface
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
@@ -173,27 +172,26 @@ class MlKitReceiptRecognizer : ReceiptRecognizer {
                             confidence = line.confidence.toDouble(),
                         )
                     if (!SensitiveText.isMixed(line.text)) return@mapIndexed recognized
+                    val elements = line.elements.mapNotNull { e -> e.boundingBox?.let { e.text to it.toBox() } }
+                    val number = NumberSpan.box(elements.map { (text, box) -> text to box.normalized(w, h) })
+                    if (number != null) return@mapIndexed recognized.copy(numberBox = number)
+                    if (!NumberSpan.hasAttachedDate(line.text)) return@mapIndexed recognized
                     val geometry = LineGeometry.of(recognized, bitmap.width, bitmap.height)
-                    val numberBox = numberBox(line, b.height().toDouble(), geometry)
-                    recognized.copy(numberBox = numberBox?.mapIndexed { index, value -> value / if (index % 2 == 0) w else h })
+                    val date =
+                        NumberSpan.attachedDateBox(geometry, elements)
+                            ?: NumberSpan.attachedDateBox(
+                                geometry,
+                                line.elements.flatMap { it.symbols }.mapNotNull { s -> s.boundingBox?.let { s.text to it.toBox() } },
+                            )
+                    recognized.copy(dateBox = date?.normalized(w, h))
                 }
         return OcrResult(bitmap.width, bitmap.height, lines)
     }
 
-    private fun numberBox(
-        line: Text.Line,
+    private fun List<Double>.normalized(
+        width: Double,
         height: Double,
-        geometry: LineGeometry,
-    ): List<Double>? {
-        val text = line.text
-        val attached = NumberSpan.hasAttachedDate(text)
-        if (attached && !geometry.isReliablyHorizontal) return null
-        val elements = line.elements.mapNotNull { e -> e.boundingBox?.let { e.text to it.toBox() } }
-        val number = NumberSpan.box(elements, text, height)
-        if (number != null || !attached) return number
-        val symbols = line.elements.flatMap { it.symbols }.mapNotNull { s -> s.boundingBox?.let { s.text to it.toBox() } }
-        return NumberSpan.attachedDateBox(text, symbols, height)
-    }
+    ) = mapIndexed { i, value -> value / if (i % 2 == 0) width else height }
 
     private fun Rect.toBox() = listOf(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
 }

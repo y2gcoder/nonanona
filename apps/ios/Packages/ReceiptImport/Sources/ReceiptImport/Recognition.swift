@@ -57,7 +57,7 @@ public struct OCRProposal: Codable, Equatable, Sendable {
   public let suggestedMaskLineIDs: [Int]
   /// 옛 초안에는 재확인 결과가 없으므로 검토 화면에서 확인을 안내한다.
   public internal(set) var needsMaskReview: Bool? = nil
-  /// 행 보정 뒤에만 연결된 합계는 원본에서 확인하도록 안내한다.
+  /// 보정 행에서 찾았거나 독립된 합계가 서로 다르면 원본에서 확인하도록 안내한다.
   public internal(set) var needsTotalReview: Bool? = nil
 
   /// 가림 표시와 PNG 굽기가 공유하는 왼쪽 위 기준 0~1 좌표.
@@ -446,7 +446,7 @@ enum ProposalBuilder {
       fields: ProposedFields(date: date, amountMinor: total.amount, currency: currency, merchant: merchant),
       suggestedMaskLineIDs: masks.ids.sorted(),
       needsMaskReview: masks.unmatchedLabel || masks.isTilted,
-      needsTotalReview: total.needsReview ? true : nil)
+      needsTotalReview: total.needsReview || hasConflictingTotal(rows, masked: masks.ids, total: total) ? true : nil)
   }
 
   static let phoneLabel =
@@ -855,6 +855,36 @@ enum ProposalBuilder {
       let word = total(rows, keyword: amountLabel, masked: masked, strict: true), sameGroups(main, word)
     else { return main }
     return word
+  }
+
+  private static let reviewTotalLabel = "^\(whitespace)*(合計(?:金額)?|합계)"
+  private static let reviewDiscountSection = "\(captureSection)|割引|値引|クーポン"
+
+  private static func hasConflictingTotal(_ rows: ProposalRows, masked: Set<Int>, total: Total) -> Bool {
+    guard let currency = total.currency, let label = firstGroup(reviewTotalLabel, total.text) else { return false }
+    let prefix = "^\(whitespace)*\(label)"
+
+    func amount(_ text: String) -> Total? {
+      guard let match = firstRange(prefix, text) else { return nil }
+      return captureAmount((text as NSString).substring(from: NSMaxRange(match)))
+    }
+
+    func independent(_ line: OCRLine) -> Bool {
+      guard !masked.contains(line.id), !rows.blocks(line) else { return false }
+      let row = rows.captureRow(of: line)
+      guard row.count == 1 else { return false }
+      let above = rows.rowsAbove(row) { up in up.contains { contains(negativeAmount, $0.text) } }
+      return !above.contains { up in up.contains { contains(reviewDiscountSection, $0.text) } }
+    }
+
+    guard let selected = amount(total.text), selected.currency == currency, selected.amount == total.amount
+    else { return false }
+    let conflicting = rows.lines.contains { line in
+      guard let other = amount(line.text), other.currency == currency, other.amount != total.amount
+      else { return false }
+      return independent(line)
+    }
+    return conflicting && rows.lines.contains { $0.text == total.text && independent($0) }
   }
 
   /// 결제 캡처 합계. 라벨마다 후보를 하나 읽고(`captureCandidate`) 후보 금액이 모두 같을 때만 쓴다. 금액이 서로 다르면(할인 전 소계와 결제

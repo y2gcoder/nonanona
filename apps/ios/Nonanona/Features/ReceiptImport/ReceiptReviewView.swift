@@ -362,7 +362,7 @@ struct ReceiptReviewView: View {
       .plainListRow(vertical: Spacing.s)
       VStack(alignment: .leading, spacing: Spacing.m) {
         if content.proposal?.needsTotalReview == true {
-          Text("기울어진 사진에서 찾은 합계예요. 원본의 합계와 비교해 주세요.")
+          Text("합계가 정확한지 원본과 비교해 주세요.")
             .textRole(.supporting).foregroundStyle(Palette.contentSecondary)
         }
         Text("통화는 영수증에 적힌 통화예요. 원화 금액은 여행방에서 방장이 확인해요.")

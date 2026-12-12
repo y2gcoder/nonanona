@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""실제 앱에서 미리보기 재번역 → force-stop → 같은 품목 화면 → 제안 적용을 검증한다.
+"""품목 화면의 PDF 가져오기 알림과 실제 앱의 재번역 제안 복원·적용을 검증한다.
 
 사용: ANDROID_SERIAL=emulator-PORT python3 -I apps/android/scripts/e2e_item_retranslation.py <test debug.apk> [증거 폴더]
 지정한 전용 에뮬레이터에 가상 영수증과 장부를 준비한다. 실제 로그인·번역 서비스는 사용하지 않는다.
@@ -16,7 +16,9 @@ import e2e as base  # noqa: E402
 
 u = base.u
 PKG = base.PKG
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures/items/receipt-i01.png"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+FIXTURE = FIXTURES / "items/receipt-i01.png"
+BROKEN_PDF = FIXTURES / "pdf/broken.pdf"
 FOLDER = "NonanonaRetranslation"
 TRIP = "가상 재번역 여행"
 LINE = "ocr-10"
@@ -53,8 +55,9 @@ def main():
     u.sh(f"run-as {PKG} mkdir -p files")
     u.sh(f"printf 'itemRetranslation=preview\\ne2eRetranslationLedger=true\\n' | run-as {PKG} tee files/debug-processing.properties")
     u.sh(f"mkdir -p /sdcard/Pictures/{FOLDER}")
-    u.adb("push", str(FIXTURE), f"/sdcard/Pictures/{FOLDER}/")
-    u.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{FOLDER}/{FIXTURE.name}")
+    for file in (FIXTURE, BROKEN_PDF):
+        u.adb("push", str(file), f"/sdcard/Pictures/{FOLDER}/")
+        u.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{FOLDER}/{file.name}")
     launch()
     base.share_from_files(FIXTURE.name, folder=FOLDER)
     u.tap(u.wait(id="draft_row", timeout=30))
@@ -65,6 +68,12 @@ def main():
     u.tap(u.wait(id="home_login"))
     u.tap(u.wait(id="login_google"))
     open_items()
+    base.share_from_files(BROKEN_PDF.name, folder=FOLDER)
+    u.wait(text="열 수 없는 PDF 1개는 담지 못했어요.", timeout=10)
+    base.shot("invalid-pdf-notice")
+    assert u.find(id="item_split_screen"), "PDF 가져오기 알림을 같은 품목 화면에서 표시해야 한다"
+    base.log("품목 화면에서 열 수 없는 PDF 알림을 표시함")
+
     u.tap(u.scroll_to(id=f"item_{LINE}_retranslate", timeout=60))
     u.tap(u.wait(text="확인하고 다시 번역"))
     u.wait(text=NAME)

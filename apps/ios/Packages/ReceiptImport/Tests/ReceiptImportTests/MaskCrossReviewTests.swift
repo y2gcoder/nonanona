@@ -54,6 +54,10 @@ struct MaskCrossReviewTests {
     let cases = [
       [line(0, "会員番号", 40, 120), line(1, "2612", 180, 224), line(2, "30", 248, 270), line(3, "29", 285, 307)],
       [
+        line(0, "会員番号", 388, 468, y: 0.601), line(1, "2612", 532, 576, y: 0.602),
+        line(2, "30", 599, 621, y: 0.599), line(3, "29", 643, 665, y: 0.598),
+      ],
+      [
         line(0, "예약", 40, 80), line(1, "9", 182, 193), line(2, "4", 195, 206), line(4, "61", 209, 231),
         line(3, "150", 242, 275),
       ],
@@ -73,10 +77,12 @@ struct MaskCrossReviewTests {
       let tailLeft = tail.x * 1000
       let quantity = line(5, "Qty", tailLeft - 10, tailLeft - 1)
       let price = line(5, "¥30", tailLeft - 10, tailLeft - 1)
-      let distant = line(3, tail.text, 400, 440)
+      let distant = line(3, tail.text, tailLeft + 100, tailLeft + 140)
       #expect(try proposal(lines + [quantity]).needsMaskReview == false)
       #expect(try proposal(lines + [price]).needsMaskReview == false)
       #expect(try proposal(prefix + [distant]).needsMaskReview == false)
+      #expect(try proposal(prefix + [line(3, "¥29", tailLeft, tailLeft + 33)]).needsMaskReview == false)
+      #expect(try proposal(prefix + [line(3, "2026.11.04", tailLeft, tailLeft + 110)]).needsMaskReview == false)
     }
     let unpairedBooking = try proposal([line(0, "予約番号", 40, 120), line(1, "AB8978", 400, 466)])
     #expect(unpairedBooking.needsMaskReview == true)

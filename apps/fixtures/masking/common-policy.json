@@ -45,6 +45,23 @@
       "expect": {"masked": {"line": [40, 600, 236, 620]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
     },
     {
+      "id": "attached-transaction-after-date-without-padding-gap",
+      "reviews": ["issue:70"],
+      "lines": [
+        {
+          "text": "2026年11月08日012345",
+          "box": [40, 600, 226, 620],
+          "words": [
+            {"text": "2026年", "box": [40, 600, 88, 620]},
+            {"text": "11月", "box": [90, 600, 118, 620]},
+            {"text": "08日", "box": [120, 600, 150, 620]},
+            {"text": "012345", "box": [152, 600, 226, 620]}
+          ]
+        }
+      ],
+      "expect": {"masked": {"line": [40, 600, 226, 620]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
+    },
+    {
       "id": "jan-band-over-adjacent-item-amounts",
       "reviews": ["issue:70"],
       "size": [280, 1200],

@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.media.ExifInterface
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
@@ -159,31 +161,41 @@ class MlKitReceiptRecognizer : ReceiptRecognizer {
                         line.cornerPoints
                             ?.takeIf { it.size == 4 }
                             ?.flatMap { listOf(it.x / w, it.y / h) }
-                    // 가격·날짜가 섞인 줄은 낱말 상자로 번호 부분만 덮을 수 있는지 본다.
-                    val numberBox =
-                        if (SensitiveText.isMixed(line.text)) {
-                            NumberSpan.box(
-                                line.elements.mapNotNull { e ->
-                                    e.boundingBox?.let { eb -> e.text to listOf(eb.left / w, eb.top / h, eb.right / w, eb.bottom / h) }
-                                },
-                            )
-                        } else {
-                            null
-                        }
-                    OcrLine(
-                        i,
-                        line.text,
-                        b.left / w,
-                        b.top / h,
-                        b.width() / w,
-                        b.height() / h,
-                        corners,
-                        numberBox,
-                        line.confidence.toDouble(),
-                    )
+                    val recognized =
+                        OcrLine(
+                            i,
+                            line.text,
+                            b.left / w,
+                            b.top / h,
+                            b.width() / w,
+                            b.height() / h,
+                            corners,
+                            confidence = line.confidence.toDouble(),
+                        )
+                    if (!SensitiveText.isMixed(line.text)) return@mapIndexed recognized
+                    val geometry = LineGeometry.of(recognized, bitmap.width, bitmap.height)
+                    val numberBox = numberBox(line, b.height().toDouble(), geometry)
+                    recognized.copy(numberBox = numberBox?.mapIndexed { index, value -> value / if (index % 2 == 0) w else h })
                 }
         return OcrResult(bitmap.width, bitmap.height, lines)
     }
+
+    private fun numberBox(
+        line: Text.Line,
+        height: Double,
+        geometry: LineGeometry,
+    ): List<Double>? {
+        val text = line.text
+        val attached = NumberSpan.hasAttachedDate(text)
+        if (attached && !geometry.isReliablyHorizontal) return null
+        val elements = line.elements.mapNotNull { e -> e.boundingBox?.let { e.text to it.toBox() } }
+        val number = NumberSpan.box(elements, text, height)
+        if (number != null || !attached) return number
+        val symbols = line.elements.flatMap { it.symbols }.mapNotNull { s -> s.boundingBox?.let { s.text to it.toBox() } }
+        return NumberSpan.attachedDateBox(text, symbols, height)
+    }
+
+    private fun Rect.toBox() = listOf(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
 }
 
 /** 새 ARGB 비트맵에 검은 사각형을 굽는다. 확인한 경우에만 불린다. */

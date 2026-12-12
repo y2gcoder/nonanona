@@ -168,7 +168,8 @@ object Masking {
                     band(g, theta, width, height, uFrom, uTo)
                 }
             }
-        val restores = keeps.map { MaskShape.Restore(boxShape(it.line, null, width, height)) }
+        val itemAmounts = janNeighborAmounts(geometry, chosen, suggested, bands)
+        val restores = (keeps + itemAmounts).map { MaskShape.Restore(boxShape(it.line, null, width, height)) }
         // 반드시 덮을 상자: 사용자가 더한 줄은 줄 상자 전체(숫자 유무와 무관, 사용자가 고른 것이라 되돌리지 않는다). 추천 줄은
         // 번호(숫자·가림 기호)가 든 줄만(섞인 줄은 번호 부분). 숫자 없는 추천 라벨 줄(승인, 결제 카드)은 띠로만 덮어 보존 상자는 되돌린다.
         val covers =
@@ -188,6 +189,84 @@ object Masking {
                 }
             }
         return Triple(bands, restores, covers + fragmentCovers.distinct().map { boxShape(it, null, width, height) })
+    }
+
+    private val janCode = Regex("(?:JAN(?:コード)?\\s*:?\\s*)?((?:45|49)[0-9]{11})", RegexOption.IGNORE_CASE)
+    private val bareItemAmount = Regex("[1-9][0-9]{0,4}|[1-9][0-9]?,[0-9]{3}")
+    private val japaneseItemName = Regex("[\u3040-\u30FF\u3400-\u9FFF]{2,}")
+
+    private fun isJan(text: String): Boolean {
+        val digits = janCode.matchEntire(SensitiveText.normalized(text).trim())?.groupValues?.get(1) ?: return false
+        return digits.withIndex().sumOf { (i, digit) -> (digit - '0') * (if (i % 2 == 0) 1 else 3) } % 10 == 0
+    }
+
+    /** JAN 띠의 위아래 여백만 닿은 두 품목 행. 코드·같은 행 조각을 가린 채 오른쪽 가격 칸만 되돌린다. */
+    private fun janNeighborAmounts(
+        geometry: List<LineGeometry>,
+        chosen: List<OcrLine>,
+        suggested: Set<Int>,
+        bands: List<MaskShape>,
+    ): List<LineGeometry> {
+        val selected = chosen.map { it.id }.toSet()
+        val jan = chosen.indices.filter { i -> chosen[i].id in suggested && bands[i] is MaskShape.Rect && isJan(chosen[i].text) }
+        if (jan.isEmpty()) return emptyList()
+        val amounts =
+            geometry.filter { amount ->
+                amount.line.id !in selected && amount.line.corners != null &&
+                    bareItemAmount.matches(SensitiveText.normalized(amount.line.text).trim())
+            }
+        val permittedBands = mutableMapOf<LineGeometry, MutableSet<Int>>()
+        for (index in jan) {
+            val code = geometry.first { it.line.id == chosen[index].id }
+            if (!code.isReliablyHorizontal) continue
+            val (codeLeft, codeRight) = code.uRange(0.0)
+            val (codeTop, codeBottom) = code.vRange(0.0)
+            val pad = maxOf(8.0, code.textHeight * 0.3)
+            val candidates =
+                amounts.filter { amount ->
+                    val (left, right) = amount.uRange(0.0)
+                    val (top, bottom) = amount.vRange(0.0)
+                    if (left < codeRight + pad || (bottom > codeTop - 1 && top < codeBottom + 1) || !bands[index].overlaps(amount)) {
+                        return@filter false
+                    }
+                    if (geometry.any { it !== amount && it.overlaps(left, top, right, bottom) }) return@filter false
+                    val name = geometry.filter { it !== amount && sameRowOf(it, amount, 0.0) }.singleOrNull() ?: return@filter false
+                    val (nameLeft, nameRight) = name.uRange(0.0)
+                    val (nameTop, nameBottom) = name.vRange(0.0)
+                    name.line.id !in selected && nameRight <= left && abs(nameLeft - codeLeft) <= code.textHeight &&
+                        abs(nameTop + nameBottom - top - bottom) <= 0.5 * minOf(nameBottom - nameTop, bottom - top) &&
+                        japaneseItemName.matches(SensitiveText.normalized(name.line.text).trim()) &&
+                        !SensitiveText.isSensitive(name.line.text) && !SensitiveText.hasPriceOrDate(name.line.text) &&
+                        !SensitiveText.isFieldName(name.line.text) && !SensitiveText.isStoreBox(name.line.text)
+                }
+            val above = candidates.singleOrNull { it.vRange(0.0).second < codeTop } ?: continue
+            val below = candidates.singleOrNull { it.vRange(0.0).first > codeBottom } ?: continue
+            if (abs(above.uRange(0.0).second - below.uRange(0.0).second) > 0.5 * minOf(above.textHeight, below.textHeight)) continue
+            for (amount in listOf(above, below)) permittedBands.getOrPut(amount) { mutableSetOf() } += index
+        }
+        return permittedBands
+            .filter { (amount, permitted) ->
+                bands.indices.none { it !in permitted && bands[it].overlaps(amount) }
+            }.keys
+            .toList()
+    }
+
+    private fun MaskShape.overlaps(line: LineGeometry): Boolean =
+        when (this) {
+            is MaskShape.Rect -> line.overlaps(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
+            is MaskShape.Quad -> line.overlaps(xs.min(), ys.min(), xs.max(), ys.max())
+            is MaskShape.Restore -> area.overlaps(line)
+        }
+
+    private fun LineGeometry.overlaps(
+        left: Double,
+        top: Double,
+        right: Double,
+        bottom: Double,
+    ): Boolean {
+        val (l, r) = uRange(0.0)
+        val (t, b) = vRange(0.0)
+        return l < right && r > left && t < bottom && b > top
     }
 
     private fun sameRowOf(

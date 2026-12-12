@@ -145,9 +145,13 @@ class CommonMaskPolicyTest {
             val words = line.optJSONArray("words")
             val numberBox =
                 if (words != null && SensitiveText.isMixed(text)) {
-                    NumberSpan.box(
-                        words.objects().map { word -> word.getString("text") to word.getJSONArray("box").normalizedBox(width, height) },
-                    )
+                    NumberSpan
+                        .box(
+                            words.objects().map { word ->
+                                val wordBox = word.getJSONArray("box")
+                                word.getString("text") to (0 until wordBox.length()).map(wordBox::getDouble)
+                            },
+                        )?.mapIndexed { i, value -> value / if (i % 2 == 0) width else height }
                 } else {
                     line.optJSONArray("numberBox")?.normalizedBox(width, height)
                 }

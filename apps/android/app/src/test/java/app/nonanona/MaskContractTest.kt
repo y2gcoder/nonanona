@@ -199,6 +199,47 @@ class MaskContractTest {
     }
 
     @Test
+    fun janAmountRestoreDoesNotUncoverOtherBandOrAnOverlappingFragment() {
+        fun at(
+            id: Int,
+            text: String,
+            left: Int,
+            top: Int,
+            right: Int,
+            bottom: Int,
+        ) = box(
+            id,
+            text,
+            left.toDouble() / width,
+            top.toDouble() / height,
+            (right - left).toDouble() / width,
+            (bottom - top).toDouble() / height,
+        )
+        val jan = at(1, "4901234567894", 30, 600, 176, 612)
+        val rows =
+            arrayOf(
+                at(2, "緑茶", 30, 584, 100, 596),
+                at(3, "1,280", 210, 584, 255, 596),
+                at(4, "羊羹", 30, 616, 100, 628),
+                at(5, "780", 226, 616, 255, 628),
+            )
+        val x = 232.5
+        val above = 594.5
+        val below = 617.5
+        val janOnly = shapesOf(propose(jan, *rows))
+        assertFalse(janOnly.covers(x, above))
+        assertFalse(janOnly.covers(x, below))
+
+        val anotherBand = at(6, "0123456", 126, 574, 180, 587)
+        val twoBands = shapesOf(propose(jan, *rows, anotherBand))
+        assertTrue(twoBands.covers(x, above))
+        assertFalse(twoBands.covers(x, below))
+
+        val fragment = at(7, "3", 230, 594, 237, 600)
+        assertTrue(shapesOf(propose(jan, *rows, fragment)).covers(x, above))
+    }
+
+    @Test
     fun singleDigitOverlappingPricePromptsReview() =
         checkOverlappingDigit(
             fragmentRow(2, "0", 238, 249),

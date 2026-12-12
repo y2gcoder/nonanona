@@ -5,6 +5,7 @@ import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -257,6 +258,9 @@ internal class LineGeometry private constructor(
 
     /** 각도를 믿을 만큼 긴 줄(짧은 숫자 조각은 사진 전체 기울기를 쓴다). */
     val hasReliableAngle: Boolean get() = ownAngle != null && textWidth >= 3 * textHeight
+
+    val isReliablyHorizontal: Boolean
+        get() = hasReliableAngle && abs(MaskSelector.degrees(ownAngle!!)) < MaskThresholds.MIN_TILT_DEGREES
 
     /** θ로 되돌린 좌표에서 이 줄의 v 범위(위, 아래). */
     fun vRange(theta: Double): Pair<Double, Double> {
@@ -726,8 +730,19 @@ internal object SensitiveText {
  * 그러면 줄 전체를 덮고 안내한다: 번호 낱말이 없거나, 한 낱말 안에 번호와 가격·날짜가 붙었거나, 번호 상자가 가격·날짜 낱말과 겹친다.
  */
 internal object NumberSpan {
-    /** [words]는 (낱말 글자, [왼, 위, 오, 아래] 0~1). */
-    fun box(words: List<Pair<String, List<Double>>>): List<Double>? {
+    private val attachedDate = Regex("([0-9]{4}(?:年[0-9]{1,2}月[0-9]{1,2}日|년[0-9]{1,2}월[0-9]{1,2}일))[0-9]{6}")
+
+    private fun compact(text: String) = SensitiveText.normalized(text).filterNot(Char::isWhitespace)
+
+    fun hasAttachedDate(text: String) = attachedDate.matches(compact(text))
+
+    /** [words]는 (낱말 글자, [왼, 위, 오, 아래] 픽셀). */
+    fun box(
+        words: List<Pair<String, List<Double>>>,
+        lineText: String = words.joinToString("") { it.first },
+        lineHeight: Double? = null,
+    ): List<Double>? {
+        if (hasAttachedDate(lineText)) return attachedDateBox(lineText, words, lineHeight)
         if (words.isEmpty() || words.any { SensitiveText.isMixed(it.first) }) return null
         val protected = words.filter { SensitiveText.isProtectedBox(it.first) }
         val number =
@@ -737,16 +752,41 @@ internal object NumberSpan {
                     SensitiveText.normalized(text).any { it.isDigit() || it in "*●•#×" }
             }
         if (number.isEmpty() || protected.isEmpty()) return null
-        val box =
-            listOf(
-                number.minOf { it.second[0] },
-                number.minOf { it.second[1] },
-                number.maxOf { it.second[2] },
-                number.maxOf { it.second[3] },
-            )
+        val box = enclosingBox(number)
         val overlaps = protected.any { (_, p) -> minOf(box[2], p[2]) > maxOf(box[0], p[0]) }
         return box.takeUnless { overlaps }
     }
+
+    // 日·일이 일과 거래번호의 경계를 확정한다. OCR 상자도 그 경계에서 갈라지고 두 범위가 겹치지 않아야 한다.
+    fun attachedDateBox(
+        lineText: String,
+        parts: List<Pair<String, List<Double>>>,
+        lineHeight: Double?,
+    ): List<Double>? {
+        val text = compact(lineText)
+        val date = attachedDate.matchEntire(text)?.groupValues?.get(1) ?: return null
+        if (ProposalBuilder.isoDate(date) == null || compact(parts.joinToString("") { it.first }) != text) return null
+        val lengths = parts.runningFold(0) { length, (text, _) -> length + compact(text).length }
+        val boundary = lengths.indexOf(date.length)
+        if (boundary !in 1 until parts.size) return null
+        if (parts.any { (_, b) -> b[0] >= b[2] || b[1] >= b[3] }) return null
+        val dateBox = enclosingBox(parts.take(boundary))
+        val numberBox = enclosingBox(parts.drop(boundary))
+        val height = lineHeight ?: (maxOf(dateBox[3], numberBox[3]) - minOf(dateBox[1], numberBox[1]))
+        val pad = ceil(maxOf(8.0, height * 0.3)) + 1
+        val verticalOverlap = minOf(dateBox[3], numberBox[3]) - maxOf(dateBox[1], numberBox[1])
+        return numberBox.takeIf {
+            numberBox[0] - dateBox[2] >= pad && verticalOverlap >= 0.5 * minOf(dateBox[3] - dateBox[1], numberBox[3] - numberBox[1])
+        }
+    }
+
+    private fun enclosingBox(parts: List<Pair<String, List<Double>>>) =
+        listOf(
+            parts.minOf { it.second[0] },
+            parts.minOf { it.second[1] },
+            parts.maxOf { it.second[2] },
+            parts.maxOf { it.second[3] },
+        )
 }
 
 /** 가림 후보를 고른 결과. */

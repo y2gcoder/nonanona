@@ -31,6 +31,21 @@ class MaskSpanTest {
     }
 
     @Test
+    fun attachedDateNeedsAnExplicitBoundaryAndCompleteSymbolBounds() {
+        val date = "2026年11月08日"
+        val text = date + "012345"
+        val symbols =
+            text.mapIndexed { index, glyph ->
+                val x = index * 10.0 + if (index >= date.length) 10 else 0
+                glyph.toString() to listOf(x, 600.0, x + 10, 620.0)
+            }
+        assertEquals(listOf(120.0, 600.0, 180.0, 620.0), NumberSpan.attachedDateBox(text, symbols, 20.0))
+        assertNull(NumberSpan.attachedDateBox(text, symbols.dropLast(1), 20.0))
+        val undelimited = text.replace("08日", "08")
+        assertNull(NumberSpan.attachedDateBox(undelimited, symbols.filter { it.first != "日" }, 20.0))
+    }
+
+    @Test
     fun withoutEvidenceTheWholeLineIsMasked() {
         assertNull("한 낱말에 가격과 번호", NumberSpan.box(listOf(word("¥3,2800123456", 0.05, 0.4))))
         assertNull("번호 낱말 없음", NumberSpan.box(listOf(word("承認番号", 0.05, 0.2), word("¥3,280", 0.45, 0.57))))

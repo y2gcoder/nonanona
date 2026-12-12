@@ -47,7 +47,7 @@ data class OcrProposal(
     val suggestedMaskLineIds: List<Int>,
     /** 자동 가림이 불확실한지(가림 확인 필요). 예전 제안 파일에는 없어 [MaskDoubt.Outdated]로 읽는다. */
     val maskCheck: MaskCheck = MaskCheck(),
-    /** 행 보정 뒤에만 연결된 합계는 원본에서 확인하도록 안내한다. */
+    /** 보정 행에서 찾았거나 독립된 합계가 서로 다르면 원본에서 확인하도록 안내한다. */
     val needsTotalReview: Boolean = false,
 ) {
     fun toJson(): String =
@@ -162,7 +162,8 @@ object ProposalBuilder {
         val rows = ProposalRows(ocr)
         // 민감 라벨 줄과 같은 기울기 행·다음 행의 번호 조각, 라벨 없는 번호 형식(MaskCheck.kt).
         val selection = MaskSelector.select(ocr)
-        val total = total(rows, selection.lineIds.toSet()) ?: throw ProcessingException(ProcessingFailure.MissingTotal)
+        val masked = selection.lineIds.toSet()
+        val total = total(rows, masked) ?: throw ProcessingException(ProcessingFailure.MissingTotal)
         val date = date(rows)
         val skew = selection.skew?.let(MaskSelector::degrees)
         val spread = selection.spread?.let(MaskSelector::degrees)
@@ -177,11 +178,11 @@ object ProposalBuilder {
                 date,
                 total.amount,
                 total.currency ?: currency(total.text, ocr.lines.map { it.text }),
-                merchant(rows, selection.lineIds.toSet()),
+                merchant(rows, masked),
             ),
             selection.lineIds,
             MaskCheck(doubts, skew, ocr.quality, spread, sensitive),
-            needsTotalReview = total.needsReview,
+            needsTotalReview = total.needsReview || hasConflictingTotal(rows, masked, total),
         )
     }
 
@@ -751,6 +752,38 @@ object ProposalBuilder {
                 ?: return total(rows, amountLabel, masked, strict = true) ?: captureTotal(rows)
         if (!commaGroups.matches(main.token) || grouped.matches(main.token)) return main
         return total(rows, amountLabel, masked, strict = true)?.takeIf { sameGroups(main, it) } ?: main
+    }
+
+    private val reviewTotalLabel = Regex("^$WS*(合計(?:金額)?|합계)")
+    private val reviewDiscountSection = Regex("${captureSection.pattern}|割引|値引|クーポン")
+
+    private fun hasConflictingTotal(
+        rows: ProposalRows,
+        masked: Set<Int>,
+        total: Total,
+    ): Boolean {
+        val currency = total.currency ?: return false
+        val label = reviewTotalLabel.find(total.text)?.groupValues?.get(1) ?: return false
+        val prefix = Regex("^$WS*$label")
+
+        fun amount(text: String): Total? = prefix.find(text)?.let { captureAmount(text.substring(it.range.last + 1)) }
+
+        fun independent(line: OcrLine): Boolean {
+            if (line.id in masked || rows.blocks(line)) return false
+            val row = rows.captureRow(line)
+            if (row.size != 1) return false
+            val above = rows.rowsAbove(row) { up -> up.any { negativeAmount.containsMatchIn(it.text) } }
+            return above.none { up -> up.any { reviewDiscountSection.containsMatchIn(it.text) } }
+        }
+
+        val selected = amount(total.text)
+        if (selected?.currency != currency || selected.amount != total.amount) return false
+        val conflicting =
+            rows.lines.any { line ->
+                val other = amount(line.text)
+                other?.currency == currency && other.amount != total.amount && independent(line)
+            }
+        return conflicting && rows.lines.any { it.text == total.text && independent(it) }
     }
 
     /**

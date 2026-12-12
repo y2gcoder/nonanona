@@ -100,7 +100,7 @@ struct HomeView: View {
       }
     } action: {
       PhotosPicker(
-        selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxPhotos, matching: .images
+        selection: $pickedItems, maxSelectionCount: ReceiptDraftStore.maxImportPages, matching: .images
       ) {
         if dynamicTypeSize.isAccessibilitySize {
           Text("사진 고르기").fixedSize(horizontal: false, vertical: true)

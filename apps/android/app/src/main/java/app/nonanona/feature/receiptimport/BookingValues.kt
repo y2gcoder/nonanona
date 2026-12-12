@@ -31,6 +31,10 @@ internal object BookingValues {
 
     /** 편명: 항공사 코드 2자(영문 2자, 영문+숫자) 뒤 숫자 1~4자. */
     private val flight = Regex("(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}[A-Z]?")
+    private val bookingHeading =
+        Regex("(?:항공사\\s*)?예약\\s*번호|予約\\s*番号|(?:BOOKING|RESERVATION)\\s+(?:NUMBER|NO\\.?|REFERENCE|CODE)", RegexOption.IGNORE_CASE)
+    private val flightHeading = Regex("편명|便名|FLIGHT(?:\\s+(?:NUMBER|NO\\.?))?", RegexOption.IGNORE_CASE)
+
     private val currencyAndMonths =
         listOf(
             "JPY",
@@ -200,4 +204,17 @@ internal object BookingValues {
         return !SensitiveText.hasPriceOrDate(text) && !wordAndNumber && shape.matches(value) && !flight.matches(value) &&
             !misreadAmount.matches(value) && currencyAndMonths.none { it in value } && prefixes.none { value.startsWith(it) }
     }
+
+    fun isBookingHeading(text: String) = bookingHeading.matches(headingText(text))
+
+    fun isFlightHeading(text: String) = flightHeading.matches(headingText(text))
+
+    fun isFlightValue(text: String) = flight.matches(SensitiveText.normalized(text).trim())
+
+    private fun headingText(text: String) =
+        SensitiveText
+            .normalized(text)
+            .trim()
+            .trimEnd(':')
+            .trimEnd()
 }

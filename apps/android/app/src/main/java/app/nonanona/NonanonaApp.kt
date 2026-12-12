@@ -48,7 +48,6 @@ import app.nonanona.feature.receiptimport.DraftSource
 import app.nonanona.feature.receiptimport.ItemState
 import app.nonanona.feature.receiptimport.MAX_IMPORT_PAGES
 import app.nonanona.feature.receiptimport.PDF_MIME_TYPE
-import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptReviewActions
 import app.nonanona.feature.receiptimport.ReceiptReviewContent
 import app.nonanona.feature.receiptimport.ReceiptReviewScreen
@@ -77,7 +76,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     val pickPhotos =
-        rememberLauncherForActivityResult(PickMultipleVisualMedia(ReceiptDraftStore.MAX_PHOTOS)) { uris ->
+        rememberLauncherForActivityResult(PickMultipleVisualMedia()) { uris ->
             if (uris.isNotEmpty()) viewModel.importFiles(uris, DraftSource.Picker)
         }
     val pickPdfs =
@@ -120,7 +119,9 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         state = state,
                         snackbarHostState = snackbarFor(Route.Home),
                         selectedDraftId = ((top as? Route.Draft)?.id ?: (top as? Route.Receipt)?.draftId).takeIf { twoPane },
-                        onPickPhotos = { pickPhotos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                        onPickPhotos = {
+                            pickPhotos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly, maxItems = MAX_IMPORT_PAGES))
+                        },
                         onPickPdfs = { pickPdfs.launch(arrayOf(PDF_MIME_TYPE)) },
                         onOpenDraft = { viewModel.openDetail(Route.Draft(it)) },
                         onOpenInvite = { viewModel.openDetail(Route.Invite) },

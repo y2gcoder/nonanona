@@ -26,6 +26,8 @@ data class OcrLine(
     val numberBox: List<Double>? = null,
     /** 엔진이 준 줄 신뢰도(0~1). 언어 선택([OcrLanguageChoice])에 쓴다. 예전 제안 파일에는 없다(null). */
     val confidence: Double? = null,
+    /** 거래번호에 붙은 날짜의 보존 상자(왼, 위, 오, 아래; 0~1). 번호 앞 여백은 계속 덮는다. */
+    val dateBox: List<Double>? = null,
 )
 
 data class OcrResult(
@@ -66,6 +68,7 @@ data class OcrProposal(
                             .put("corners", it.corners?.let(::JSONArray) ?: JSONObject.NULL)
                             .put("numberBox", it.numberBox?.let(::JSONArray) ?: JSONObject.NULL)
                             .put("confidence", it.confidence ?: JSONObject.NULL)
+                            .put("dateBox", it.dateBox?.let(::JSONArray))
                     },
                 ),
             ).put("fields", fields.toJson())
@@ -95,6 +98,7 @@ data class OcrProposal(
                                 it.optJSONArray("corners")?.let { c -> (0 until c.length()).map(c::getDouble) },
                                 it.optJSONArray("numberBox")?.let { c -> (0 until c.length()).map(c::getDouble) },
                                 if (it.isNull("confidence")) null else it.getDouble("confidence"),
+                                dateBox = it.optJSONArray("dateBox")?.let { c -> (0 until c.length()).map(c::getDouble) },
                             )
                         }
                     },

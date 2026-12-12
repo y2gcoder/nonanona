@@ -168,26 +168,147 @@ object Masking {
                     band(g, theta, width, height, uFrom, uTo)
                 }
             }
-        val restores = keeps.map { MaskShape.Restore(boxShape(it.line, null, width, height)) }
+        val dateBoxes =
+            chosen.mapIndexed { index, line ->
+                line.dateBox
+                    ?.takeIf {
+                        line.id in suggested && line.numberBox == null && bands[index] is MaskShape.Rect && it.size == 4 &&
+                            NumberSpan.hasAttachedDate(line.text)
+                    }?.let { (l, t, r, b) ->
+                        MaskShape.Rect(
+                            ceil(l * width).toInt(),
+                            ceil(t * height).toInt(),
+                            floor(r * width).toInt(),
+                            floor(b * height).toInt(),
+                        )
+                    }
+            }
+        val itemAmounts = janNeighborAmounts(geometry, chosen, suggested, bands)
+        val restores = (keeps + itemAmounts).map { MaskShape.Restore(boxShape(it.line, null, width, height)) }
         // 반드시 덮을 상자: 사용자가 더한 줄은 줄 상자 전체(숫자 유무와 무관, 사용자가 고른 것이라 되돌리지 않는다). 추천 줄은
         // 번호(숫자·가림 기호)가 든 줄만(섞인 줄은 번호 부분). 숫자 없는 추천 라벨 줄(승인, 결제 카드)은 띠로만 덮어 보존 상자는 되돌린다.
         val covers =
-            chosen.mapNotNull { line ->
-                when {
-                    line.id !in suggested -> {
-                        boxShape(line, null, width, height)
-                    }
+            chosen.flatMapIndexed { index, line ->
+                if (line.id !in suggested) return@flatMapIndexed listOf(boxShape(line, null, width, height))
+                if (SensitiveText.normalized(line.text).none { it.isDigit() || it in "*●•#×" }) return@flatMapIndexed emptyList()
+                val part = line.numberBox?.takeIf { it.size == 4 && SensitiveText.isMixed(line.text) }
+                boxShape(line, part, width, height).exceptDate(dateBoxes[index])
+            }
+        // 이 줄의 띠와 상자에서만 날짜를 뺀다. 번호 앞 여백과 다른 가림의 겹친 픽셀은 남는다.
+        val visibleDateBands = bands.flatMapIndexed { index, shape -> shape.exceptDate(dateBoxes[index]) }
+        return Triple(visibleDateBands, restores, covers + fragmentCovers.distinct().map { boxShape(it, null, width, height) })
+    }
 
-                    SensitiveText.normalized(line.text).any { it.isDigit() || it in "*●•#×" } -> {
-                        boxShape(line, line.numberBox?.takeIf { it.size == 4 && SensitiveText.isMixed(line.text) }, width, height)
-                    }
+    private fun MaskShape.exceptDate(date: MaskShape.Rect?): List<MaskShape> {
+        if (date == null) return listOf(this)
+        val box =
+            when (this) {
+                is MaskShape.Rect -> {
+                    this
+                }
 
-                    else -> {
-                        null
-                    }
+                is MaskShape.Quad -> {
+                    MaskShape.Rect(
+                        floor(xs.min()).toInt(),
+                        floor(ys.min()).toInt(),
+                        ceil(xs.max()).toInt(),
+                        ceil(ys.max()).toInt(),
+                    )
+                }
+
+                is MaskShape.Restore -> {
+                    return listOf(this)
                 }
             }
-        return Triple(bands, restores, covers + fragmentCovers.distinct().map { boxShape(it, null, width, height) })
+        val left = maxOf(box.left, date.left)
+        val right = minOf(box.right, date.right)
+        val top = maxOf(box.top, date.top)
+        val bottom = minOf(box.bottom, date.bottom)
+        if (left >= right || top >= bottom) return listOf(this)
+        return listOf(
+            box.copy(bottom = top),
+            box.copy(top = bottom),
+            box.copy(right = left),
+            box.copy(left = right),
+        ).filter { it.left < it.right && it.top < it.bottom }
+    }
+
+    private val janCode = Regex("(?:JAN(?:コード)?\\s*:?\\s*)?((?:45|49)[0-9]{11})", RegexOption.IGNORE_CASE)
+    private val bareItemAmount = Regex("[1-9][0-9]{0,4}|[1-9][0-9]?,[0-9]{3}")
+    private val japaneseItemName = Regex("[\u3040-\u30FF\u3400-\u9FFF]{2,}")
+
+    private fun isJan(text: String): Boolean {
+        val digits = janCode.matchEntire(SensitiveText.normalized(text).trim())?.groupValues?.get(1) ?: return false
+        return digits.withIndex().sumOf { (i, digit) -> (digit - '0') * (if (i % 2 == 0) 1 else 3) } % 10 == 0
+    }
+
+    /** JAN 띠의 위아래 여백만 닿은 두 품목 행. 코드·같은 행 조각을 가린 채 오른쪽 가격 칸만 되돌린다. */
+    private fun janNeighborAmounts(
+        geometry: List<LineGeometry>,
+        chosen: List<OcrLine>,
+        suggested: Set<Int>,
+        bands: List<MaskShape>,
+    ): List<LineGeometry> {
+        val selected = chosen.map { it.id }.toSet()
+        val jan = chosen.indices.filter { i -> chosen[i].id in suggested && bands[i] is MaskShape.Rect && isJan(chosen[i].text) }
+        if (jan.isEmpty()) return emptyList()
+        val amounts =
+            geometry.filter { amount ->
+                amount.line.id !in selected && amount.line.corners != null &&
+                    bareItemAmount.matches(SensitiveText.normalized(amount.line.text).trim())
+            }
+        val permittedBands = mutableMapOf<LineGeometry, MutableSet<Int>>()
+        for (index in jan) {
+            val code = geometry.first { it.line.id == chosen[index].id }
+            if (!code.isReliablyHorizontal) continue
+            val (codeLeft, codeRight) = code.uRange(0.0)
+            val (codeTop, codeBottom) = code.vRange(0.0)
+            val pad = maxOf(8.0, code.textHeight * 0.3)
+            val candidates =
+                amounts.filter { amount ->
+                    val (left, right) = amount.uRange(0.0)
+                    val (top, bottom) = amount.vRange(0.0)
+                    if (left < codeRight + pad || (bottom > codeTop - 1 && top < codeBottom + 1) || !bands[index].overlaps(amount)) {
+                        return@filter false
+                    }
+                    if (geometry.any { it !== amount && it.overlaps(left, top, right, bottom) }) return@filter false
+                    val name = geometry.filter { it !== amount && sameRowOf(it, amount, 0.0) }.singleOrNull() ?: return@filter false
+                    val (nameLeft, nameRight) = name.uRange(0.0)
+                    val (nameTop, nameBottom) = name.vRange(0.0)
+                    name.line.id !in selected && nameRight <= left && abs(nameLeft - codeLeft) <= code.textHeight &&
+                        abs(nameTop + nameBottom - top - bottom) <= 0.5 * minOf(nameBottom - nameTop, bottom - top) &&
+                        japaneseItemName.matches(SensitiveText.normalized(name.line.text).trim()) &&
+                        !SensitiveText.isSensitive(name.line.text) && !SensitiveText.hasPriceOrDate(name.line.text) &&
+                        !SensitiveText.isFieldName(name.line.text) && !SensitiveText.isStoreBox(name.line.text)
+                }
+            val above = candidates.singleOrNull { it.vRange(0.0).second < codeTop } ?: continue
+            val below = candidates.singleOrNull { it.vRange(0.0).first > codeBottom } ?: continue
+            if (abs(above.uRange(0.0).second - below.uRange(0.0).second) > 0.5 * minOf(above.textHeight, below.textHeight)) continue
+            for (amount in listOf(above, below)) permittedBands.getOrPut(amount) { mutableSetOf() } += index
+        }
+        return permittedBands
+            .filter { (amount, permitted) ->
+                bands.indices.none { it !in permitted && bands[it].overlaps(amount) }
+            }.keys
+            .toList()
+    }
+
+    private fun MaskShape.overlaps(line: LineGeometry): Boolean =
+        when (this) {
+            is MaskShape.Rect -> line.overlaps(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
+            is MaskShape.Quad -> line.overlaps(xs.min(), ys.min(), xs.max(), ys.max())
+            is MaskShape.Restore -> area.overlaps(line)
+        }
+
+    private fun LineGeometry.overlaps(
+        left: Double,
+        top: Double,
+        right: Double,
+        bottom: Double,
+    ): Boolean {
+        val (l, r) = uRange(0.0)
+        val (t, b) = vRange(0.0)
+        return l < right && r > left && t < bottom && b > top
     }
 
     private fun sameRowOf(

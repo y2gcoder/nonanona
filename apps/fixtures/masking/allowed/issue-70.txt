@@ -1,0 +1,7 @@
+# #70의 새 가상 사례에서 의도한 가림·안내 감소. 거래번호와 JAN 코드는 두 커밋에서 전부 덮인다.
+# 날짜 상자 안 2,200픽셀만 보존한다. 번호 앞 여백은 계속 덮고 섞인 줄 안내를 뺀다.
+android attached-transaction-after-date-with-bounds 줄 3
+android attached-transaction-after-date-with-bounds 안내 mixedLine
+# JAN 띠 위아래의 별개 품목 금액 상자에서 각각 180픽셀·116픽셀을 보존한다.
+android jan-band-over-adjacent-item-amounts 줄 4
+android jan-band-over-adjacent-item-amounts 줄 7

@@ -4,6 +4,7 @@ import app.nonanona.feature.receiptimport.MaskDoubt
 import app.nonanona.feature.receiptimport.Masking
 import app.nonanona.feature.receiptimport.NumberSpan
 import app.nonanona.feature.receiptimport.OcrLine
+import app.nonanona.feature.receiptimport.OcrProposal
 import app.nonanona.feature.receiptimport.OcrResult
 import app.nonanona.feature.receiptimport.OcrTiles
 import app.nonanona.feature.receiptimport.ProposalBuilder
@@ -153,7 +154,23 @@ class CommonMaskPolicyTest {
                 }
             OcrLine(id, text, l, t, r - l, b - t, corners, numberBox)
         },
-    )
+    ).let { withDateBoxes(it, lines) }
+
+    private fun withDateBoxes(
+        ocr: OcrResult,
+        lines: List<JSONObject>,
+    ): OcrResult {
+        if (lines.none { it.has("dateBox") }) return ocr
+        // 예전 가림 코드와도 같은 표를 비교한다. 생략 가능한 OCR 상자는 저장 형식으로 넘긴다.
+        val proposal = JSONObject(ProposalBuilder.make(ocr).toJson())
+        val savedLines = proposal.getJSONArray("lines")
+        lines.forEachIndexed { i, line ->
+            line.optJSONArray("dateBox")?.let { box ->
+                savedLines.getJSONObject(i).put("dateBox", JSONArray(box.normalizedBox(ocr.pixelWidth, ocr.pixelHeight)))
+            }
+        }
+        return OcrProposal.fromJson(proposal.toString()).ocr
+    }
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 

@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.media.ExifInterface
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -159,31 +160,40 @@ class MlKitReceiptRecognizer : ReceiptRecognizer {
                         line.cornerPoints
                             ?.takeIf { it.size == 4 }
                             ?.flatMap { listOf(it.x / w, it.y / h) }
-                    // 가격·날짜가 섞인 줄은 낱말 상자로 번호 부분만 덮을 수 있는지 본다.
-                    val numberBox =
-                        if (SensitiveText.isMixed(line.text)) {
-                            NumberSpan.box(
-                                line.elements.mapNotNull { e ->
-                                    e.boundingBox?.let { eb -> e.text to listOf(eb.left / w, eb.top / h, eb.right / w, eb.bottom / h) }
-                                },
+                    val recognized =
+                        OcrLine(
+                            i,
+                            line.text,
+                            b.left / w,
+                            b.top / h,
+                            b.width() / w,
+                            b.height() / h,
+                            corners,
+                            confidence = line.confidence.toDouble(),
+                        )
+                    if (!SensitiveText.isMixed(line.text)) return@mapIndexed recognized
+                    val elements = line.elements.mapNotNull { e -> e.boundingBox?.let { e.text to it.toBox() } }
+                    val number = NumberSpan.box(elements.map { (text, box) -> text to box.normalized(w, h) })
+                    if (number != null) return@mapIndexed recognized.copy(numberBox = number)
+                    if (!NumberSpan.hasAttachedDate(line.text)) return@mapIndexed recognized
+                    val geometry = LineGeometry.of(recognized, bitmap.width, bitmap.height)
+                    val date =
+                        NumberSpan.attachedDateBox(geometry, elements)
+                            ?: NumberSpan.attachedDateBox(
+                                geometry,
+                                line.elements.flatMap { it.symbols }.mapNotNull { s -> s.boundingBox?.let { s.text to it.toBox() } },
                             )
-                        } else {
-                            null
-                        }
-                    OcrLine(
-                        i,
-                        line.text,
-                        b.left / w,
-                        b.top / h,
-                        b.width() / w,
-                        b.height() / h,
-                        corners,
-                        numberBox,
-                        line.confidence.toDouble(),
-                    )
+                    recognized.copy(dateBox = date?.normalized(w, h))
                 }
         return OcrResult(bitmap.width, bitmap.height, lines)
     }
+
+    private fun List<Double>.normalized(
+        width: Double,
+        height: Double,
+    ) = mapIndexed { i, value -> value / if (i % 2 == 0) width else height }
+
+    private fun Rect.toBox() = listOf(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble())
 }
 
 /** 새 ARGB 비트맵에 검은 사각형을 굽는다. 확인한 경우에만 불린다. */

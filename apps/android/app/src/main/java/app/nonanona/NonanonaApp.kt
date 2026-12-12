@@ -297,6 +297,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         onCheckTranslation = { viewModel.checkTranslation(route.receipt) },
                         onApply = { viewModel.applyItemSplit(route) },
                         onBack = viewModel::back.takeUnless { twoPane },
+                        snackbarHostState = snackbarFor(route),
                     )
                 }
                 // 장부 위의 품목 나누기 제안(회원이 이 기기에서 올린 영수증, ADR-0011). 세 번째 칸에 쌓인다.
@@ -325,6 +326,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         onCheckTranslation = { viewModel.checkTranslation(route.receipt) },
                         onApply = {},
                         onBack = viewModel::back.takeUnless { twoPane },
+                        snackbarHostState = snackbarFor(route),
                         proposal =
                             ItemProposalPanel(
                                 basis = basis,

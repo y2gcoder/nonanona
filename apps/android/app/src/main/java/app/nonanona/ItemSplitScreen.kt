@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,6 +101,7 @@ internal fun ItemSplitScreen(
     onCheckTranslation: () -> Unit,
     onApply: () -> Unit,
     onBack: (() -> Unit)?,
+    snackbarHostState: SnackbarHostState? = null,
     /** 올린 사람(회원)의 제안 화면이면 값이 있다(ADR-0011). null이면 방장 검토(직접 나누기에 채우기). */
     proposal: ItemProposalPanel? = null,
     onChooseRemainder: (String) -> Unit = {},
@@ -117,6 +120,7 @@ internal fun ItemSplitScreen(
         title = stringResource(R.string.items_title),
         listTag = "item_split_screen",
         onBack = onBack,
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         actions =
             if (plan == null) {
                 null

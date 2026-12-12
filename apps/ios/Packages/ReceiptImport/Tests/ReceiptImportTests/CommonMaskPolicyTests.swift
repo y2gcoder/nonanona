@@ -26,15 +26,20 @@ struct CommonMaskPolicyTests {
     )
   }
 
-  // 고친 동작의 단언 ID는 지운다. main부터 있던 다음 행 값의 소유·안내 차이는 #79에서 맞춘다.
+  // main부터 있던 승인번호 끝자리 가림 차이. 고치면 단언 ID를 지운다.
   private static let knownFailures: Set<String> = [
-    "booking-overlay-keeps-base-approval-digit:masked.digit",
-    "booking-value-beside-amount-field-then-flight-number:missing.unpairedLabel",
-    "tilted-booking-overlay-keeps-amount-outside-value:missing.unpairedLabel",
-    "unclear-left-field-value-does-not-push-booking-value-reread:missing.unpairedLabel",
-    "unclear-left-field-value-does-not-push-booking-value:missing.unpairedLabel",
-    "unknown-field-row-before-booking-value:missing.unpairedLabel",
+    "booking-overlay-keeps-base-approval-digit:masked.digit"
   ]
+
+  @Test func lettersOnlyBookingCodeKeepsItsSameRowPair() throws {
+    let table = try JSONDecoder().decode(Table.self, from: Data(contentsOf: Self.fixture))
+    let entry = try #require(table.cases.first { $0.id == "booking-paired-on-label-row-before-ambiguous-field" })
+    var lines = entry.lines
+    let index = try #require(lines.firstIndex { $0.text == "AB12CD" })
+    lines[index] = Line(text: "KXJQZB", box: lines[index].box, numberBox: nil, corners: nil)
+    let proposal = try ProposalBuilder.make(readLines(table.header + lines, size: table.size))
+    #expect(proposal.needsMaskReview == false)
+  }
 
   private func check(_ entry: MaskCase, in table: Table) throws -> (failures: [String], coverage: [String: Any]) {
     let size = entry.size ?? table.size
@@ -73,7 +78,8 @@ struct CommonMaskPolicyTests {
         doubts.insert(missingRange ? "mixedLine" : "unpairedLabel")
       }
       if selection.isTilted { doubts.insert("skew") }
-    } else if let reread = entry.reread,
+    }
+    if let reread = entry.reread,
       ResidualMaskCheck.hasResidue(
         original: ocr, reread: readLines(reread, size: size), lineIDs: ids, polygons: polygons)
     {

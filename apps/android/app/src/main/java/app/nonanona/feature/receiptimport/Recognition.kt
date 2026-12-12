@@ -142,6 +142,11 @@ object ProposalBuilder {
     /** 소계 줄은 합계로 보지 않는다. */
     private val subtotal = Regex("小計|소계")
 
+    // 상자 끝에 엔 표시 금액 하나가 이어질 때 앞의 전각 세액·점수만 지운다.
+    private const val WIDE_TAX_VALUE =
+        "[^0-9０-９)）\\p{L}]*(?=[0-9０-９,，.]*[０-９])[0-9０-９][0-9０-９,，.]*(?:$WS*(?:円|点))?" +
+            "(?=(?:$WS*[¥￥]$WS*[0-9][0-9,，.]*|$WS+[0-9][0-9,，.]*$WS*円)$WS*$)"
+
     /**
      * 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄 전체가 아니라 이 부분만 지운 나머지로
      * 합계를 찾는다. 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
@@ -149,7 +154,7 @@ object ProposalBuilder {
     private val taxOrCount =
         Regex(
             "(?:税額$WS*$JAPANESE_TOTAL|内$WS*消費税等?(?:$WS*$JAPANESE_TOTAL)?|$JAPANESE_TOTAL$WS*(?:税抜|点数))" +
-                "[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?",
+                "(?:$WIDE_TAX_VALUE|[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*$WS*(?:円|点)?)?)",
         )
 
     fun make(ocr: OcrResult): OcrProposal {

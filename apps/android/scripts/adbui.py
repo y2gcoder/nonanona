@@ -37,22 +37,26 @@ class Node:
 
 
 def dump():
-    for _ in range(6):
-        out = sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml", check=False)
-        if out.startswith("<?xml"):
-            return [Node(e) for e in ET.fromstring(out).iter("node")]
-        time.sleep(0.5)
-    raise RuntimeError("uiautomator dump failed")
+    return _dump("uiautomator dump")
 
 
 def dump_windows():
     """모든 창(입력기 포함)의 노드. 화면 자판의 키는 content-desc로 나온다."""
+    return _dump("uiautomator dump --windows")
+
+
+def _dump(command):
+    # UI Automator는 화면 트리를 얻지 못해도 종료 코드 0을 돌려줄 수 있다.
+    script = f"""path=$(mktemp /data/local/tmp/nonanona-ui.XXXXXX) || exit
+trap 'rm -f "$path"' EXIT
+{command} "$path" >/dev/null 2>&1 && cat "$path"
+"""
     for _ in range(6):
-        out = sh("uiautomator dump --windows /sdcard/uiw.xml >/dev/null 2>&1; cat /sdcard/uiw.xml", check=False)
+        out = sh(script, check=False)
         if out.startswith("<?xml"):
             return [Node(e) for e in ET.fromstring(out).iter("node")]
         time.sleep(0.5)
-    raise RuntimeError("uiautomator dump --windows failed")
+    raise RuntimeError(f"{command} failed")
 
 
 def ime_type(text):

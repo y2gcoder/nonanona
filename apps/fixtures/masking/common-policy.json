@@ -1187,6 +1187,40 @@
       "expect": {"masked": {"value": [453, 631, 507, 641]}, "visible": {"flight": [133, 631, 187, 641]}, "needsReview": false, "reasons": []}
     },
     {
+      "id": "flight-heading-owns-next-row-value-in-separated-column",
+      "reviews": ["issue:77"],
+      "lines": [
+        {"text": "편명", "box": [120, 600, 200, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "WE0000", "box": [130, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]}
+      ],
+      "expect": {"masked": {"booking": [453, 631, 507, 641]}, "visible": {"flight": [133, 631, 187, 641]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "flight-heading-overlapping-booking-heading-keeps-both-values-masked",
+      "reviews": ["issue:77"],
+      "lines": [
+        {"text": "편명", "box": [120, 600, 200, 620]},
+        {"text": "예약번호", "box": [135, 600, 195, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "WE0000", "box": [130, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]}
+      ],
+      "expect": {"masked": {"leftValue": [133, 631, 187, 641], "rightValue": [453, 631, 507, 641]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "flight-heading-above-card-keeps-card-masked",
+      "reviews": ["issue:77"],
+      "lines": [
+        {"text": "편명", "box": [120, 600, 200, 620]},
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "****-****-4938", "box": [130, 628, 190, 644]},
+        {"text": "Q7K2M9", "box": [450, 628, 510, 644]}
+      ],
+      "expect": {"masked": {"card": [133, 631, 187, 641], "booking": [453, 631, 507, 641]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "field-name-beside-value-under-label-kept",
       "reviews": ["issue:74"],
       "lines": [

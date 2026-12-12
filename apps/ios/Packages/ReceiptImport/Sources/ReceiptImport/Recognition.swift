@@ -329,11 +329,15 @@ enum ProposalBuilder {
   static let captureLabelOnly = "^\(whitespace)*[:：]?\(whitespace)*$"
   /// 세금·점수 문구의 공백은 유니코드 White_Space 25자로 직접 정한다. 플랫폼 `\s`는 두 앱에서 범위가 다르다(ADR-0013).
   static let whitespace = #"[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]"#
+  // 상자 끝에 엔 표시 금액 하나가 이어질 때 앞의 전각 세액·점수만 지운다.
+  private static let wideTaxValue =
+    "[^0-9０-９)）\\p{L}]*(?=[0-9０-９,，.]*[０-９])[0-9０-９][0-9０-９,，.]*(?:\(whitespace)*(?:円|点))?"
+    + "(?=(?:\(whitespace)*[¥￥]\(whitespace)*[0-9][0-9,，.]*|\(whitespace)+[0-9][0-9,，.]*\(whitespace)*円)\(whitespace)*$)"
   /// 세금·점수 문구와 그 값(`税額合計 ¥49`, `内消費税等 ¥19`, `合計税抜 ¥7,330`, `合計点数 8点`). 줄 전체가 아니라 이 부분만 지운
   /// 나머지로 합계를 찾는다. 문구 뒤에서 지우는 것은 글자가 아닌 것과 숫자 하나뿐이라, 세액이 빈 `内消費税 — 合計 ¥1,100`의 합계는 남는다.
   static let taxOrCount =
     "(?:税額\(whitespace)*合計|内\(whitespace)*消費税等?(?:\(whitespace)*合計)?|合計\(whitespace)*税抜|合計\(whitespace)*点数)"
-    + "[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?"
+    + "(?:\(wideTaxValue)|[^0-9)）\\p{L}]*(?:[0-9][0-9,，.]*\(whitespace)*(?:円|点)?)?)"
   /// 숫자(전각 포함) 바로 뒤에 `点`이 붙고 그 뒤에 글자가 이어지지 않는 수(`2点`, `(２点)`)는 점수다(`点数`·`点検`의 `点`은 아니다).
   static let count = "[0-9０-９][0-9０-９,，.]*点(?!\\p{L})"
   static let amountToken = "([0-9][0-9,，.]*)(?![0-9０-９,，.]*点(?!\\p{L}))"

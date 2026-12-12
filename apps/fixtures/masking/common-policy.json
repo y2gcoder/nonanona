@@ -1197,6 +1197,29 @@
       "expect": {"masked": {}, "visible": {"quantity": [93, 631, 122, 641]}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
+      "id": "booking-paired-on-next-row-before-other-field",
+      "reviews": ["issue:79"],
+      "lines": [
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "Q7K2M9", "box": [450, 625, 510, 641]},
+        {"text": "편명", "box": [185, 645, 240, 661]},
+        {"text": "WE1234", "box": [480, 645, 538, 661]}
+      ],
+      "expect": {"masked": {"booking": [453, 628, 507, 638]}, "visible": {"flight": [483, 650, 535, 658]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "booking-paired-on-label-row-before-ambiguous-field",
+      "reviews": ["issue:79"],
+      "lines": [
+        {"text": "항공사 예약번호", "box": [420, 600, 540, 620]},
+        {"text": "AB12CD", "box": [545, 600, 605, 620]},
+        {"text": "좌석 등급", "box": [180, 624, 260, 640]},
+        {"text": "일반석", "box": [485, 624, 542, 640]},
+        {"text": "Q7K2M9", "box": [425, 642, 482, 658]}
+      ],
+      "expect": {"masked": {"code": [548, 603, 602, 617]}, "visible": {"class": [493, 630, 539, 635]}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "unclear-left-field-value-does-not-push-booking-value",
       "reviews": ["issue:74", "review:codex-pr78"],
       "lines": [
@@ -1298,7 +1321,7 @@
         {"text": "Q7K2M9", "box": [450, 623, 510, 639]},
         {"text": "WE1234", "box": [450, 643, 510, 659]}
       ],
-      "expect": {"masked": {}, "visible": {"booking": [453, 626, 507, 632]}, "needsReview": true, "reasons": ["unpairedLabel"]}
+      "expect": {"masked": {}, "visible": {"amountField": [183, 626, 257, 636], "booking": [453, 626, 507, 632]}, "needsReview": true, "reasons": ["unpairedLabel"]}
     },
     {
       "id": "total-word-amount-under-label-kept",

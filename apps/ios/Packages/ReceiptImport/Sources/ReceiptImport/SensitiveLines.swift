@@ -25,12 +25,12 @@ struct SensitiveLines {
   /// 값 소속과 안내를 바꾸지 않고 가림과 안내를 더하기만 한다. 기존 선택이 줄 전체를 가린 줄은 합친 뒤에도 줄 전체다.
   /// 예약·확인 코드 상자(`BookingCodes`, #142)는 줄 전체를 더한다.
   init(_ ocr: OCRResult) {
-    existing = Self.select(ocr, addedLabels: false)
-    let extended = Self.select(ocr, addedLabels: true)
-    let codes = BookingCodes.find(ocr).codes
-    ids = existing.ids.union(extended.ids).union(codes)
+    let bookingCodes = BookingCodes.find(ocr)
+    existing = Self.select(ocr, addedLabels: false, pairedBookingLabels: bookingCodes.labels)
+    let extended = Self.select(ocr, addedLabels: true, pairedBookingLabels: bookingCodes.labels)
+    ids = existing.ids.union(extended.ids).union(bookingCodes.codes)
     masks = existing.masks.merging(extended.masks) { $0.union($1) }
-      .merging(codes.map { ($0, LineMask.line) }) { $0.union($1) }
+      .merging(bookingCodes.codes.map { ($0, LineMask.line) }) { $0.union($1) }
     unmatchedLabel = existing.unmatchedLabel || extended.unmatchedLabel
     tilt = existing.tilt
     isTilted = existing.isTilted
@@ -43,7 +43,7 @@ struct SensitiveLines {
     return values.isEmpty ? .line : .glyphs(values)
   }
 
-  private static func select(_ ocr: OCRResult, addedLabels: Bool) -> Selection {
+  private static func select(_ ocr: OCRResult, addedLabels: Bool, pairedBookingLabels: Set<Int>) -> Selection {
     let rows = ocr.lines.map {
       Row(line: $0, width: Double(ocr.pixelWidth), height: Double(ocr.pixelHeight), addedLabels: addedLabels)
     }
@@ -108,10 +108,10 @@ struct SensitiveLines {
         }.max { $0.right.x < $1.right.x }
         return left?.text.hasFieldName == true
       }
-      let below = neighbors.filter {
+      let alignedBelow = neighbors.filter {
         !label.sameRow(as: $0) && label.verticalOffset(to: $0) > 0 && label.isAligned(with: $0)
-          && !ownedByRowLabel($0)
       }
+      let below = alignedBelow.filter { !ownedByRowLabel($0) }
       let next = below.map { label.verticalOffset(to: $0) }.min()
       let continuation = below.filter {
         let offset = label.verticalOffset(to: $0)
@@ -121,9 +121,10 @@ struct SensitiveLines {
       let fragments = nearby.filter { candidate in
         !candidate.text.hasLabel && (candidate.text.hasNumber || candidate.text.isFragment(minDigits: 2))
       }
+      let sameRowFragments = fragments.filter { label.sameRow(as: $0) }
       selected.formUnion(fragments.map(\.line.id))
       // 떨어진 한 자리 묶음은 인라인 번호와 같은 행에서 보호 상자 앞에 이어질 때만 연결한다.
-      var right = max(label.right.x, fragments.filter { label.sameRow(as: $0) }.map { $0.right.x }.max() ?? 0)
+      var right = max(label.right.x, sameRowFragments.map { $0.right.x }.max() ?? 0)
       // 묶음의 끝은 보호 상자(가격·날짜)나 다른 라벨의 시작점이다(다열 행에서도 그 앞의 한 자리 묶음은 이 라벨의 값이다).
       let following = row.filter { $0.left.x >= label.right.x }.sorted { $0.left.x < $1.left.x }
       let beforeProtected = following.prefix { candidate in
@@ -177,9 +178,11 @@ struct SensitiveLines {
       // 결제 화면의 "라벨 ……… 값" 행처럼 같은 행의 먼 칸이 이미 강한 번호로 가려지면 짝이 있는 라벨이다(ADR-0013).
       // 다른 라벨 줄 안의 번호(승인번호 334522)는 그 라벨의 값이라 이 라벨의 짝이 아니다(Android와 같다).
       let strongOnRow = same.contains { $0.text.hasStrongNumber && !$0.text.hasLabel && $0.left.x >= label.right.x }
-      let paired =
-        label.text.hasPayload || (isStatus && label.text.hasStatusInlinePayload) || !fragments.isEmpty || foundDigit
+      let pairedOnRow =
+        label.text.hasPayload || (isStatus && label.text.hasStatusInlinePayload) || !sameRowFragments.isEmpty
+        || foundDigit
         || strongOnRow || numberWordValue
+      let paired = pairedOnRow || !fragments.isEmpty
       if isStatus && !paired {
         // 상태 낱말은 값 후보가 전혀 없을 때만 안내하지 않고, 상호 낱말이면 가리지도 않는다(Android와 같다).
         let candidate =
@@ -194,7 +197,15 @@ struct SensitiveLines {
         continue
       }
       selected.insert(label.line.id)
-      if !paired { hasUnpairedLabel = true }
+      if !paired {
+        hasUnpairedLabel = true
+      } else if !pairedOnRow, !pairedBookingLabels.contains(label.line.id), BookingValues.isLabel(label.line.text),
+        let first = alignedBelow.map({ label.verticalOffset(to: $0) }).min(),
+        fragments.allSatisfy({ label.verticalOffset(to: $0) > first + label.height * 0.45 })
+      {
+        // 가까운 행의 다른 필드 값을 건너뛰어 찾은 조각은 가려도 라벨의 값으로 확정할 수 없다.
+        hasUnpairedLabel = true
+      }
       // 보호 상자 뒤라도 라벨 오른쪽 가까이 남은 한 자리 숫자 조각은 확인을 안내한다(Android와 같다).
       let trailing = following.filter { candidate in
         owned(candidate) && candidate.left.x - label.right.x <= label.height * 12

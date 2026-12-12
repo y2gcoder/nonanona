@@ -19,6 +19,66 @@
   },
   "cases": [
     {
+      "id": "attached-transaction-after-date-with-bounds",
+      "reviews": ["issue:70"],
+      "lines": [
+        {
+          "text": "2026年11月08日012345",
+          "box": [40, 600, 236, 620],
+          "numberBox": [162, 600, 236, 620],
+          "words": [
+            {"text": "2026年", "box": [40, 600, 88, 620]},
+            {"text": "11月", "box": [90, 600, 118, 620]},
+            {"text": "08日", "box": [120, 600, 150, 620]},
+            {"text": "012345", "box": [162, 600, 236, 620]}
+          ]
+        }
+      ],
+      "expect": {"masked": {"transaction": [162, 600, 236, 620]}, "visible": {"date": [40, 600, 150, 620]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "attached-transaction-after-date-without-bounds",
+      "reviews": ["issue:70"],
+      "lines": [
+        {"text": "2026年11月08日012345", "box": [40, 600, 236, 620], "words": [{"text": "2026年11月08日012345", "box": [40, 600, 236, 620]}]}
+      ],
+      "expect": {"masked": {"line": [40, 600, 236, 620]}, "visible": {}, "needsReview": true, "reasons": ["mixedLine"]}
+    },
+    {
+      "id": "jan-band-over-adjacent-item-amounts",
+      "reviews": ["issue:70"],
+      "size": [280, 1200],
+      "lines": [
+        {"text": "緑茶", "box": [30, 584, 100, 596]},
+        {"text": "1,280", "box": [210, 584, 255, 596]},
+        {"text": "4901234567894", "box": [30, 600, 176, 612]},
+        {"text": "羊羹", "box": [30, 616, 100, 628]},
+        {"text": "780", "box": [226, 616, 255, 628]}
+      ],
+      "expect": {"masked": {"jan": [30, 600, 176, 612]}, "visible": {"amountAbove": [210, 584, 255, 596], "amountBelow": [226, 616, 255, 628]}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "jan-adjacent-unowned-and-same-row-fragments",
+      "reviews": ["issue:70"],
+      "size": [280, 1200],
+      "lines": [
+        {"text": "4901234567894", "box": [30, 600, 176, 612]},
+        {"text": "3", "box": [178, 601, 183, 611]},
+        {"text": "71", "box": [165, 615, 182, 619]}
+      ],
+      "expect": {"masked": {"jan": [30, 600, 176, 612], "sameRow": [178, 601, 183, 611], "adjacent": [165, 615, 182, 619]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
+      "id": "card-with-adjacent-amount-like-fragment",
+      "reviews": ["issue:70"],
+      "size": [280, 1200],
+      "lines": [
+        {"text": "VISA ****-****-****-4928", "box": [30, 600, 176, 612]},
+        {"text": "1,280", "box": [142, 615, 181, 619]}
+      ],
+      "expect": {"masked": {"card": [30, 600, 176, 612], "fragment": [142, 615, 181, 619]}, "visible": {}, "needsReview": false, "reasons": []}
+    },
+    {
       "id": "approval-date-fallback",
       "reviews": ["ios:B1"],
       "lines": [

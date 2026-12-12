@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -256,6 +257,8 @@ internal class LineGeometry private constructor(
     val textWidth: Double =
         if (ownAngle == null) xs[1] - xs[0] else (hypot(xs[1] - xs[0], ys[1] - ys[0]) + hypot(xs[2] - xs[3], ys[2] - ys[3])) / 2
 
+    val bandPadding: Double get() = maxOf(8.0, textHeight * 0.3)
+
     /** 각도를 믿을 만큼 긴 줄(짧은 숫자 조각은 사진 전체 기울기를 쓴다). */
     val hasReliableAngle: Boolean get() = ownAngle != null && textWidth >= 3 * textHeight
 
@@ -274,6 +277,20 @@ internal class LineGeometry private constructor(
             hi = maxOf(hi, v)
         }
         return lo to hi
+    }
+
+    /** 이 줄의 가림 띠를 멈추는 같은 행의 먼 열. */
+    fun isOtherColumn(
+        other: LineGeometry,
+        theta: Double,
+    ): Boolean {
+        val (top, bottom) = vRange(theta)
+        val (left, right) = uRange(theta)
+        val (ot, ob) = other.vRange(theta)
+        val (ol, or) = other.uRange(theta)
+        val h = maxOf(bottom - top, 1.0)
+        return abs((ot + ob) / 2 - (top + bottom) / 2) <= 0.5 * maxOf(h, ob - ot) &&
+            maxOf(left, ol) - minOf(right, or) > maxOf(right - left, 16 * h)
     }
 
     /** 점이 이 줄의 네 점(볼록 사각형) 안인지(경계 포함). */
@@ -861,6 +878,46 @@ internal object MaskSelector {
                     listOf(left to 0) + walls.map { it.first to 1 } + fields.map { it.first to 2 }
                 return candidates.filter { it.first < mid }.maxByOrNull { it.first }?.second
             }
+
+            fun ownedByRowLabel(o: LineGeometry): Boolean {
+                val (vl, _) = o.uRange(theta)
+                val (vt, vb) = o.vRange(theta)
+                val leftNeighbor =
+                    geometry
+                        .filter { b -> b !== o && b !== g && sameRow(o, b, theta) && b.uRange(theta).second <= vl + 0.5 * (vb - vt) }
+                        .maxByOrNull { it.uRange(theta).second }
+                return leftNeighbor?.line?.text?.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } } == true
+            }
+
+            // 편명과 예약번호는 모양이 겹친다. 독립된 제목과 값으로 두 열이 확인되고 띠에 다른 상자가 없을 때만 편명을 남긴다.
+            fun isSeparateFlightValue(
+                flight: LineGeometry,
+                booking: LineGeometry,
+            ): Boolean {
+                if (!booking.isOtherColumn(flight, theta) || !BookingValues.isFlightValue(flight.line.text)) return false
+                val (fl, fr) = flight.uRange(theta)
+                val heading =
+                    geometry.singleOrNull { field ->
+                        if (!sameRow(g, field, theta)) return@singleOrNull false
+                        val (hl, hr) = field.uRange(theta)
+                        minOf(hr, fr) > maxOf(hl, fl)
+                    } ?: return false
+                val (hl, hr) = heading.uRange(theta)
+                if (hl > fl || hr < fr || (hr > left && hl < right) || !BookingValues.isFlightHeading(heading.line.text)) return false
+
+                val direction = directionOf(flight, skew)
+                val tilted = flight.line.corners != null && abs(degrees(direction)) >= MaskThresholds.MIN_TILT_DEGREES
+                val axis = if (tilted) direction else 0.0
+                val (top, bottom) = flight.vRange(axis)
+                val pad = maxOf(flight.bandPadding, (bottom - top) * 0.3)
+                val bandTop = floor(top - pad)
+                val bandBottom = ceil(bottom + pad)
+                return geometry.none { box ->
+                    if (box === flight || box === booking || box === g || box === heading) return@none false
+                    val (t, b) = box.vRange(axis)
+                    b > bandTop && t < bandBottom
+                }
+            }
             for (o in geometry) {
                 if (o === g) continue
                 val other = o.line.text
@@ -902,23 +959,25 @@ internal object MaskSelector {
             // 그 너머는 끌어오지 않는다. 다음 행이 다른 라벨(承認番号 551207 등)이면 이 라벨의 번호로 보지 않는다.
             val next = below.minOfOrNull { it.second }
             val limit = (next ?: Double.POSITIVE_INFINITY) + 0.45 * h
+            val bookingValue =
+                if (far.isNotEmpty() && !nearbyPayload && BookingValues.isBookingHeading(text)) {
+                    below.singleOrNull { it.second <= limit }?.first?.takeIf { o ->
+                        val (ol, or) = o.uRange(theta)
+                        ol >= left && or <= right && BookingValues.isValue(o.line.text) &&
+                            SensitiveText.isStrongFragment(o.line.text) && !ownedByRowLabel(o)
+                    }
+                } else {
+                    null
+                }
             for ((o, gap) in below + far) {
                 if (gap > limit) continue
                 val other = o.line.text
                 if (SensitiveText.isLabel(other) || SensitiveText.hasDate(other)) continue
                 // 다음 행 값의 왼쪽에 그 행의 다른 필드명(결제 금액 | 1200, 수량 | 120)이 있으면 그 필드의 값이다(iOS와 같다).
-                val (vl, _) = o.uRange(theta)
-                val (vt, vb) = o.vRange(theta)
-                // 값 바로 왼쪽 상자가 숫자 없는 필드명이면 그 필드의 값이다(AB8972 같은 값 상자는 필드명이 아니다).
-                val leftNeighbor =
-                    geometry
-                        .filter { b -> b !== o && b !== g && sameRow(o, b, theta) && b.uRange(theta).second <= vl + 0.5 * (vb - vt) }
-                        .maxByOrNull { it.uRange(theta).second }
-                val ownedByRowLabel =
-                    leftNeighbor != null && leftNeighbor.line.text.let { t -> t.any { it.isLetter() } && t.none { it.isDigit() } }
-                if (ownedByRowLabel) continue
-                if (!SensitiveText.isProtectedBox(other)) candidate = true
+                if (ownedByRowLabel(o)) continue
                 val aligned = below.any { it.first === o }
+                if (!aligned && bookingValue != null && isSeparateFlightValue(o, bookingValue)) continue
+                if (!SensitiveText.isProtectedBox(other)) candidate = true
                 if ((aligned && SensitiveText.isNumberFragment(other, minDigits = 3)) || SensitiveText.isStrongFragment(other)) {
                     chosen += o.line.id
                     nearbyPayload = true

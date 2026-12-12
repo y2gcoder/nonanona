@@ -129,7 +129,7 @@ object Masking {
                 val g = LineGeometry.of(line, width, height)
                 val theta = MaskSelector.directionOf(g, skew)
                 val tilted = line.corners != null && abs(MaskSelector.degrees(theta)) >= MaskThresholds.MIN_TILT_DEGREES
-                val pad = maxOf(8.0, g.textHeight * 0.3)
+                val pad = g.bandPadding
                 val numberBox = line.numberBox?.takeIf { it.size == 4 && SensitiveText.isMixed(line.text) }
                 val (uFrom, uTo) =
                     if (numberBox != null) {
@@ -386,16 +386,7 @@ object Masking {
         g: LineGeometry,
         theta: Double,
         unselected: List<LineGeometry>,
-    ): List<LineGeometry> {
-        val (top, bottom) = g.vRange(theta)
-        val (u0, u1) = g.uRange(theta)
-        val h = maxOf(bottom - top, 1.0)
-        return unselected.filter { o ->
-            val (ot, ob) = o.vRange(theta)
-            val (o0, o1) = o.uRange(theta)
-            abs((ot + ob) / 2 - (top + bottom) / 2) <= 0.5 * maxOf(h, ob - ot) && maxOf(u0, o0) - minOf(u1, o1) > maxOf(u1 - u0, 16 * h)
-        }
-    }
+    ): List<LineGeometry> = unselected.filter { g.isOtherColumn(it, theta) }
 
     /** 번호 부분 상자(0~1)의 보정 좌표 u 범위에 여백을 더한 것. */
     private fun numberRange(
@@ -451,7 +442,7 @@ object Masking {
         uTo: Double?,
     ): MaskShape.Quad {
         val (top, bottom) = g.vRange(theta)
-        val pad = maxOf(8.0, g.textHeight * 0.3)
+        val pad = g.bandPadding
         val s = sin(theta)
         val c = cos(theta)
         // 사진 네 모서리의 u 범위(행 전체 폭). 같은 행 가격·날짜 상자가 있으면 그 앞까지.

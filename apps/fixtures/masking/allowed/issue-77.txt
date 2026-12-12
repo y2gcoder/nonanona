@@ -1,0 +1,2 @@
+# #77. 편명 제목과 예약번호 제목이 각 값을 따로 감싸는 가상 사례의 편명 상자만 보존한다.
+android flight-heading-owns-next-row-value-in-separated-column 줄 5

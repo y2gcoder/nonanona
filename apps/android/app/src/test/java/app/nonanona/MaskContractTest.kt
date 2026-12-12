@@ -199,6 +199,22 @@ class MaskContractTest {
     }
 
     @Test
+    fun explicitFlightHeadingKeepsBandWhenItWouldUncoverAnotherFragment() {
+        val flightHeading = box(1, "편명", 0.15, 0.5, 0.1, 20.0 / height)
+        val bookingHeading = box(2, "항공사 예약번호", 0.525, 0.5, 0.15, 20.0 / height)
+        val flight = box(3, "WE0000", 0.1625, 628.0 / height, 0.075, 16.0 / height)
+        val booking = box(4, "Q7K2M9", 0.5625, 628.0 / height, 0.075, 16.0 / height)
+
+        for (top in listOf(622.0, 628.0, 644.0)) {
+            val fragment = box(5, "7", 0.12, top / height, 0.015, 6.0 / height)
+            val shapes = shapesOf(propose(flightHeading, bookingHeading, flight, booking, fragment))
+            assertTrue("안쪽 또는 여백의 번호 조각 ($top)", center(fragment).let { covered(shapes, it.first, it.second) })
+            assertTrue(center(flight).let { covered(shapes, it.first, it.second) })
+            assertTrue(center(booking).let { covered(shapes, it.first, it.second) })
+        }
+    }
+
+    @Test
     fun attachedDateCutsOnlyItsOwnMask() {
         val line = box(1, "2026年11月08日012345", 0.05, 0.5, 0.3, 0.025)
         val date = listOf(0.05, 0.5, 0.19, 0.525)

@@ -1,0 +1,13 @@
+{
+  "name": "nonanona-item-translation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cf build",
+    "deploy:dry-run": "cf deploy --prebuilt --dry-run --no-provision"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-rc.7",
+    "wrangler": "4.171.0"
+  }
+}

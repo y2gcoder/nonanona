@@ -13,6 +13,22 @@ GitHub 이슈 [#7](https://github.com/y2gcoder/nonanona/issues/7)의 Worker다. 
 mise exec -- node --test index.test.mjs
 ```
 
+## Worker 빌드와 배포 드라이런
+
+이 디렉터리의 `cloudflare.config.ts`가 Worker 설정이다. 아래 명령은 계정 인증 없이 번들을 만들고 배포에 쓸 산출물을 검증한다.
+
+```sh
+mise run worker:setup
+mise exec -- npm run build
+mise exec -- npm run deploy:dry-run
+```
+
+`cf`의 번들러로 Wrangler를 쓴다. `worker:setup`은 `package-lock.json`의 두 도구 버전이 `mise.toml`의 고정 버전과 일치하는지 확인한 뒤 설치한다.
+
+배포 승인 전에는 대상 Gateway의 로그 수집, Logpush, 캐시, 사용량과 결제 모드를 확인한다. Gateway의 Logpush는 요청별 로그 수집을 끈 경우에도 본문을 내보낼 수 있다. [Cloudflare Logpush 문서](https://developers.cloudflare.com/ai-gateway/observability/logging/logpush/)
+
+## 앱 미리보기
+
 두 앱의 재번역 확인 화면은 debug 빌드의 미리보기로 검증할 수 있다. iOS는 `NONANONA_ITEM_RETRANSLATION=preview`, Android는 `files/debug-processing.properties`의 `itemRetranslation=preview`로 켠다. 두 경우 가상 품목 사전의 응답을 사용한다. 품목별 나누기 화면에서 ‘여러 품목 다시 번역’을 열어 최대 32개를 고른다. 제안은 품목별로 적용하고, 제안을 받지 못한 줄에는 원문이 표시된다.
 
 확인 화면이 닫히는 조건과 요청·결과를 기기에 남기는 방식은 [apps/README.md](../../apps/README.md)의 ‘품목명 다시 번역’ 항목에 있다.

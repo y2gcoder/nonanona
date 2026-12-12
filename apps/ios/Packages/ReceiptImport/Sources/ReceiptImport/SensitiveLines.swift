@@ -136,15 +136,24 @@ struct SensitiveLines {
       }
       let maxGap = label.height * 0.85
       // 라벨과는 멀어도 이미 묶인 번호 조각 바로 뒤의 두세 자리는 같은 값일 수 있다.
-      // OCR 상자만으로 다른 열의 숫자와 구분하기 어려워 확인을 안내한다.
-      for (previous, tail) in zip(beforeProtected, beforeProtected.dropFirst()) {
+      for (index, (previous, tail)) in zip(beforeProtected, beforeProtected.dropFirst()).enumerated() {
         let gap = tail.left.x - previous.right.x
-        guard gap >= 0, gap <= maxGap, !label.isNear(tail), owned(tail),
+        guard gap >= 0, !label.isNear(tail), owned(tail),
           fragments.contains(where: { $0.line.id == previous.line.id })
         else { continue }
         let value = SensitiveText.canonical(tail.text.text)
-        if (2...3).contains(value.count) && value.allSatisfy(\.isNumber) {
+        guard (2...3).contains(value.count), value.allSatisfy(\.isNumber) else { continue }
+        if gap <= maxGap {
           skipped.insert(tail.line.id)
+        } else if index > 0 {
+          let earlier = beforeProtected[index - 1]
+          let previousGap = previous.left.x - earlier.right.x
+          // 앞서 묶은 두 조각의 간격이 반복되고 각 간격이 앞 조각의 폭 이하면 같은 번호일 수 있다.
+          if gap <= previousGap, gap <= previous.span, previousGap <= earlier.span,
+            fragments.contains(where: { $0.line.id == earlier.line.id })
+          {
+            skipped.insert(tail.line.id)
+          }
         }
       }
       var foundDigit = false

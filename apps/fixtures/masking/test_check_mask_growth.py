@@ -37,6 +37,48 @@ class CompareTest(unittest.TestCase):
         broken = {"case": {"boxes": [[0, 0, 2, 2]], "pixels": [], "reasons": []}}
         self.assertTrue(compare(broken, head())[0])
 
+    def test_empty_base_record_cannot_cover_some_head_lines(self):
+        empty = {"case": {"boxes": [], "pixels": [], "reasons": []}}
+        self.assertEqual(compare(empty, empty), ([], 0))
+        problems, _ = compare(empty, head())
+        self.assertTrue(problems)
+        self.assertTrue(all(key is None for key, _ in problems))
+
+    def test_common_fixture_requires_all_case_ids(self):
+        expected = {"case": 2, "omitted": 1}
+        problems, _ = compare(BASE, head(), expected)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(all(key is None and "omitted" in message for key, message in problems))
+
+    def test_common_fixture_rejects_an_unknown_case(self):
+        problems, _ = compare(BASE, {**head(), "unknown": BASE["case"]}, {"case": 2})
+        self.assertEqual(len(problems), 1)
+        self.assertIsNone(problems[0][0])
+        self.assertIn("unknown", problems[0][1])
+
+    def test_common_fixture_requires_all_boxes_even_if_reports_match(self):
+        for count in (0, 1):
+            with self.subTest(count=count):
+                report = head(boxes=BASE["case"]["boxes"][:count], pixels=BASE["case"]["pixels"][:count])
+                problems, _ = compare(report, report, {"case": 2})
+                self.assertEqual(len(problems), 2)
+                self.assertTrue(all(key is None and "상자" in message for key, message in problems))
+
+    def test_malformed_records_are_non_waivable(self):
+        for report in (
+            [],
+            {"case": None},
+            head(boxes=[[0, 0], [4, 0, 6, 2]]),
+            head(boxes=[[0, 0, "2", 2], [4, 0, 6, 2]]),
+            head(pixels=[1100, "0000"]),
+            head(reasons="unpairedLabel"),
+            head(reasons=[{}]),
+        ):
+            with self.subTest(report=report):
+                problems, _ = compare(BASE, report)
+                self.assertTrue(problems)
+                self.assertTrue(all(key is None for key, _ in problems))
+
     def test_truncated_pixels_fail(self):
         cut = {"case": {"boxes": [[0, 0, 2, 2]], "pixels": ["1"], "reasons": []}}
         self.assertTrue(compare(cut, cut)[0])

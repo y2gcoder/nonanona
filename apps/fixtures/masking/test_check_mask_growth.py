@@ -1,4 +1,9 @@
 """check_mask_growth 비교기 자체 시험. 실행: python3 -m unittest discover -s apps/fixtures/masking -p 'test_*.py'"""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from check_mask_growth import allowed, compare, judge
@@ -112,6 +117,33 @@ class AllowTest(unittest.TestCase):
         problems = compare(BASE, {})[0]
         self.assertEqual(judge(problems, {problems[0][1]})[0], ["case: HEAD에 사례가 없다"])
         self.assertTrue(judge(compare(BASE, head(boxes=[[0, 0, 2, 2]], pixels=["1100"]))[0], {"case 줄 1"})[0])
+
+
+class CliTest(unittest.TestCase):
+    def test_fixture_and_exact_allow(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            fixture, base, after, allow = (folder / name for name in ("fixture.json", "base.json", "head.json", "allow.txt"))
+            cases = [{"id": "case", "lines": [{"text": "number", "box": [4, 0, 6, 2]}]}]
+            table = {"header": [{"text": "title", "box": [0, 0, 2, 2]}], "cases": cases}
+            fixture.write_text(json.dumps(table), encoding="utf-8")
+            base.write_text(json.dumps(BASE), encoding="utf-8")
+            after.write_text(json.dumps(AllowTest.LOST), encoding="utf-8")
+            allow.write_text("ios case 줄 0 # pixel loss\nios case 안내 unpairedLabel\nandroid case 줄 1\n", encoding="utf-8")
+            command = [
+                sys.executable, "-I", Path(__file__).with_name("check_mask_growth.py"),
+                base, after, "--fixtures", fixture, "--allow", allow, "--app", "ios",
+            ]
+            result = subprocess.run(command, text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("허용한 감소 2", result.stdout)
+
+            cases.append({"id": "omitted", "lines": []})
+            fixture.write_text(json.dumps(table), encoding="utf-8")
+            result = subprocess.run(command, text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("omitted: 기준에 사례가 없다", result.stdout)
+            self.assertIn("omitted: HEAD에 사례가 없다", result.stdout)
 
 
 if __name__ == "__main__":

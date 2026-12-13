@@ -37,7 +37,7 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <!-- 초대 링크. 운영 도메인의 App Links는 서버 준비와 함께 붙인다. -->
+            <!-- 스킴 초대 링크. HTTPS App Links는 release 매니페스트에서 추가한다. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

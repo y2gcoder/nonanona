@@ -52,9 +52,12 @@ class JoinFlow(
     suspend fun restoreSession(): AccountSession? = auth.restoreSession()
 
     /** 실패해도 보관한 초대는 그대로 둔다. 예상하지 못한 예외는 [SignInFailure.Unknown]이 된다. */
-    suspend fun signIn(provider: SignInProvider): SignInResult =
+    suspend fun signIn(
+        provider: SignInProvider,
+        authenticate: (suspend (SignInProvider) -> AccountSession)? = null,
+    ): SignInResult =
         try {
-            SignInResult.SignedIn(auth.signIn(provider))
+            SignInResult.SignedIn(authenticate?.invoke(provider) ?: auth.signIn(provider))
         } catch (e: CancellationException) {
             throw e
         } catch (e: SignInException) {

@@ -1,46 +1,27 @@
-package app.nonanona.localbackend
+package app.nonanona.supabase
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.StringWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Properties
 
-/** 로컬 debug 모드 설정. 로컬 스택(에뮬레이터에서 본 호스트 10.0.2.2)만 받아들인다. */
-class LocalBackendConfig private constructor(
-    val baseUrl: String,
-    val publishableKey: String,
-    val testEmail: String,
-    val testPassword: String,
-) {
-    companion object {
-        private val allowedHosts = setOf("10.0.2.2", "127.0.0.1", "localhost")
-
-        fun of(
-            baseUrl: String,
-            publishableKey: String,
-            testEmail: String,
-            testPassword: String,
-        ): LocalBackendConfig? {
-            if (listOf(baseUrl, publishableKey, testEmail, testPassword).any { it.isBlank() }) return null
-            val uri = runCatching { URI(baseUrl) }.getOrNull() ?: return null
-            val pathless = uri.rawPath.isNullOrEmpty() || uri.rawPath == "/"
-            if (uri.scheme != "http" || uri.host !in allowedHosts || !pathless || uri.rawQuery != null) return null
-            return LocalBackendConfig(baseUrl.trimEnd('/'), publishableKey, testEmail, testPassword)
-        }
-    }
-}
-
 /** 서버 응답을 기능 실패로 옮기기 전의 중립 결과. 상태 코드와 서버가 정한 코드만 담는다. */
-sealed interface Outcome {
+internal sealed interface Outcome {
     data object Transport : Outcome
+
+    data object SessionStorage : Outcome
 
     data class Http(
         val status: Int,
@@ -48,15 +29,15 @@ sealed interface Outcome {
     ) : Outcome
 }
 
-class LocalBackendException(
+internal class SupabaseException(
     val outcome: Outcome,
-) : Exception("local backend request failed")
+) : Exception("Supabase request failed")
 
 /**
  * Auth는 `error_code`, Data API는 `code`·`message`에 서버가 정한 코드를 담는다.
  * 여행방 RPC는 message에 고정 코드(invite_expired 등)를 담으므로 PTxxx일 때만 message를 쓴다.
  */
-fun serverCode(
+internal fun serverCode(
     errorCode: String?,
     code: String?,
     message: String?,
@@ -67,18 +48,27 @@ fun serverCode(
         else -> code
     }
 
-/** PostgREST가 JWT를 받아들이지 않은 경우(PGRST301 잘못된 JWT, PGRST303 만료). */
-fun isRejectedJwt(outcome: Outcome): Boolean =
-    outcome is Outcome.Http && outcome.status == 401 && outcome.code in setOf("PGRST301", "PGRST303")
+/** PostgREST와 Storage가 JWT를 받아들이지 않은 경우. */
+internal fun isRejectedJwt(outcome: Outcome): Boolean =
+    outcome is Outcome.Http &&
+        (outcome.code == "InvalidJWT" || (outcome.status == 401 && outcome.code in setOf("PGRST301", "PGRST303")))
+
+internal interface SessionCipher {
+    fun encrypt(bytes: ByteArray): ByteArray
+
+    fun decrypt(bytes: ByteArray): ByteArray
+}
 
 /**
- * 로컬 Supabase Auth 세션. 비밀번호 로그인, 토큰 갱신, 세션 저장을 맡고 Data API 호출에 토큰을 붙인다.
+ * Supabase Auth 세션. 토큰 교환·갱신·저장을 맡고 Data API 호출에 토큰을 붙인다.
  * 토큰과 응답 원문은 로그로 남기지 않는다.
  */
-class LocalSupabaseSession(
-    val config: LocalBackendConfig,
+internal class SupabaseSession(
+    baseUrl: String,
+    private val publishableKey: String,
     private val file: File,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val cipher: SessionCipher? = null,
 ) {
     data class Stored(
         val accessToken: String,
@@ -88,14 +78,24 @@ class LocalSupabaseSession(
         val displayName: String,
     )
 
+    private val origin = baseUrl.trimEnd('/')
     private val lock = Mutex()
 
     suspend fun stored(): Stored? = lock.withLock { read() }
 
-    suspend fun signIn(): Stored =
-        lock.withLock {
-            token("password", JSONObject().put("email", config.testEmail).put("password", config.testPassword))
-        }
+    suspend fun signInWithGoogle(
+        idToken: String,
+        nonce: String,
+    ): Stored =
+        exchangeToken(
+            "id_token",
+            JSONObject().put("provider", "google").put("id_token", idToken).put("nonce", nonce),
+        )
+
+    suspend fun exchangeToken(
+        grant: String,
+        body: JSONObject,
+    ): Stored = lock.withLock { token(grant, body) }
 
     suspend fun clear() {
         lock.withLock { runInterruptible(Dispatchers.IO) { file.delete() } }
@@ -120,12 +120,13 @@ class LocalSupabaseSession(
         contentType: String,
     ): ByteArray =
         lock.withLock {
-            var session = read() ?: throw LocalBackendException(Outcome.Http(401, null))
-            if (session.expiresAtMillis - clock() < 5_000) session = refresh(session)
+            var session = read() ?: throw SupabaseException(Outcome.Http(401, null))
+            val refreshed = session.expiresAtMillis - clock() < 5_000
+            if (refreshed) session = refresh(session)
             try {
                 send(path, body, contentType, session.accessToken)
-            } catch (e: LocalBackendException) {
-                if (!isRejectedJwt(e.outcome)) throw e
+            } catch (e: SupabaseException) {
+                if (refreshed || !isRejectedJwt(e.outcome)) throw e
                 send(path, body, contentType, refresh(session).accessToken)
             }
         }
@@ -140,26 +141,26 @@ class LocalSupabaseSession(
      */
     suspend fun storageGet(path: String): ByteArray =
         lock.withLock {
-            var session = read() ?: throw LocalBackendException(Outcome.Http(401, null))
-            if (session.expiresAtMillis - clock() < 5_000) session = refresh(session)
-            var refreshed = false
+            var session = read() ?: throw SupabaseException(Outcome.Http(401, null))
+            var refreshed = session.expiresAtMillis - clock() < 5_000
+            if (refreshed) session = refresh(session)
             while (true) {
                 try {
                     return@withLock send(path, null, null, session.accessToken, method = "GET")
-                } catch (e: LocalBackendException) {
+                } catch (e: SupabaseException) {
                     val code = (e.outcome as? Outcome.Http)?.code
-                    if (code != "InvalidJWT" && code != "AccessDenied" && !isRejectedJwt(e.outcome)) throw e
+                    if (code != "AccessDenied" && !isRejectedJwt(e.outcome)) throw e
                     if (code == "AccessDenied") {
                         when (probe(session)) {
                             Probe.Accepted -> throw e
 
                             // 토큰은 유효하다: 정책 거절
-                            Probe.Unreachable -> throw LocalBackendException(Outcome.Transport)
+                            Probe.Unreachable -> throw SupabaseException(Outcome.Transport)
 
                             Probe.Rejected -> Unit
                         }
                     }
-                    if (refreshed) throw LocalBackendException(Outcome.Http(401, "session_expired"))
+                    if (refreshed) throw SupabaseException(Outcome.Http(401, "session_expired"))
                     session = refresh(session)
                     refreshed = true
                 }
@@ -174,13 +175,8 @@ class LocalSupabaseSession(
     private suspend fun probe(session: Stored): Probe =
         try {
             runInterruptible(Dispatchers.IO) {
-                val connection = URI(config.baseUrl + "/auth/v1/user").toURL().openConnection() as HttpURLConnection
+                val connection = connection("/auth/v1/user", session.accessToken)
                 try {
-                    connection.connectTimeout = TIMEOUT_MILLIS
-                    connection.readTimeout = TIMEOUT_MILLIS
-                    connection.useCaches = false
-                    connection.setRequestProperty("apikey", config.publishableKey)
-                    connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
                     when (connection.responseCode) {
                         200 -> Probe.Accepted
                         401, 403 -> Probe.Rejected
@@ -200,12 +196,8 @@ class LocalSupabaseSession(
         val token = stored()?.accessToken ?: return false
         return try {
             runInterruptible(Dispatchers.IO) {
-                val connection = URI(config.baseUrl + "/auth/v1/user").toURL().openConnection() as HttpURLConnection
+                val connection = connection("/auth/v1/user", token)
                 try {
-                    connection.connectTimeout = TIMEOUT_MILLIS
-                    connection.readTimeout = TIMEOUT_MILLIS
-                    connection.setRequestProperty("apikey", config.publishableKey)
-                    connection.setRequestProperty("Authorization", "Bearer $token")
                     connection.responseCode == 200
                 } finally {
                     connection.disconnect()
@@ -226,15 +218,39 @@ class LocalSupabaseSession(
         val json =
             JSONObject(String(send("/auth/v1/token?grant_type=$grant", body.toString().toByteArray(), "application/json", bearer = null)))
         val user = json.getJSONObject("user")
+        val metadata = user.optJSONObject("user_metadata")
+        val displayName =
+            sequenceOf("display_name", "full_name", "name")
+                .mapNotNull { (metadata?.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+                .firstOrNull()
+                .orEmpty()
+        val expiresAt =
+            if (json.has("expires_at")) {
+                json.getLong("expires_at") * 1000
+            } else {
+                clock() + json.getLong("expires_in") * 1000
+            }
         val session =
             Stored(
                 accessToken = json.getString("access_token"),
                 refreshToken = json.getString("refresh_token"),
-                expiresAtMillis = json.getLong("expires_at") * 1000,
+                expiresAtMillis = expiresAt,
                 userId = user.getString("id"),
-                displayName = user.optJSONObject("user_metadata")?.optString("display_name").orEmpty(),
+                displayName = displayName,
             )
-        runInterruptible(Dispatchers.IO) { write(session) }
+        try {
+            if (grant == "refresh_token") {
+                // 서버가 이전 토큰을 이미 교체했다. 요청이 취소돼도 새 토큰을 저장한다.
+                withContext(NonCancellable + Dispatchers.IO) { write(session) }
+            } else {
+                runInterruptible(Dispatchers.IO) { write(session) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw SupabaseException(Outcome.SessionStorage)
+        }
         return session
     }
 
@@ -248,15 +264,10 @@ class LocalSupabaseSession(
         val result =
             try {
                 runInterruptible(Dispatchers.IO) {
-                    val connection = URI(config.baseUrl + path).toURL().openConnection() as HttpURLConnection
+                    val connection = connection(path, bearer)
                     try {
                         connection.requestMethod = method
-                        connection.connectTimeout = TIMEOUT_MILLIS
-                        connection.readTimeout = TIMEOUT_MILLIS
-                        connection.useCaches = false
                         contentType?.let { connection.setRequestProperty("Content-Type", it) }
-                        connection.setRequestProperty("apikey", config.publishableKey)
-                        bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                         if (body != null) {
                             connection.doOutput = true
                             connection.outputStream.use { it.write(body) }
@@ -271,43 +282,67 @@ class LocalSupabaseSession(
             } catch (e: IOException) {
                 // 취소로 끊긴 입출력은 연결 실패가 아니라 취소로 전한다.
                 currentCoroutineContext().ensureActive()
-                throw LocalBackendException(Outcome.Transport)
+                throw SupabaseException(Outcome.Transport)
             }
         val (status, bytes) = result
         if (status in 200..299) return bytes
         val error = runCatching { JSONObject(String(bytes)) }.getOrNull()
         val code =
             serverCode(
-                errorCode = error?.optString("error_code")?.takeIf { it.isNotEmpty() },
-                code = error?.opt("code")?.takeIf { it is String } as String?,
-                message = error?.optString("message")?.takeIf { it.isNotEmpty() },
+                errorCode = (error?.opt("error_code") as? String)?.takeIf(String::isNotEmpty),
+                code = error?.opt("code") as? String,
+                message = (error?.opt("message") as? String)?.takeIf(String::isNotEmpty),
             )
-        throw LocalBackendException(Outcome.Http(status, code))
+        throw SupabaseException(Outcome.Http(status, code))
     }
 
-    private fun read(): Stored? {
-        if (!file.isFile) return null
-        val p = Properties().apply { file.reader(Charsets.UTF_8).use { load(it) } }
-        return Stored(
-            accessToken = p.getProperty("accessToken") ?: return null,
-            refreshToken = p.getProperty("refreshToken") ?: return null,
-            expiresAtMillis = p.getProperty("expiresAt")?.toLongOrNull() ?: return null,
-            userId = p.getProperty("userId") ?: return null,
-            displayName = p.getProperty("displayName").orEmpty(),
-        )
-    }
+    private fun connection(
+        path: String,
+        bearer: String?,
+    ): HttpURLConnection =
+        (URI(origin + path).toURL().openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = TIMEOUT_MILLIS
+            readTimeout = TIMEOUT_MILLIS
+            useCaches = false
+            setRequestProperty("apikey", publishableKey)
+            bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+
+    private suspend fun read(): Stored? =
+        try {
+            runInterruptible(Dispatchers.IO) {
+                if (!file.isFile) return@runInterruptible null
+                val stored = file.readBytes()
+                val plain = cipher?.decrypt(stored) ?: stored
+                val properties = Properties().apply { plain.inputStream().reader(Charsets.UTF_8).use { load(it) } }
+                val accessToken = properties.getProperty("accessToken")?.takeIf(String::isNotBlank) ?: return@runInterruptible null
+                val refreshToken = properties.getProperty("refreshToken")?.takeIf(String::isNotBlank) ?: return@runInterruptible null
+                val expiresAt = properties.getProperty("expiresAt")?.toLongOrNull() ?: return@runInterruptible null
+                val userId = properties.getProperty("userId")?.takeIf(String::isNotBlank) ?: return@runInterruptible null
+                Stored(accessToken, refreshToken, expiresAt, userId, properties.getProperty("displayName").orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (cipher == null) throw e
+            null
+        }
 
     private fun write(session: Stored) {
         file.parentFile?.mkdirs()
         val staging = File(file.parentFile, ".${file.name}.partial")
-        Properties()
-            .apply {
+        val properties =
+            Properties().apply {
                 setProperty("accessToken", session.accessToken)
                 setProperty("refreshToken", session.refreshToken)
                 setProperty("expiresAt", session.expiresAtMillis.toString())
                 setProperty("userId", session.userId)
                 setProperty("displayName", session.displayName)
-            }.let { props -> staging.writer(Charsets.UTF_8).use { props.store(it, null) } }
+            }
+        val plain = StringWriter().apply { properties.store(this, null) }.toString().toByteArray(Charsets.UTF_8)
+        staging.writeBytes(cipher?.encrypt(plain) ?: plain)
         if (!staging.renameTo(file)) throw IOException("cannot save session")
     }
 

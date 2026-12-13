@@ -4,9 +4,8 @@ import app.nonanona.feature.settlement.ReceiptArtifactRef
 import app.nonanona.feature.settlement.ReceiptViewException
 import app.nonanona.feature.settlement.ReceiptViewFailure
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalBackendConfig
-import app.nonanona.localbackend.LocalSupabaseSession
-import app.nonanona.localbackend.LocalTripGateway
+import app.nonanona.supabase.SupabaseSession
+import app.nonanona.supabase.SupabaseTripGateway
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -31,7 +30,7 @@ class StorageSessionTest {
     private val auth = ArrayDeque<Int?>() // null이면 연결을 끊는다
     private val token = ArrayDeque<Pair<Int, String>>()
     private val log = mutableListOf<String>()
-    private lateinit var gateway: LocalTripGateway
+    private lateinit var gateway: SupabaseTripGateway
 
     private val trip = TripId("11111111-1111-4111-8111-111111111111")
     private val artifact =
@@ -87,8 +86,7 @@ class StorageSessionTest {
         server.start()
         val file = folder.newFile("session.properties")
         file.writeText("accessToken=t1\nrefreshToken=r1\nexpiresAt=${System.currentTimeMillis() + 3_600_000}\nuserId=h\ndisplayName=다라\n")
-        val config = LocalBackendConfig.of("http://127.0.0.1:${server.address.port}", "synthetic", "h@example.com", "synthetic")!!
-        gateway = LocalTripGateway(LocalSupabaseSession(config, file))
+        gateway = SupabaseTripGateway(SupabaseSession("http://127.0.0.1:${server.address.port}", "synthetic", file))
     }
 
     @After

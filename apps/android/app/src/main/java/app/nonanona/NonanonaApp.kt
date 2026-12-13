@@ -42,6 +42,7 @@ import app.nonanona.design.TextRoles
 import app.nonanona.design.rememberPaneDirective
 import app.nonanona.feature.account.LoginSheet
 import app.nonanona.feature.account.LoginState
+import app.nonanona.feature.account.SignInProvider
 import app.nonanona.feature.receiptimport.DraftReviewState
 import app.nonanona.feature.receiptimport.DraftScreen
 import app.nonanona.feature.receiptimport.DraftSource
@@ -69,7 +70,10 @@ import app.nonanona.feature.trip.TripRoomScreen
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun NonanonaApp(viewModel: AppViewModel) {
+fun NonanonaApp(
+    viewModel: AppViewModel,
+    onSignIn: (SignInProvider) -> Unit,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val rooms by viewModel.rooms.state.collectAsStateWithLifecycle()
     val retranslations by viewModel.itemRetranslation.sessions.collectAsStateWithLifecycle()
@@ -148,7 +152,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
                         onDebugConfirm = { viewModel.debugConfirm(route.id, it) },
                         onBack = viewModel::back.takeUnless { twoPane },
                         extraSection =
-                            viewModel.debugUploadUi?.let { ui ->
+                            viewModel.uploadUi?.let { ui ->
                                 {
                                     ui.Section(
                                         DraftUploadContext(
@@ -359,9 +363,9 @@ fun NonanonaApp(viewModel: AppViewModel) {
 
     // 최종 확인과 로그인 시트는 화면 배치와 상관없이 한 번만 띄운다(상태는 ViewModel에 있다).
     val confirmation = state.uploadConfirmation
-    val debugUploadUi = viewModel.debugUploadUi
-    if (confirmation != null && debugUploadUi != null) {
-        debugUploadUi.Confirmation(confirmation, viewModel::confirmUpload, viewModel::cancelUploadConfirmation)
+    val uploadUi = viewModel.uploadUi
+    if (confirmation != null && uploadUi != null) {
+        uploadUi.Confirmation(confirmation, viewModel::confirmUpload, viewModel::cancelUploadConfirmation)
     }
 
     // 동의 창은 연 순간 고정한 값(consent)을 그리고 그 값으로만 보낸다. 다시 그려도 지금 장부 값으로 바뀌지 않는다.
@@ -383,7 +387,7 @@ fun NonanonaApp(viewModel: AppViewModel) {
             state = state.login,
             providers = viewModel.signInProviders,
             testOnlyNotice = viewModel.testOnlyNotice,
-            onSignIn = viewModel::signIn,
+            onSignIn = onSignIn,
             onDismiss = viewModel::dismissLogin,
         )
     }

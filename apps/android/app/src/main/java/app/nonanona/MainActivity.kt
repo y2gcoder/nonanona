@@ -6,7 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import app.nonanona.design.NonanonaTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel by lazy {
@@ -18,7 +20,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) viewModel.handle(intent)
-        setContent { NonanonaTheme { NonanonaApp(viewModel) } }
+        setContent {
+            NonanonaTheme {
+                NonanonaApp(viewModel) { provider ->
+                    lifecycleScope.launch { viewModel.signIn(provider, this@MainActivity) }
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

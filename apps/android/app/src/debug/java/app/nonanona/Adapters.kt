@@ -6,9 +6,9 @@ import app.nonanona.feature.receiptimport.ReceiptDraftStore
 import app.nonanona.feature.receiptimport.ReceiptProcessor
 import app.nonanona.localbackend.LocalAuthGateway
 import app.nonanona.localbackend.LocalBackendConfig
-import app.nonanona.localbackend.LocalSettlementGateway
-import app.nonanona.localbackend.LocalSupabaseSession
-import app.nonanona.localbackend.LocalTripGateway
+import app.nonanona.supabase.SupabaseSession
+import app.nonanona.supabase.SupabaseSettlementGateway
+import app.nonanona.supabase.SupabaseTripGateway
 import app.nonanona.testing.PreviewItemTranslator
 import app.nonanona.testing.TestAuthGateway
 import app.nonanona.testing.TestTripGateway
@@ -30,13 +30,13 @@ internal fun createAdapters(context: Context): Adapters {
             testPassword = if (host) BuildConfig.LOCAL_HOST_PASSWORD else BuildConfig.LOCAL_TEST_PASSWORD,
         )
     if (local != null) {
-        val session = LocalSupabaseSession(local, File(context.noBackupFilesDir, "local-auth/session.properties"))
+        val session = SupabaseSession(local.baseUrl, local.publishableKey, File(context.noBackupFilesDir, "local-auth/session.properties"))
         return Adapters(
-            auth = LocalAuthGateway(session, context.getString(R.string.local_login_notice)),
-            trips = LocalTripGateway(session, failOnceAfterStorage = debugFlag(context, "uploadFailAfterStorageOnce")),
-            settlement = LocalSettlementGateway(session),
+            auth = LocalAuthGateway(session, local, context.getString(R.string.local_login_notice)),
+            trips = SupabaseTripGateway(session, failOnceAfterStorage = debugFlag(context, "uploadFailAfterStorageOnce")),
+            settlement = SupabaseSettlementGateway(session),
             processingHooks = processingHooks(context),
-            debugUploadUi = DebugUploadSection,
+            uploadUi = ReceiptUploadSection,
             debugReceiptConfirm = confirmWithSuggestions(context),
             writeFault = writeFault(context),
             readFault = writeFault(context, "debug-fail-reads"),
@@ -63,7 +63,7 @@ internal fun createAdapters(context: Context): Adapters {
             ),
         processingHooks = processingHooks(context),
         debugReceiptConfirm = confirmWithSuggestions(context),
-        debugUploadUi = DebugUploadSection,
+        uploadUi = ReceiptUploadSection,
         writeFault = writeFault(context),
         readFault = writeFault(context, "debug-fail-reads"),
         itemTranslator = itemTranslator(context),

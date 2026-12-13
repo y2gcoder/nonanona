@@ -23,33 +23,44 @@ import app.nonanona.design.TextRoles
 import app.nonanona.design.foldAwareOverlayPlacement
 import app.nonanona.feature.settlement.originalAmount
 import app.nonanona.feature.trip.ReceiptUploadFailure
+import app.nonanona.feature.trip.TripRoom
 
-/**
- * 개발용 올리기: 참여한 여행방을 올릴 곳으로 보여 주고, 최종 확인을 받은 뒤에만 확인한 영수증을 올린다.
- * 디자인이 정해지기 전의 검증용 화면이며 release 빌드에는 없다.
- */
-object DebugUploadSection : DebugUploadUi {
+/** 초안 화면이 올리기 화면에 넘기는 값. */
+class DraftUploadContext(
+    val destination: TripRoom?,
+    val confirmedCount: Int,
+    /** 직접 입력으로 확인한 건수(사본 없이 따로 묻고 따로 올린다). */
+    val manualEntryCount: Int,
+    val state: UploadState,
+    val signedIn: Boolean,
+    val onRequest: () -> Unit,
+    val onLogin: () -> Unit,
+    val manualState: UploadState = UploadState.Idle,
+    val onRequestManual: () -> Unit = {},
+)
+
+object ReceiptUploadSection {
     @Composable
-    override fun Section(context: DraftUploadContext) {
+    fun Section(context: DraftUploadContext) {
         Column(
             verticalArrangement = Arrangement.spacedBy(Spacing.s),
             modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("upload_section"),
         ) {
-            Text(stringResource(R.string.debug_upload_title), style = TextRoles.sectionTitle)
+            Text(stringResource(R.string.upload_title), style = TextRoles.sectionTitle)
             val destination = context.destination
             if (destination == null) {
-                Text(stringResource(R.string.debug_upload_no_trip), style = TextRoles.supporting)
+                Text(stringResource(R.string.upload_no_trip), style = TextRoles.supporting)
                 return@Column
             }
             Text(
-                stringResource(R.string.debug_upload_destination, destination.name),
+                stringResource(R.string.upload_destination, destination.name),
                 style = TextRoles.body,
                 modifier = Modifier.testTag("upload_destination"),
             )
-            Text(stringResource(R.string.debug_upload_count, context.confirmedCount), style = TextRoles.supporting)
+            Text(stringResource(R.string.upload_count, context.confirmedCount), style = TextRoles.supporting)
             if (context.manualEntryCount > 0) {
                 Text(
-                    stringResource(R.string.debug_upload_manual_excluded, context.manualEntryCount),
+                    stringResource(R.string.upload_manual_excluded, context.manualEntryCount),
                     style = TextRoles.supporting,
                     modifier = Modifier.testTag("upload_manual_excluded"),
                 )
@@ -64,7 +75,7 @@ object DebugUploadSection : DebugUploadUi {
             }
             if (!context.signedIn) {
                 OutlinedButton(onClick = context.onLogin, modifier = Modifier.testTag("upload_login")) {
-                    Text(stringResource(R.string.debug_upload_login))
+                    Text(stringResource(R.string.upload_login))
                 }
             }
             OutlinedButton(
@@ -72,7 +83,7 @@ object DebugUploadSection : DebugUploadUi {
                 enabled = context.confirmedCount > 0 && context.state != UploadState.Uploading && context.signedIn,
                 modifier = Modifier.testTag("upload_start"),
             ) {
-                Text(stringResource(R.string.debug_upload_start))
+                Text(stringResource(R.string.upload_start))
             }
             if (context.manualEntryCount > 0) {
                 status(context.manualState, manual = true)?.let { (text, isError) ->
@@ -88,7 +99,7 @@ object DebugUploadSection : DebugUploadUi {
                     enabled = context.manualState != UploadState.Uploading && context.signedIn,
                     modifier = Modifier.testTag("manual_upload_start"),
                 ) {
-                    Text(stringResource(R.string.debug_manual_upload_start))
+                    Text(stringResource(R.string.upload_manual_start))
                 }
             }
         }
@@ -96,7 +107,7 @@ object DebugUploadSection : DebugUploadUi {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
-    override fun Confirmation(
+    fun Confirmation(
         confirmation: UploadConfirmation,
         onConfirm: (UploadConfirmation) -> Unit,
         onCancel: () -> Unit,
@@ -113,7 +124,7 @@ object DebugUploadSection : DebugUploadUi {
             title = {
                 Text(
                     stringResource(
-                        if (confirmation.manual) R.string.debug_manual_confirm_title else R.string.debug_upload_confirm_title,
+                        if (confirmation.manual) R.string.upload_manual_confirm_title else R.string.upload_confirm_title,
                         confirmation.tripName,
                         confirmation.count,
                     ),
@@ -123,7 +134,7 @@ object DebugUploadSection : DebugUploadUi {
                 if (confirmation.manual) {
                     Text(
                         (
-                            listOf(stringResource(R.string.debug_manual_confirm_body)) +
+                            listOf(stringResource(R.string.upload_manual_confirm_body)) +
                                 confirmation.manualEntries.map {
                                     "${it.fields.merchant ?: "-"} · ${it.fields.date} · ${originalAmount(
                                         it.fields.amountMinor,
@@ -133,15 +144,15 @@ object DebugUploadSection : DebugUploadUi {
                         ).joinToString("\n"),
                     )
                 } else {
-                    Text(stringResource(R.string.debug_upload_confirm_body))
+                    Text(stringResource(R.string.upload_confirm_body))
                 }
             },
             confirmButton = {
                 TextButton(onClick = { onConfirm(confirmation) }, modifier = Modifier.testTag("upload_final")) {
-                    Text(stringResource(R.string.debug_upload_final))
+                    Text(stringResource(R.string.upload_final))
                 }
             },
-            dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.debug_upload_cancel)) } },
+            dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.upload_cancel)) } },
         )
     }
 
@@ -156,30 +167,30 @@ object DebugUploadSection : DebugUploadUi {
             }
 
             UploadState.Uploading -> {
-                stringResource(R.string.debug_upload_uploading) to false
+                stringResource(R.string.upload_uploading) to false
             }
 
             is UploadState.Done -> {
                 stringResource(
-                    if (manual) R.string.debug_manual_done else R.string.debug_upload_done,
+                    if (manual) R.string.upload_manual_done else R.string.upload_done,
                     state.created + state.replayed,
                     state.replayed,
                 ) to false
             }
 
             UploadState.ContentChanged -> {
-                stringResource(R.string.debug_upload_content_changed) to true
+                stringResource(R.string.upload_content_changed) to true
             }
 
             is UploadState.Failed -> {
                 stringResource(
                     when (state.failure) {
-                        ReceiptUploadFailure.SessionExpired -> R.string.debug_upload_session_expired
-                        ReceiptUploadFailure.DestinationUnavailable -> R.string.debug_upload_destination_unavailable
-                        ReceiptUploadFailure.RoomFinalized -> R.string.debug_upload_room_finalized
+                        ReceiptUploadFailure.SessionExpired -> R.string.upload_session_expired
+                        ReceiptUploadFailure.DestinationUnavailable -> R.string.upload_destination_unavailable
+                        ReceiptUploadFailure.RoomFinalized -> R.string.upload_room_finalized
                         ReceiptUploadFailure.Network -> R.string.failure_network
-                        ReceiptUploadFailure.Unavailable -> R.string.debug_upload_unavailable
-                        ReceiptUploadFailure.Unknown -> R.string.debug_upload_unknown
+                        ReceiptUploadFailure.Unavailable -> R.string.upload_unavailable
+                        ReceiptUploadFailure.Unknown -> R.string.upload_unknown
                     },
                 ) to true
             }

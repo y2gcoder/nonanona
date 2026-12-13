@@ -29,9 +29,9 @@ import app.nonanona.feature.settlement.SharePlan
 import app.nonanona.feature.settlement.ShareProblem
 import app.nonanona.feature.settlement.ShareResult
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalJson
-import app.nonanona.localbackend.LocalSettlementGateway
-import app.nonanona.localbackend.Outcome
+import app.nonanona.supabase.Outcome
+import app.nonanona.supabase.SupabaseJson
+import app.nonanona.supabase.SupabaseSettlementGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -58,7 +58,7 @@ class FxCorrectionTest {
 
     private fun text(name: String) = File(root, name).readText()
 
-    private fun ledger(json: String): RoomLedger? = runCatching { LocalJson.ledger(JSONObject(json)) }.getOrNull()
+    private fun ledger(json: String): RoomLedger? = runCatching { SupabaseJson.ledger(JSONObject(json)) }.getOrNull()
 
     private fun mutated(
         merchant: String,
@@ -106,13 +106,13 @@ class FxCorrectionTest {
         assertFalse(preview.getBoolean("ready"))
         assertEquals(blocking, ids)
         val code = JSONObject(text("finalize-correction-refused.json")).getString("message")
-        assertEquals(SettlementFailure.FxCorrectionRequired, LocalSettlementGateway.failure(Outcome.Http(409, code)))
+        assertEquals(SettlementFailure.FxCorrectionRequired, SupabaseSettlementGateway.failure(Outcome.Http(409, code)))
         assertEquals(
             SettlementFailure.FxReplacementUnavailable,
-            LocalSettlementGateway.failure(Outcome.Http(409, "fx_replacement_unavailable")),
+            SupabaseSettlementGateway.failure(Outcome.Http(409, "fx_replacement_unavailable")),
         )
-        assertEquals(SettlementFailure.FxNothingToKeep, LocalSettlementGateway.failure(Outcome.Http(409, "fx_not_superseded")))
-        assertEquals(SettlementFailure.QuoteChanged, LocalSettlementGateway.failure(Outcome.Http(409, "stale_quote")))
+        assertEquals(SettlementFailure.FxNothingToKeep, SupabaseSettlementGateway.failure(Outcome.Http(409, "fx_not_superseded")))
+        assertEquals(SettlementFailure.QuoteChanged, SupabaseSettlementGateway.failure(Outcome.Http(409, "stale_quote")))
     }
 
     @Test

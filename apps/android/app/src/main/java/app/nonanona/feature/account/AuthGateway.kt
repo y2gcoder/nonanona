@@ -1,5 +1,7 @@
 package app.nonanona.feature.account
 
+import android.app.Activity
+
 /** 노나노나 계정 ID. 여행방·증빙·정산은 로그인 제공자의 이메일이 아니라 이 ID에 연결한다(ADR-0002). */
 @JvmInline
 value class AccountId(
@@ -54,6 +56,13 @@ interface AuthGateway {
 
     /** 서버가 세션 만료를 알렸을 때 기기에 남은 세션을 지운다. 초안과 보관한 초대는 건드리지 않는다. */
     suspend fun endSession()
+}
+
+interface InteractiveAuthGateway : AuthGateway {
+    suspend fun signIn(
+        provider: SignInProvider,
+        activity: Activity,
+    ): AccountSession
 }
 
 /** release 빌드의 기본 구현체. 실제 로그인을 연결하기 전까지 아무것도 성공시키지 않는다. */

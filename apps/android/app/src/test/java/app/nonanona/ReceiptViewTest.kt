@@ -17,8 +17,8 @@ import app.nonanona.feature.settlement.RoomController
 import app.nonanona.feature.settlement.RoomLedger
 import app.nonanona.feature.settlement.UnavailableSettlementGateway
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalTripGateway
-import app.nonanona.localbackend.Outcome
+import app.nonanona.supabase.Outcome
+import app.nonanona.supabase.SupabaseTripGateway
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,16 +43,16 @@ class ReceiptViewTest {
 
     @Test
     fun pathMustBeThisTripsArtifactPath() {
-        assertTrue(LocalTripGateway.isArtifactPath(path, trip))
-        assertFalse("다른 여행방", LocalTripGateway.isArtifactPath(path, TripId("44444444-4444-4444-8444-444444444444")))
-        assertFalse(LocalTripGateway.isArtifactPath("$tripId/../x/33333333-3333-4333-8333-333333333333.png", trip))
-        assertFalse(LocalTripGateway.isArtifactPath("$tripId/22222222-2222-4222-8222-222222222222/photo.jpg", trip))
-        assertFalse(LocalTripGateway.isArtifactPath("$path/extra", trip))
+        assertTrue(SupabaseTripGateway.isArtifactPath(path, trip))
+        assertFalse("다른 여행방", SupabaseTripGateway.isArtifactPath(path, TripId("44444444-4444-4444-8444-444444444444")))
+        assertFalse(SupabaseTripGateway.isArtifactPath("$tripId/../x/33333333-3333-4333-8333-333333333333.png", trip))
+        assertFalse(SupabaseTripGateway.isArtifactPath("$tripId/22222222-2222-4222-8222-222222222222/photo.jpg", trip))
+        assertFalse(SupabaseTripGateway.isArtifactPath("$path/extra", trip))
     }
 
     @Test
     fun bytesMustBeThePngWithTheLedgerHash() {
-        assertEquals(MaskedReceiptImage(png, sha), LocalTripGateway.verified(png, artifact))
+        assertEquals(MaskedReceiptImage(png, sha), SupabaseTripGateway.verified(png, artifact))
         for (bad in listOf(png + byteArrayOf(0), "not a png".toByteArray())) {
             val ref =
                 if (bad.size ==
@@ -63,7 +63,7 @@ class ReceiptViewTest {
                     ReceiptArtifactRef(path, MessageDigest.getInstance("SHA-256").digest(bad).joinToString("") { "%02x".format(it) })
                 }
             try {
-                LocalTripGateway.verified(bad, ref)
+                SupabaseTripGateway.verified(bad, ref)
                 fail("expected mismatch")
             } catch (e: ReceiptViewException) {
                 assertEquals(ReceiptViewFailure.Mismatch, e.failure)
@@ -81,7 +81,7 @@ class ReceiptViewTest {
             Outcome.Transport to ReceiptViewFailure.Network,
             Outcome.Http(503, null) to ReceiptViewFailure.Unavailable,
             Outcome.Http(400, "EntityTooLarge") to ReceiptViewFailure.Unknown,
-        ).forEach { (outcome, expected) -> assertEquals("$outcome", expected, LocalTripGateway.receiptViewFailure(outcome)) }
+        ).forEach { (outcome, expected) -> assertEquals("$outcome", expected, SupabaseTripGateway.receiptViewFailure(outcome)) }
     }
 
     private fun ledger(): RoomLedger {

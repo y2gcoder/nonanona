@@ -16,10 +16,9 @@ import app.nonanona.feature.settlement.ShareMode
 import app.nonanona.feature.trip.RoomLoadException
 import app.nonanona.feature.trip.RoomLoadFailure
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalBackendConfig
-import app.nonanona.localbackend.LocalSettlementGateway
-import app.nonanona.localbackend.LocalSupabaseSession
-import app.nonanona.localbackend.LocalTripGateway
+import app.nonanona.supabase.SupabaseSession
+import app.nonanona.supabase.SupabaseSettlementGateway
+import app.nonanona.supabase.SupabaseTripGateway
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +45,7 @@ class LocalSettlementParseTest {
     private lateinit var server: HttpServer
     private val bodies = ArrayDeque<String>()
     private val requests = mutableListOf<JSONObject>()
-    private lateinit var session: LocalSupabaseSession
+    private lateinit var session: SupabaseSession
 
     @Before
     fun start() {
@@ -62,8 +61,7 @@ class LocalSettlementParseTest {
         file.writeText(
             "accessToken=synthetic\nrefreshToken=synthetic\nexpiresAt=${System.currentTimeMillis() + 3_600_000}\nuserId=h\ndisplayName=다라\n",
         )
-        val config = LocalBackendConfig.of("http://127.0.0.1:${server.address.port}", "synthetic-key", "host@example.com", "synthetic")!!
-        session = LocalSupabaseSession(config, file)
+        session = SupabaseSession("http://127.0.0.1:${server.address.port}", "synthetic-key", file)
     }
 
     @After
@@ -80,7 +78,7 @@ class LocalSettlementParseTest {
     @Test
     fun malformedOrNonObjectSuccessBodiesBecomeUnknown() =
         runBlocking {
-            val gateway = LocalSettlementGateway(session)
+            val gateway = SupabaseSettlementGateway(session)
             for (body in listOf("[]", "not json", "", "null", """{"version":"x"}""")) {
                 bodies.addLast(body)
                 try {
@@ -92,7 +90,7 @@ class LocalSettlementParseTest {
             }
             bodies.addLast("[]")
             try {
-                LocalTripGateway(session).ledger(TripId("t"))
+                SupabaseTripGateway(session).ledger(TripId("t"))
                 fail("expected failure")
             } catch (e: RoomLoadException) {
                 assertEquals(RoomLoadFailure.Unknown, e.failure)
@@ -143,7 +141,7 @@ class LocalSettlementParseTest {
             }
         var saved = 0
         val controller =
-            RoomController(CoroutineScope(Dispatchers.Unconfined), trips, LocalSettlementGateway(session), onSessionExpired = {
+            RoomController(CoroutineScope(Dispatchers.Unconfined), trips, SupabaseSettlementGateway(session), onSessionExpired = {
             }, onReviewSaved = { saved++ })
         runBlocking { controller.loadLedger(trip) }
         val target = ExpenseTarget(trip, "e")

@@ -1,5 +1,6 @@
 package app.nonanona
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
@@ -8,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.nonanona.feature.account.AccountSession
+import app.nonanona.feature.account.InteractiveAuthGateway
 import app.nonanona.feature.account.LoginState
 import app.nonanona.feature.account.SignInFailure
 import app.nonanona.feature.account.SignInProvider
@@ -417,7 +419,7 @@ class AppViewModel(
 
     fun handle(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) {
-            InviteCode.fromLink(intent.dataString.orEmpty())?.let(::openInvite)
+            InviteCode.fromLink(intent.dataString.orEmpty(), graph.adapters.inviteHost)?.let(::openInvite)
             return
         }
         val uris = intent.sharedFileUris()
@@ -458,7 +460,7 @@ class AppViewModel(
 
     /** debug 빌드에서만 값이 있다(개발용 확인 버튼 문구). */
     val debugConfirmLabel: String? get() = graph.adapters.debugReceiptConfirm?.label
-    val debugUploadUi: DebugUploadUi? get() = graph.adapters.debugUploadUi
+    val uploadUi: ReceiptUploadSection? get() = graph.adapters.uploadUi
 
     /**
      * 처리할 사진이 남은 초안마다 처리기를 확보해 돌린다. 처리기는 초안마다 하나라 겹쳐 불려도 OCR·기록이 겹치지 않는다
@@ -1290,14 +1292,25 @@ class AppViewModel(
 
     fun dismissLogin() = mutableState.update { if (it.login == LoginState.SigningIn) it else it.copy(login = LoginState.Hidden) }
 
-    fun signIn(provider: SignInProvider) {
-        viewModelScope.launch {
-            mutableState.update { it.copy(login = LoginState.SigningIn) }
-            when (val result = graph.joinFlow.signIn(provider)) {
+    suspend fun signIn(
+        provider: SignInProvider,
+        activity: Activity,
+    ) {
+        if (state.value.login == LoginState.SigningIn) return
+        mutableState.update { it.copy(login = LoginState.SigningIn) }
+        try {
+            val auth = graph.adapters.auth
+            val result =
+                graph.joinFlow.signIn(provider) {
+                    if (auth is InteractiveAuthGateway) auth.signIn(it, activity) else auth.signIn(it)
+                }
+            when (result) {
                 is SignInResult.SignedIn -> {
                     mutableState.update { it.copy(session = result.session, login = LoginState.Hidden) }
-                    joinPendingInvite()
-                    rooms.loadTrips()
+                    viewModelScope.launch {
+                        joinPendingInvite()
+                        rooms.loadTrips()
+                    }
                 }
 
                 // 취소는 오류로 보이지 않고 고르기 상태로 돌아간다. 초안과 보관한 초대는 그대로다.
@@ -1306,6 +1319,8 @@ class AppViewModel(
                     mutableState.update { it.copy(login = next) }
                 }
             }
+        } finally {
+            mutableState.update { if (it.login == LoginState.SigningIn) it.copy(login = LoginState.Choosing) else it }
         }
     }
 

@@ -18,6 +18,17 @@ val localEnabled = localBackend.getProperty("backend") == "local" && providers.g
 
 fun localValue(name: String): String = "\"" + (if (localEnabled) localBackend.getProperty(name).orEmpty() else "") + "\""
 
+fun releaseValue(name: String): String {
+    val value = providers.gradleProperty("nonanona.release.$name").orNull.orEmpty()
+    require(value.none { it.isWhitespace() || it == '"' || it == '\\' }) { "Invalid nonanona.release.$name" }
+    return "\"$value\""
+}
+
+val releaseInviteHost = providers.gradleProperty("nonanona.release.inviteHost").orNull.orEmpty()
+require(releaseInviteHost.isEmpty() || Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+").matches(releaseInviteHost)) {
+    "Invalid nonanona.release.inviteHost"
+}
+
 android {
     namespace = "app.nonanona"
     // Compose 1.12·lifecycle 2.11이 compileSdk 37 이상을 요구한다. AGP 9.3.1이 검증한 상한인 37.1을 쓴다.
@@ -46,6 +57,11 @@ android {
             buildConfigField("String", "LOCAL_HOST_PASSWORD", localValue("hostPassword"))
         }
         release {
+            buildConfigField("String", "SUPABASE_URL", releaseValue("supabaseUrl"))
+            buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", releaseValue("supabasePublishableKey"))
+            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", releaseValue("googleWebClientId"))
+            buildConfigField("String", "INVITE_HOST", "\"$releaseInviteHost\"")
+            manifestPlaceholders["inviteHost"] = releaseInviteHost.ifEmpty { "invite.invalid" }
             // 서명 설정은 출시 준비에서 정한다. 로컬 release 빌드는 서명하지 않는다.
             isMinifyEnabled = false
         }
@@ -93,6 +109,9 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    "releaseImplementation"(libs.credentials)
+    "releaseImplementation"(libs.credentials.play.services.auth)
+    "releaseImplementation"(libs.googleid)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

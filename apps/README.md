@@ -22,10 +22,22 @@ iOS(SwiftUI)와 Android(Kotlin, Compose) 네이티브 앱의 뼈대다. 이번 �
 
 ### 테스트 구현체와 release 빌드
 
-- 경계 구현체는 앱 시작 지점에서 빌드 종류에 따라 연결한다. debug는 가상 계정(가나)과 가상 여행방(가상 도쿄 여행)을 돌려주는 테스트 구현체(기본) 또는 로컬 Supabase 구현체, release는 아무것도 성공시키지 않는 `Unavailable*` 구현체다.
-- 테스트·로컬 구현체는 iOS `Nonanona/Testing/`·`Nonanona/LocalBackend/`(`#if DEBUG`), Android `src/debug/`에만 있어 release 바이너리에 들어가지 않는다. debug 로그인 시트에는 "테스트 로그인 · 실제 계정에 연결하지 않아요" 또는 "로컬 테스트 계정 · 실제 소셜 로그인이 아니에요" 라벨이 붙는다.
-- release 앱에서 로그인 시트를 열면 "지금은 로그인할 수 없어요."만 보이고 로그인 버튼이 없다. iOS는 `mise run ios:release-check`로, Android는 release APK를 로컬 디버그 키로 서명해 설치하고 같은 화면을 확인했다.
+- debug는 가상 계정·여행방을 돌려주는 테스트 구현체(기본)나 로컬 Supabase를 사용한다. 가상 계정 로그인과 검증 훅은 iOS의 `#if DEBUG`와 Android의 `src/debug/`에 있다.
+- iOS release와 서버 설정이 없는 Android release에서 로그인 시트를 열면 "지금은 로그인할 수 없어요."가 보인다.
 - Android는 ML Kit 번역 모델과 SDK 통신을 위해 네트워크 권한을 쓴다. 로컬 모드 설정과 `10.0.2.2` 평문 HTTP 예외는 Android debug 빌드에 있다(`src/debug/AndroidManifest.xml`). 확인 방법은 아래 "release 확인"에 있다.
+
+### Android 비공개 시험 빌드
+
+`mise run android:build`에 아래 Gradle 속성을 전달한다. 속성값은 빌드에 포함되므로 앱에 공개할 값만 사용한다.
+
+| Gradle 속성 | 값 |
+| --- | --- |
+| `nonanona.release.supabaseUrl` | 스테이징 Supabase의 HTTPS 프로젝트 URL |
+| `nonanona.release.supabasePublishableKey` | 해당 프로젝트의 `sb_publishable_` 키 |
+| `nonanona.release.googleWebClientId` | 스테이징 Supabase Auth에 등록한 Google OAuth 웹 클라이언트 ID |
+| `nonanona.release.inviteHost` | HTTPS 초대 링크를 제공할 호스트명 |
+
+Google OAuth에는 현재 `applicationId`와 비공개 트랙 설치본의 앱 서명 SHA-1을 등록한다. 스테이징 Supabase Auth의 Google 제공자에는 웹 클라이언트 ID를 등록하고 nonce 검사를 켠다. 초대 호스트의 `/.well-known/assetlinks.json`에는 같은 앱 식별자와 앱 서명 SHA-256을 등록한다. Play 설치본으로 로그인과 `/invite/<code>` 링크를 확인한다. [Google 로그인 준비](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) · [Supabase Google 설정](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Android App Links 확인](https://developer.android.com/training/app-links/verify-applinks)
 
 ### 실패 처리
 
@@ -114,7 +126,7 @@ mise run local:down
 
 ## 영수증 검토(목록 먼저)
 
-받은 영수증을 모두 목록에서 먼저 보이고, 한 장씩 기기 안 원본과 비교해 값과 가림을 고친 뒤 "확인하고 다음"으로 확인한다. 결정은 [ADR-0005](../docs/adr/0005-receipt-review-and-mask-correction.md), 화면·문구는 [디자인 기준](../docs/design/mobile-foundations.md#영수증-목록과-검토목록-먼저). release 빌드에서도 검토·확인을 할 수 있다(올리기만 debug 전용).
+받은 영수증을 모두 목록에서 먼저 보이고, 한 장씩 기기 안 원본과 비교해 값과 가림을 고친 뒤 "확인하고 다음"으로 확인한다. 결정은 [ADR-0005](../docs/adr/0005-receipt-review-and-mask-correction.md), 화면·문구는 [디자인 기준](../docs/design/mobile-foundations.md#영수증-목록과-검토목록-먼저). release 빌드에서도 검토·확인을 할 수 있다. 서버 설정을 넣은 Android release에서는 확인한 자료를 여행방에 올릴 수 있다.
 
 - **목록(초안 화면)**: 읽음·확인 수, 상태별 개수(읽는 중과 대기를 나눔), 읽지 못한 사진 안내("사진 N 열기"), "확인할 영수증 검토 (N)". 행은 사진 번호 순서이고 상태 라벨·한 줄 요약(가게 · 날짜 · 금액 · 가림 N곳, 고치던 값 반영)·실패 행의 "다시 읽기"·"직접 입력"이 있다.
 - **검토 화면**: 원본/가린 사본 전환, 가림(OCR 줄 스위치, 직접 더한 가로 띠를 버튼·화면 읽기 조절로 옮기고 크기 바꾸기), 값(가게·날짜·금액·통화 JPY/KRW/USD/EUR), 하단 "확인하고 다음"과 왜 누를 수 없는지 한 줄(버튼의 화면 읽기 안내도 같은 글). 사진에서 날짜를 찾지 못한 제안은 날짜 칸 아래 "사진에서 날짜를 찾지 못했어요…"를 보이고, 날짜를 넣어야 확인된다. 읽지 못한 사진은 "이 사진만 다시 읽기"와 직접 입력. iOS는 숫자 자판 위 "완료"와 목록 끌기로 자판을 닫는다.
@@ -578,15 +590,14 @@ iOS 단위 테스트와 release 확인은 `IOS_DESTINATION`(기본 `platform=iOS
 ## 남은 일과 알려진 공백
 
 - Android 공개 베타 전 Google Play 스토어 설명에 Google 번역 사용을 밝히고 Cloud Translation 사이트 링크를 넣는다. [Google 번역 출처 표기 지침](https://docs.cloud.google.com/translate/attribution)
-- 실제 로그인(Apple, Google, 이메일 일회용 코드)은 연결하지 않았다. 로컬 모드의 Apple·Google 버튼은 가상 계정 비밀번호 로그인이며, 실제 소셜 로그인을 검증한 것이 아니다. Apple·Google 앱 등록, Supabase 클라우드 프로젝트, 운영 도메인, Sentry는 이후 일이다. 운영 환경과 출시 순서는 [ADR-0015](../docs/adr/0015-operations-and-release-order.md).
-- release 빌드용 실제 구현체는 아직 없다(release는 계속 `Unavailable*`). 로컬 구현체는 debug 전용이며 세션을 앱 전용 파일에 둔다. 실제 구현체는 Keychain·암호화 저장소를 쓴다.
+- 로컬 모드의 Apple·Google 버튼은 가상 계정 비밀번호 로그인이다. Android release는 [비공개 시험 빌드](#android-비공개-시험-빌드) 설정이 있어야 Google 로그인을 제공하며, 세션을 Android Keystore 키로 암호화해 저장한다. 운영 환경과 출시 순서는 [ADR-0015](../docs/adr/0015-operations-and-release-order.md).
 - 서버 오류 매핑은 로컬 스택(Auth, PostgREST, 이 저장소의 RPC 코드)에서 실제로 받은 값에 맞췄다. 클라우드 프로젝트의 응답, 실제 OAuth 오류, 속도 제한은 로컬에서 재현하지 않았다(429·5xx 매핑은 단위 테스트만).
 - 세션 만료는 서버에서 세션을 지우고 토큰 만료를 기다려 재현했다. 장기간 미사용, 다른 기기 로그아웃, 계정 정지는 확인하지 않았다.
 - 참여한 여행방 목록은 로그인 뒤 서버에서 다시 읽는다(위 "여행방 정산"). 올릴 곳은 지금 연 여행방이다.
-- 영수증 처리: release에서는 검토·확인까지 할 수 있고 올리기는 없다. 처리는 앱이 앞에 있을 때만 돈다(iOS 백그라운드 작업, Android WorkManager 없음). 실기기, 큰 HEIC·JPEG, EXIF 회전 사진, 저장 공간 부족, Google 포토 공유, 앱 안 사진 선택기로 10장 고르기는 확인하지 않았다. 가로 전체 띠 가림은 같은 행의 다른 정보도 덮는다. 공유 확장도 가져오기 패키지를 함께 링크해 OCR 코드가 들어 있다(쓰지는 않는다).
+- 영수증 처리는 앱이 앞에 있을 때만 돈다(iOS 백그라운드 작업, Android WorkManager 없음). 실기기, 큰 HEIC·JPEG, EXIF 회전 사진, 저장 공간 부족, Google 포토 공유, 앱 안 사진 선택기로 10장 고르기는 확인하지 않았다. 가로 전체 띠 가림은 같은 행의 다른 정보도 덮는다. 공유 확장도 가져오기 패키지를 함께 링크해 OCR 코드가 들어 있다(쓰지는 않는다).
 - 당시 debug 빌드의 ML Kit 사용 통계 통신은 확인하지 않았다. 현재 Android 빌드의 권한과 SDK 통신 범위는 위 "release 확인"과 [ADR-0018](../docs/adr/0018-android-mlkit-item-translation.md)을 따른다.
-- 초대 링크는 사용자 지정 스킴(`nonanona://`)이다. 운영 도메인의 Universal Links·App Links는 서버 준비와 함께 붙인다.
+- 사용자 지정 스킴(`nonanona://`)으로 초대를 열 수 있다. Android release의 HTTPS App Links는 초대 호스트의 앱 서명 등록이 필요하다.
 - 번들 ID·applicationId(`app.nonanona`), App Group(`group.app.nonanona`), 앱 아이콘은 임시다(아이콘 방향은 [ADR-0014](../docs/adr/0014-unified-design-system.md), [ADR-0016](../docs/adr/0016-design-direction-b.md)). 실기기 서명과 스토어 등록 때 정한다.
 - 시뮬레이터·에뮬레이터만 확인했다. 실기기, Google 포토 앱의 공유(에뮬레이터는 계정 없이 쓸 수 없어 파일 앱으로 대신), 앱 안 사진 선택기의 E2E, 공유 확장 메모리 한도, 큰 HEIC는 확인하지 않았다.
-- 정산은 로컬 슬라이스만 있다(위 "여행방 정산"과 ADR-0006). release는 계속 `Unavailable*`이다.
+- Android release 정산은 서버 설정이 필요하다. 로컬 Supabase 정산 검증은 위 "여행방 정산"과 ADR-0006에 있다.
 - 영수증 올리기: 행 없는 사본(부분 실패)을 지우는 정리 작업이 없다. 같은 사본을 다른 여행방에 올리면 다른 요청 키라 별개 지출이 된다. 한 번에 여러 장을 올리다 중간에 실패하면 앞의 장은 이미 올라간 상태로 남는다(같은 확인으로 다시 올리면 앞의 장은 같은 지출로 수렴). 서버가 사본 내용(가림이 실제로 개인정보를 가렸는지)을 검사하지 않는다. 파일 검사(청크·해시·픽셀)는 가림이 의미상 충분하다는 증명이 아니다. 실기기, 느린 망, 큰 사본, 여러 계정이 같은 방에 동시에 올리기는 확인하지 않았다.

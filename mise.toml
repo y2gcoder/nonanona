@@ -13,9 +13,10 @@ ktlint = "1.8.0"
 # 디자인 토큰 생성기와 표준 라이브러리 테스트. 2026-10-25 게시: https://www.python.org/downloads/release/python-31410/ (확인일 2026-11-28)
 # mise.lock의 사전 빌드 20261110은 2026-11-11 게시: https://github.com/astral-sh/python-build-standalone/releases/tag/20261110 (확인일 2026-11-28)
 python = "3.14.10"
-# 로컬 Supabase(Auth + Postgres) 실행. 2026-11-09 게시. 3.2.0(2026-11-16)은 7일이 지나지 않았다.
+# 로컬 Supabase(Auth + Postgres) 실행. 3.6.0은 2026-12-10 게시, 2026-12-14 사용자 승인으로 7일 기준을 이번에만 예외 적용(#152).
+# https://github.com/supabase/cli/releases/tag/v3.6.0 (확인일 2026-12-14)
 # CLI v3은 기본 대상이 로컬이다: https://supabase.com/changelog/supabase-cli-v3 (확인일 2026-11-21)
-supabase = "3.1.0"
+supabase = "3.6.0"
 # 새 도구는 게시 후 7일이 지난 정확한 버전으로 `mise use TOOL@VERSION`을 실행한다.
 # 기존 mise.lock의 플랫폼별 항목도 갱신되므로 `mise lock --dry-run`으로 추가 변경이 필요한지 확인한다.
 

@@ -163,6 +163,7 @@ status=0
 for app in ios android; do
   printf '%s: ' "$app"
   python3 -I "$work/head/apps/fixtures/masking/check_mask_growth.py" "$out/$app-base.json" "$out/$app-head.json" \
+    --fixtures "$work/head/apps/fixtures/masking/common-policy.json" \
     ${allow:+--allow "$work/head/$allow" --app "$app"} || status=1
 done
 for app in ${failed[@]+"${failed[@]}"}; do

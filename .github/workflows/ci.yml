@@ -95,7 +95,7 @@ jobs:
           xcodebuild -version
       - name: 가져오기 패키지 시험(공통 가림 래칫, 품목 예제·몫 나누기 성질 포함)
         run: |
-          (sleep 480; echo "=== ps"; ps -axo pid,etime,pcpu,rss,command | grep -iE "swiftpm|xctest|ReceiptImport" | grep -v grep; for p in $(pgrep -f swiftpm-testing; pgrep -f ReceiptImportPackageTests); do echo "=== sample $p"; sample $p 5 -mayDie 2>&1 | head -150; done) &
+          (sleep 360; echo "=== ps"; ps -axo pid,etime,pcpu,rss,command | grep -iE "swiftpm|xctest|ReceiptImport" | grep -v grep; for p in $(pgrep -f swiftpm-testing; pgrep -f ReceiptImportPackageTests); do echo "=== sample $p"; sample $p 5 -mayDie 2>&1 | head -150; done) &
           script -q /dev/null swift test --package-path apps/ios/Packages/ReceiptImport
       - name: swift-format 검사
         if: ${{ !cancelled() && steps.xcode.outputs.pinned == 'true' }}

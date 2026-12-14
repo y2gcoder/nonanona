@@ -75,6 +75,31 @@ class ChangedFilesTest(unittest.TestCase):
                          {"android": True, "ios": True, "contract": True})
 
 
+class LogOutputTest(unittest.TestCase):
+    def test_newline_in_a_path_cannot_start_a_workflow_command(self):
+        path = "docs/a\n::add-mask::secret\n::stop-commands::x.md"
+        text = ci.describe_changed([path, "apps/ios/가나.swift"])
+        self.assertFalse([line for line in text.splitlines() if line.lstrip().startswith("::")], text)
+        self.assertIn('"apps/ios/가나.swift"', text)
+
+    def test_committed_newline_path_is_listed_escaped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "main")
+            (repo / "a").write_text("a\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            (repo / "docs").mkdir()
+            (repo / "docs/x\n::warning::y.md").write_text("b\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "change")
+            files = ci.changed_files(base, git(repo, "rev-parse", "HEAD"), cwd=repo)
+            self.assertEqual(files, ["docs/x\n::warning::y.md"])
+            text = ci.describe_changed(files)
+            self.assertFalse([line for line in text.splitlines() if line.lstrip().startswith("::")], text)
+
+
 class FilterCoverageTest(unittest.TestCase):
     def test_current_filters_cover_every_script_a_job_runs(self):
         self.assertEqual(ci.check(), [])

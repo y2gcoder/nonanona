@@ -13,6 +13,7 @@ check는 ci.yml에서 작업마다 부르는 `mise run <태스크>`를 읽는다
 """
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -139,11 +140,19 @@ def check(workflow=ROOT / ".github" / "workflows" / "ci.yml", filters=FILTERS):
     return missing
 
 
+def describe_changed(files):
+    """로그용 변경 목록. 경로는 JSON 문자열로 찍는다: 파일 이름의 줄바꿈이 새 줄을 열어 Actions 워크플로 명령(::add-mask:: 등)으로
+    읽히지 않게 한다."""
+    if files is None:
+        return "changed: (no base, run everything)"
+    return "changed:\n" + "\n".join("  " + json.dumps(f, ensure_ascii=False) for f in files or ["(none)"])
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "decide" and len(sys.argv) == 4:
         files = changed_files(sys.argv[2], sys.argv[3])
-        print("changed: (no base, run everything)" if files is None else "changed:\n  " + "\n  ".join(files or ["(none)"]))
+        print(describe_changed(files))
         result = decide(files)
         lines = [f"{k}={'true' if v else 'false'}" for k, v in result.items()]
         print("\n".join(lines))

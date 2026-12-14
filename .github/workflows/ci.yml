@@ -26,26 +26,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # PR 기준점과의 merge-base를 찾는다
+      # 경로 판정·필터는 scripts/ci-paths.py에 있다. 먼저 각 작업이 실행하는 스크립트가 그 작업의 필터에 들어 있는지 본다.
+      - name: 경로 필터 점검과 판정 시험
+        run: |
+          python3 -I scripts/ci-paths.py check
+          python3 -I -m unittest discover -s scripts -p 'test_ci_paths.py' -v
       - name: 바뀐 경로 판정
         id: paths
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          # 기준점이 없으면(새 브랜치 push 등) 모두 돌린다. 이 워크플로·도구 고정이 바뀌어도 모두 돌린다.
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            files="(all)"
-          else
-            files=$(git diff --name-only "$BASE...$HEAD")
-          fi
-          printf '%s\n' "$files"
-          all='^\(all\)$|^\.github/workflows/ci\.yml$|^mise\.(toml|lock)$'
-          match() { printf '%s\n' "$files" | grep -Eq "$all|$1" && echo true || echo false; }
-          {
-            echo "android=$(match '^apps/android/|^apps/fixtures/')"
-            echo "ios=$(match '^apps/ios/|^apps/fixtures/')"
-            echo "contract=$(match '^supabase/|^scripts/[^/]*contract[^/]*\.py$|^scripts/(settlement-props|gen-krw-cases|local-backend)\.py$|^apps/fixtures/settlement/')"
-          } | tee -a "$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-paths.py decide "$BASE" "$HEAD"
 
   android:
     needs: changes

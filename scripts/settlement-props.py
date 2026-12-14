@@ -189,13 +189,21 @@ def krw_differential():
             f"({i}, {c[cols[0]]}::bigint, '{c[cols[1]]}'::numeric, {c[cols[2]]})" if fn == "fx_krw"
             else f"({i}, {c[cols[0]]}::bigint, {c[cols[1]]}::bigint, {c[cols[2]]}::bigint)"
             for i, c in enumerate(rows))
-        got = psql(f"select string_agg(private.{fn}(a, b, c)::text, ',' order by i) from (values {values}) v(i, a, b, c)")
-        wrong = [(c, int(g)) for c, g in zip(rows, got.split(",")) if int(g) != c["krw"]]
-        print(f"krw differential {kind} (private.{fn}): {len(rows) - len(wrong)}/{len(rows)} match")
-        for c, g in wrong[:10]:
-            print(f"  FAIL {json.dumps(c)} sql={g}")
-        if wrong:
+        # json_agg는 NULL도 자리에 남긴다(string_agg는 버린다). 건수가 다르거나 NULL이면 실패다.
+        got = json.loads(psql(f"select json_agg(private.{fn}(a, b, c) order by i) from (values {values}) v(i, a, b, c)"))
+        problems = compare_krw(rows, got)
+        print(f"krw differential {kind} (private.{fn}): {len(rows) - len(problems)}/{len(rows)} match")
+        for p in problems[:10]:
+            print(f"  FAIL {p}")
+        if problems:
             failures.append(f"krw {kind}")
+
+
+def compare_krw(rows, got):
+    """사례와 SQL 결과를 비교해 문제 목록을 돌려준다. 결과 수가 다르면 그것부터 문제다(짧은 쪽에서 비교를 멈추지 않는다)."""
+    if not isinstance(got, list) or len(got) != len(rows):
+        return [f"SQL returned {len(got) if isinstance(got, list) else got!r} results for {len(rows)} cases"]
+    return [f"{json.dumps(c)} sql={g}" for c, g in zip(rows, got, strict=True) if g is None or g != c["krw"]]
 
 
 def main():

@@ -77,6 +77,31 @@ class FxBasisTest {
         }
     }
 
+    /** scripts/gen-krw-cases.py가 Python 정수 연산으로 만든 차분 사례. SQL·iOS가 같은 파일을 읽는다. */
+    @Test
+    fun conversionsMatchGeneratedPythonReference() {
+        val c = JSONObject(text("krw-generated.json"))
+        val acq = c.getJSONArray("acquisition")
+        val ref = c.getJSONArray("reference_rate")
+        assertTrue(acq.length() >= 100 && ref.length() >= 100)
+        for (i in 0 until acq.length()) {
+            val a = acq.getJSONObject(i)
+            assertEquals(
+                "$a",
+                a.getLong("krw"),
+                SharePlan.acquisitionKrw(a.getLong("amount_minor"), a.getLong("krw_paid"), a.getLong("foreign_minor")),
+            )
+        }
+        for (i in 0 until ref.length()) {
+            val r = ref.getJSONObject(i)
+            assertEquals(
+                "$r",
+                r.getLong("krw"),
+                SharePlan.referenceKrw(r.getLong("amount_minor"), r.getString("rate"), r.getInt("quote_unit")),
+            )
+        }
+    }
+
     @Test
     fun rateTextIsParsedExactlyOrRejected() {
         assertEquals(9_052_500L, SharePlan.scaledRate("905.25"))

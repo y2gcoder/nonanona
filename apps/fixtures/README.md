@@ -4,6 +4,7 @@
 
 - 앱 번들에는 들어가지 않는다. 단위 테스트(iOS `ReceiptImport` 패키지, Android JVM)와 시뮬레이터·에뮬레이터 E2E만 쓴다.
 - `settlement/examples.json`: 정산 공통 예제(가상 값). `pair_splits`(둘이 반씩), `settlement`(계약 시험의 여행방), `krw_conversions`(엔화 환산: 취득 원가·기준환율 예상, 원 단위 반올림). 서버 계약 시험과 두 앱 단위 테스트가 같이 읽는다.
+- `settlement/krw-generated.json`: 원화 환산 차분 사례 400건(가상 값). `scripts/gen-krw-cases.py`가 고정 시드로 만들고 기대 원화는 Python 정수 연산 기준값이다. 손으로 고치지 않고 생성기를 다시 실행한다(`mise run local:settlement-props`가 파일과 생성기 출력이 같은지 먼저 본다). SQL `private.acq_krw`·`fx_krw`(`scripts/settlement-props.py`), Android `FxBasisTest`, iOS `FXBasisTests`가 같은 값을 내는지 본다.
 - `settlement/fx-responses/`: 로컬 서버에서 받은 실제 응답(장부·미리보기·v1·v2 확정본, 가상 계정·가상 시험 환율). `scripts/capture-fx-responses.py`로 다시 만든다. 정정 상태(ADR-0009)의 장부·미리보기·확정 거절 응답(`ledger-correction.json`·`preview-correction.json`·`finalize-correction-refused.json`)은 `scripts/capture-fx-correction-responses.py`로 다시 만든다. 계정 ID는 고정한 가상 UUID로 바꿨다. 두 앱의 응답 해석 시험이 읽는다.
 - `settlement/proposal-responses/`: [ADR-0011](../../docs/adr/0011-cross-device-item-share-proposals.md)의 제안 보내기 응답과 방장·올린 회원·다른 회원의 장부 응답이다. 두 앱의 응답 해석 시험이 읽는다. `mise run local:up` 뒤 저장소 루트에서 `python3 -I scripts/capture-proposal-responses.py`를 실행하면 새 가상 여행방에서 응답을 받아 고정 파일을 다시 만든다. 계정 ID는 고정한 가상 UUID로 바꾼다.
 - `masking/`: 가림 보강 시험 자료. `make_mask_variants.py`(표준 라이브러리만)가 `receipts/`의 r01–r04를 기울이거나(+15°, −8°, +3°) 흐리게(σ 2.2) 한 PNG와, 그 사진에서 기기 OCR이 보인 실패(라벨과 번호가 따로 읽힘, 깨진 라벨, 번호를 못 읽음, 줄을 통째로 놓침)를 흉내 낸 OCR 줄·정답 줄 모서리(`variants.json`)를 만든다. Android JVM 시험 `MaskHardeningTest`가 읽는다.

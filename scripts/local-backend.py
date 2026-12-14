@@ -130,7 +130,8 @@ def write_app_configs(env, password, host_password):
 
 
 def query(sql, log_name):
-    supabase("db", "query", sql, log_name=log_name)
+    # CLI 3.x는 AI 에이전트 환경(CLAUDECODE 등)에서만 JSON을 기본으로 내고 CI·사람 터미널에서는 표를 낸다. 형식을 고정한다.
+    supabase("db", "query", "--output-format", "json", sql, log_name=log_name)
     return (RUN / f"{log_name}.log").read_text(encoding="utf-8")
 
 
@@ -194,8 +195,12 @@ UPLOAD_TRIP = "가상 오사카 여행"
 
 def rows(sql, log_name):
     out = query(sql, log_name)
-    start, end = out.find("["), out.rfind("]")
-    return json.loads(out[start:end + 1]) if start >= 0 else []
+    # 행 배열이 그대로 오거나, AI 에이전트 환경에서는 {"boundary", "rows", "warning"}으로 감싸져 온다.
+    start = min((i for i in (out.find("["), out.find("{")) if i >= 0), default=-1)
+    if start < 0:
+        sys.exit(f"[local-backend] query {log_name}: no JSON result; see supabase/.run/{log_name}.log")
+    result = json.JSONDecoder().raw_decode(out[start:])[0]
+    return result["rows"] if isinstance(result, dict) else result
 
 
 def http(env, method, path, body=None, token=None, key=None, raw=None, content_type="application/json", headers=None):

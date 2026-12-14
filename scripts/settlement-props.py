@@ -151,7 +151,7 @@ def properties(preview, want_net):
 
 def settlement_properties(env, seed, rooms):
     users = [Client(env, NAMES[i]) for i in range(POOL)]
-    checked = 0
+    checked, broken_rooms = 0, 0
     for r in range(rooms):
         rng = random.Random(f"{seed}:{r}")
         seats, expenses = random_room(rng)
@@ -167,6 +167,7 @@ def settlement_properties(env, seed, rooms):
             broken.append("a twin room with the same expenses in another order differs")
         checked += 1
         if broken:
+            broken_rooms += 1
             seat_of = {users[s].uid: s for s in seats}
             failures.append(f"settlement room {r}")
             print(f"FAIL seed={seed} room={r}: {broken}")
@@ -176,7 +177,7 @@ def settlement_properties(env, seed, rooms):
             for label, p in (("first", first), ("twin", twin)):
                 print(f"  {label} balances:", [(seat_of[b["user_id"]], b["net_krw"]) for b in p["balances"]])
                 print(f"  {label} transfers:", [(seat_of[t["from"]], seat_of[t["to"]], t["krw"]) for t in p["transfers"]])
-    print(f"settlement properties: {checked - len(failures)}/{checked} rooms (and their twins) passed, seed {seed}")
+    print(f"settlement properties: {checked - broken_rooms}/{checked} rooms (and their twins) passed, seed {seed}")
 
 
 def krw_differential():

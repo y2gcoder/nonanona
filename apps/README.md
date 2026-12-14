@@ -37,7 +37,7 @@ iOS(SwiftUI)와 Android(Kotlin, Compose) 네이티브 앱의 뼈대다. 이번 �
 | `nonanona.release.googleWebClientId` | 스테이징 Supabase Auth에 등록한 Google OAuth 웹 클라이언트 ID |
 | `nonanona.release.inviteHost` | HTTPS 초대 링크를 제공할 호스트명 |
 
-Google OAuth에는 현재 `applicationId`와 비공개 트랙 설치본의 앱 서명 SHA-1을 등록한다. 스테이징 Supabase Auth의 Google 제공자에는 웹 클라이언트 ID를 등록하고 nonce 검사를 켠다. 초대 호스트의 `/.well-known/assetlinks.json`에는 같은 앱 식별자와 앱 서명 SHA-256을 등록한다. Play 설치본으로 로그인과 `/invite/<code>` 링크를 확인한다. [Google 로그인 준비](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) · [Supabase Google 설정](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Android App Links 확인](https://developer.android.com/training/app-links/verify-applinks)
+Google OAuth에는 Android 릴리스 앱 ID `app.moonpa.nonanona`와 비공개 트랙 설치본의 앱 서명 SHA-1을 등록한다. 스테이징 Supabase Auth의 Google 제공자에는 웹 클라이언트 ID를 등록하고 nonce 검사를 켠다. 초대 호스트의 `/.well-known/assetlinks.json`에는 같은 앱 식별자와 앱 서명 SHA-256을 등록한다. Play 설치본으로 로그인과 `/invite/<code>` 링크를 확인한다. [Google 로그인 준비](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) · [Supabase Google 설정](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Android App Links 확인](https://developer.android.com/training/app-links/verify-applinks)
 
 ### 실패 처리
 
@@ -597,7 +597,7 @@ iOS 단위 테스트와 release 확인은 `IOS_DESTINATION`(기본 `platform=iOS
 - 영수증 처리는 앱이 앞에 있을 때만 돈다(iOS 백그라운드 작업, Android WorkManager 없음). 실기기, 큰 HEIC·JPEG, EXIF 회전 사진, 저장 공간 부족, Google 포토 공유, 앱 안 사진 선택기로 10장 고르기는 확인하지 않았다. 가로 전체 띠 가림은 같은 행의 다른 정보도 덮는다. 공유 확장도 가져오기 패키지를 함께 링크해 OCR 코드가 들어 있다(쓰지는 않는다).
 - 당시 debug 빌드의 ML Kit 사용 통계 통신은 확인하지 않았다. 현재 Android 빌드의 권한과 SDK 통신 범위는 위 "release 확인"과 [ADR-0018](../docs/adr/0018-android-mlkit-item-translation.md)을 따른다.
 - 사용자 지정 스킴(`nonanona://`)으로 초대를 열 수 있다. Android release의 HTTPS App Links는 초대 호스트의 앱 서명 등록이 필요하다.
-- 번들 ID·applicationId(`app.nonanona`), App Group(`group.app.nonanona`), 앱 아이콘은 임시다(아이콘 방향은 [ADR-0014](../docs/adr/0014-unified-design-system.md), [ADR-0016](../docs/adr/0016-design-direction-b.md)). 실기기 서명과 스토어 등록 때 정한다.
+- Android debug는 기존 기기 테스트와 앱 데이터를 위해 `app.nonanona`를 쓴다. iOS 번들 ID(`app.nonanona`), App Group(`group.app.nonanona`), 앱 아이콘은 실기기 서명과 스토어 등록 때 정한다. 아이콘 방향은 [ADR-0014](../docs/adr/0014-unified-design-system.md)와 [ADR-0016](../docs/adr/0016-design-direction-b.md)을 따른다.
 - 시뮬레이터·에뮬레이터만 확인했다. 실기기, Google 포토 앱의 공유(에뮬레이터는 계정 없이 쓸 수 없어 파일 앱으로 대신), 앱 안 사진 선택기의 E2E, 공유 확장 메모리 한도, 큰 HEIC는 확인하지 않았다.
 - Android release 정산은 서버 설정이 필요하다. 로컬 Supabase 정산 검증은 위 "여행방 정산"과 ADR-0006에 있다.
 - 영수증 올리기: 행 없는 사본(부분 실패)을 지우는 정리 작업이 없다. 같은 사본을 다른 여행방에 올리면 다른 요청 키라 별개 지출이 된다. 한 번에 여러 장을 올리다 중간에 실패하면 앞의 장은 이미 올라간 상태로 남는다(같은 확인으로 다시 올리면 앞의 장은 같은 지출로 수렴). 서버가 사본 내용(가림이 실제로 개인정보를 가렸는지)을 검사하지 않는다. 파일 검사(청크·해시·픽셀)는 가림이 의미상 충분하다는 증명이 아니다. 실기기, 느린 망, 큰 사본, 여러 계정이 같은 방에 동시에 올리기는 확인하지 않았다.

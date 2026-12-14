@@ -38,7 +38,6 @@ android {
     }
 
     defaultConfig {
-        // 임시 식별자다. 출시 전 스토어 등록과 함께 확정한다.
         applicationId = "app.nonanona"
         minSdk = 26
         targetSdk = 36
@@ -81,6 +80,12 @@ android {
         warningsAsErrors = false
         abortOnError = true
         checkReleaseBuilds = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.applicationId.set("app.moonpa.nonanona")
     }
 }
 

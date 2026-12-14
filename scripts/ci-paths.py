@@ -33,7 +33,7 @@ FILTERS = {
     "contract": [
         r"^supabase/",
         r"^scripts/[^/]*contract[^/]*\.py$",
-        r"^scripts/(settlement-props|gen-krw-cases|local-backend|ecos-fx)\.py$",
+        r"^scripts/(settlement-props|gen-krw-cases|local-backend)\.py$",
         r"^apps/fixtures/settlement/",
     ],
 }

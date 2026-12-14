@@ -30,6 +30,6 @@ internal fun createAdapters(context: Context): Adapters {
         trips = SupabaseTripGateway(session),
         settlement = SupabaseSettlementGateway(session),
         uploadUi = ReceiptUploadSection,
-        inviteHost = BuildConfig.INVITE_HOST.takeIf { it.isNotEmpty() },
+        inviteHost = BuildConfig.INVITE_HOST,
     )
 }

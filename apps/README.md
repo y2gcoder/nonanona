@@ -35,7 +35,7 @@ iOS(SwiftUI)와 Android(Kotlin, Compose) 네이티브 앱의 뼈대다. 이번 �
 | `nonanona.release.supabaseUrl` | 스테이징 Supabase의 HTTPS 프로젝트 URL |
 | `nonanona.release.supabasePublishableKey` | 해당 프로젝트의 `sb_publishable_` 키 |
 | `nonanona.release.googleWebClientId` | 스테이징 Supabase Auth에 등록한 Google OAuth 웹 클라이언트 ID |
-| `nonanona.release.inviteHost` | HTTPS 초대 링크를 제공할 호스트명 |
+| `nonanona.release.inviteHost` | HTTPS 초대 호스트를 재정의할 때 사용. 기본값은 `nonanona.moonpa.app` |
 
 Google OAuth에는 Android 릴리스 앱 ID `app.moonpa.nonanona`와 비공개 트랙 설치본의 앱 서명 SHA-1을 등록한다. 스테이징 Supabase Auth의 Google 제공자에는 웹 클라이언트 ID를 등록하고 nonce 검사를 켠다. 초대 호스트의 `/.well-known/assetlinks.json`에는 같은 앱 식별자와 앱 서명 SHA-256을 등록한다. Play 설치본으로 로그인과 `/invite/<code>` 링크를 확인한다. [Google 로그인 준비](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) · [Supabase Google 설정](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Android App Links 확인](https://developer.android.com/training/app-links/verify-applinks)
 

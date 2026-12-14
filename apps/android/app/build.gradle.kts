@@ -24,8 +24,8 @@ fun releaseValue(name: String): String {
     return "\"$value\""
 }
 
-val releaseInviteHost = providers.gradleProperty("nonanona.release.inviteHost").orNull.orEmpty()
-require(releaseInviteHost.isEmpty() || Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+").matches(releaseInviteHost)) {
+val releaseInviteHost = providers.gradleProperty("nonanona.release.inviteHost").getOrElse("nonanona.moonpa.app")
+require(Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+").matches(releaseInviteHost)) {
     "Invalid nonanona.release.inviteHost"
 }
 
@@ -60,7 +60,7 @@ android {
             buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", releaseValue("supabasePublishableKey"))
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", releaseValue("googleWebClientId"))
             buildConfigField("String", "INVITE_HOST", "\"$releaseInviteHost\"")
-            manifestPlaceholders["inviteHost"] = releaseInviteHost.ifEmpty { "invite.invalid" }
+            manifestPlaceholders["inviteHost"] = releaseInviteHost
             // 서명 설정은 출시 준비에서 정한다. 로컬 release 빌드는 서명하지 않는다.
             isMinifyEnabled = false
         }

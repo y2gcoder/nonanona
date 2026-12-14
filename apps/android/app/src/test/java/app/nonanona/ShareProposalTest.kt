@@ -23,9 +23,9 @@ import app.nonanona.feature.settlement.ShareProposal
 import app.nonanona.feature.settlement.ShareProposalRequest
 import app.nonanona.feature.settlement.ShareResult
 import app.nonanona.feature.settlement.filledFrom
-import app.nonanona.localbackend.LocalJson
-import app.nonanona.localbackend.LocalSettlementGateway
-import app.nonanona.localbackend.Outcome
+import app.nonanona.supabase.Outcome
+import app.nonanona.supabase.SupabaseJson
+import app.nonanona.supabase.SupabaseSettlementGateway
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +49,7 @@ class ShareProposalTest {
 
     private fun text(name: String) = File(root, name).readText()
 
-    private fun ledger(json: String): RoomLedger? = runCatching { LocalJson.ledger(JSONObject(json)) }.getOrNull()
+    private fun ledger(json: String): RoomLedger? = runCatching { SupabaseJson.ledger(JSONObject(json)) }.getOrNull()
 
     private fun byMerchant(name: String) = ledger(text(name))!!.expenses.associateBy { it.merchant.orEmpty() }
 
@@ -108,7 +108,7 @@ class ShareProposalTest {
         val request =
             ShareProposalRequest("e1", 3, KrwBasis.ReferenceEstimate, 12746, "q1", listOf(ShareLine(host, 6373), ShareLine(uploader, 6373)))
         val operation = ProposalOperation(request, java.util.UUID.randomUUID())
-        val body = LocalSettlementGateway.body(operation)
+        val body = SupabaseSettlementGateway.body(operation)
         assertEquals(
             setOf("p_expense", "p_expected_version", "p_request_id", "p_krw_basis", "p_krw_total", "p_fx_quote_id", "p_shares"),
             body.keys().asSequence().toSet(),
@@ -208,9 +208,9 @@ class ShareProposalTest {
 
     @Test
     fun uploaderOnlyMapsToTypedFailure() {
-        assertEquals(SettlementFailure.UploaderOnly, LocalSettlementGateway.failure(Outcome.Http(403, "uploader_only")))
-        assertEquals(SettlementFailure.Stale, LocalSettlementGateway.failure(Outcome.Http(409, "stale_expense")))
-        assertEquals(SettlementFailure.QuoteChanged, LocalSettlementGateway.failure(Outcome.Http(409, "stale_quote")))
-        assertEquals(SettlementFailure.Rejected, LocalSettlementGateway.failure(Outcome.Http(400, "shares_mismatch")))
+        assertEquals(SettlementFailure.UploaderOnly, SupabaseSettlementGateway.failure(Outcome.Http(403, "uploader_only")))
+        assertEquals(SettlementFailure.Stale, SupabaseSettlementGateway.failure(Outcome.Http(409, "stale_expense")))
+        assertEquals(SettlementFailure.QuoteChanged, SupabaseSettlementGateway.failure(Outcome.Http(409, "stale_quote")))
+        assertEquals(SettlementFailure.Rejected, SupabaseSettlementGateway.failure(Outcome.Http(400, "shares_mismatch")))
     }
 }

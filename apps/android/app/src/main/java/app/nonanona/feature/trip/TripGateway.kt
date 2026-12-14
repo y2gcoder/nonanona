@@ -1,5 +1,6 @@
 package app.nonanona.feature.trip
 
+import java.net.URI
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
@@ -11,16 +12,21 @@ value class InviteCode(
     companion object {
         private val pattern = Regex("[A-Za-z0-9_-]{8,64}")
 
-        /** `nonanona://invite/<code>` 링크에서 초대 코드를 꺼낸다. 형식이 맞지 않으면 null. */
-        fun fromLink(link: String): InviteCode? {
-            val prefix = "nonanona://invite/"
-            if (!link.startsWith(prefix)) return null
+        fun fromLink(
+            link: String,
+            httpsHost: String? = null,
+        ): InviteCode? {
+            val uri = runCatching { URI(link) }.getOrNull() ?: return null
+            val path = uri.rawPath ?: return null
             val code =
-                link
-                    .removePrefix(prefix)
-                    .substringBefore('?')
-                    .substringBefore('#')
-                    .trimEnd('/')
+                when {
+                    link.startsWith("nonanona://invite/") -> path.removePrefix("/")
+
+                    uri.scheme == "https" && httpsHost != null && uri.host.equals(httpsHost, ignoreCase = true) &&
+                        uri.rawUserInfo == null && uri.port == -1 && path.startsWith("/invite/") -> path.removePrefix("/invite/")
+
+                    else -> return null
+                }.trimEnd('/')
             return if (pattern.matches(code)) InviteCode(code) else null
         }
     }

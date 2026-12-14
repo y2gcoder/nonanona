@@ -7,13 +7,13 @@ import app.nonanona.feature.trip.ManualExpenseUpload
 import app.nonanona.feature.trip.ReceiptExpenseUpload
 import app.nonanona.feature.trip.ReceiptUploadFailure
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalAuthGateway
 import app.nonanona.localbackend.LocalBackendConfig
-import app.nonanona.localbackend.LocalSettlementGateway
-import app.nonanona.localbackend.LocalTripGateway
-import app.nonanona.localbackend.Outcome
-import app.nonanona.localbackend.isRejectedJwt
-import app.nonanona.localbackend.serverCode
+import app.nonanona.supabase.Outcome
+import app.nonanona.supabase.SupabaseSettlementGateway
+import app.nonanona.supabase.SupabaseTripGateway
+import app.nonanona.supabase.isRejectedJwt
+import app.nonanona.supabase.serverCode
+import app.nonanona.supabase.signInFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -41,7 +41,7 @@ class LocalBackendMappingTest {
                 Outcome.Http(400, "invite_expired_soon") to InviteAcceptFailure.Unknown,
                 Outcome.Http(410, null) to InviteAcceptFailure.Unknown,
             )
-        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, LocalTripGateway.acceptFailure(outcome)) }
+        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, SupabaseTripGateway.acceptFailure(outcome)) }
     }
 
     @Test
@@ -56,7 +56,7 @@ class LocalBackendMappingTest {
                 Outcome.Http(409, "artifact_missing") to ReceiptUploadFailure.Unknown,
                 Outcome.Http(409, "idempotency_conflict") to ReceiptUploadFailure.Unknown,
             )
-        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, LocalTripGateway.uploadFailure(outcome)) }
+        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, SupabaseTripGateway.uploadFailure(outcome)) }
     }
 
     @Test
@@ -77,8 +77,8 @@ class LocalBackendMappingTest {
                 Outcome.Transport to SettlementFailure.Network,
                 Outcome.Http(400, "shares_mismatch_v2") to SettlementFailure.Unknown,
             )
-        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, LocalSettlementGateway.failure(outcome)) }
-        assertEquals(ReceiptUploadFailure.RoomFinalized, LocalTripGateway.uploadFailure(Outcome.Http(409, "trip_finalized")))
+        cases.forEach { (outcome, expected) -> assertEquals("$outcome", expected, SupabaseSettlementGateway.failure(outcome)) }
+        assertEquals(ReceiptUploadFailure.RoomFinalized, SupabaseTripGateway.uploadFailure(Outcome.Http(409, "trip_finalized")))
     }
 
     /** 직접 입력 요청 키는 (여행방, 초안, 사진)으로 정해지고 iOS와 같은 값이다. */
@@ -101,10 +101,10 @@ class LocalBackendMappingTest {
 
     @Test
     fun signInMapping() {
-        assertEquals(SignInFailure.Network, LocalAuthGateway.signInFailure(Outcome.Transport))
-        assertEquals(SignInFailure.Unavailable, LocalAuthGateway.signInFailure(Outcome.Http(429, "over_request_rate_limit")))
-        assertEquals(SignInFailure.Unavailable, LocalAuthGateway.signInFailure(Outcome.Http(500, null)))
-        assertEquals(SignInFailure.Unknown, LocalAuthGateway.signInFailure(Outcome.Http(400, "invalid_credentials")))
+        assertEquals(SignInFailure.Network, signInFailure(Outcome.Transport))
+        assertEquals(SignInFailure.Unavailable, signInFailure(Outcome.Http(429, "over_request_rate_limit")))
+        assertEquals(SignInFailure.Unavailable, signInFailure(Outcome.Http(500, null)))
+        assertEquals(SignInFailure.Unknown, signInFailure(Outcome.Http(400, "invalid_credentials")))
     }
 
     @Test

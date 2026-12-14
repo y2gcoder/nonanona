@@ -1,11 +1,5 @@
-package app.nonanona.localbackend
+package app.nonanona.supabase
 
-import app.nonanona.feature.account.AccountId
-import app.nonanona.feature.account.AccountSession
-import app.nonanona.feature.account.AuthGateway
-import app.nonanona.feature.account.SignInException
-import app.nonanona.feature.account.SignInFailure
-import app.nonanona.feature.account.SignInProvider
 import app.nonanona.feature.settlement.AcquisitionBasis
 import app.nonanona.feature.settlement.ExcludedExpense
 import app.nonanona.feature.settlement.ExpenseReview
@@ -59,45 +53,9 @@ import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 로컬 debug 모드의 인증 구현체. 실제 소셜 로그인이 아니라, 로컬 스택의 가상 계정으로 비밀번호 로그인한다. */
-class LocalAuthGateway(
-    private val session: LocalSupabaseSession,
-    notice: String,
-) : AuthGateway {
-    override val providers = listOf(SignInProvider.Google)
-    override val testOnlyNotice: String = notice
-
-    override suspend fun restoreSession(): AccountSession? = session.stored()?.let { AccountSession(AccountId(it.userId), it.displayName) }
-
-    override suspend fun signIn(provider: SignInProvider): AccountSession {
-        val stored =
-            try {
-                session.signIn()
-            } catch (e: LocalBackendException) {
-                throw SignInException(signInFailure(e.outcome))
-            } catch (e: JSONException) {
-                throw SignInException(SignInFailure.Unknown)
-            }
-        return AccountSession(AccountId(stored.userId), stored.displayName)
-    }
-
-    override suspend fun endSession() = session.clear()
-
-    companion object {
-        /** Auth 응답을 로그인 실패로 옮긴다. 정해 둔 코드가 아니면 Unknown이다. */
-        fun signInFailure(outcome: Outcome): SignInFailure =
-            when {
-                outcome is Outcome.Transport -> SignInFailure.Network
-                outcome is Outcome.Http && (outcome.status == 429 || outcome.code == "over_request_rate_limit") -> SignInFailure.Unavailable
-                outcome is Outcome.Http && outcome.status >= 500 -> SignInFailure.Unavailable
-                else -> SignInFailure.Unknown
-            }
-    }
-}
-
-/** 로컬 debug 모드의 여행방 구현체. 실제 Auth 세션으로 accept_invite RPC를 부른다. */
-class LocalTripGateway(
-    private val session: LocalSupabaseSession,
+/** Supabase 여행방 구현체. */
+internal class SupabaseTripGateway(
+    private val session: SupabaseSession,
     /** 검증용: 첫 올리기에서 사본은 올리고 지출 행을 만들기 전에 끊긴 것처럼 실패한다(debug 설정 파일). */
     failOnceAfterStorage: Boolean = false,
 ) : TripGateway {
@@ -116,10 +74,10 @@ class LocalTripGateway(
         val path = "/storage/v1/object/receipts/${trip.value}/$userId/${upload.requestId}.png"
         try {
             session.authorized(path, upload.artifactPng, "image/png")
-        } catch (e: LocalBackendException) {
+        } catch (e: SupabaseException) {
             val code = (e.outcome as? Outcome.Http)?.code
             when (code) {
-                "KeyAlreadyExists" -> {
+                "KeyAlreadyExists", "ResourceAlreadyExists" -> {
                     Unit
                 }
 
@@ -149,7 +107,7 @@ class LocalTripGateway(
                         .put("p_merchant", upload.merchant ?: JSONObject.NULL)
                         .put("p_artifact_sha256", upload.artifactSha256),
                 )
-            } catch (e: LocalBackendException) {
+            } catch (e: SupabaseException) {
                 throw ReceiptUploadException(uploadFailure(e.outcome))
             } catch (e: JSONException) {
                 throw ReceiptUploadException(ReceiptUploadFailure.Unknown)
@@ -178,7 +136,7 @@ class LocalTripGateway(
                         .put("p_currency", upload.currency)
                         .put("p_merchant", upload.merchant ?: JSONObject.NULL),
                 )
-            } catch (e: LocalBackendException) {
+            } catch (e: SupabaseException) {
                 throw ReceiptUploadException(uploadFailure(e.outcome))
             } catch (e: JSONException) {
                 throw ReceiptUploadException(ReceiptUploadFailure.Unknown)
@@ -212,7 +170,7 @@ class LocalTripGateway(
     override suspend fun ledger(trip: TripId): RoomLedger {
         val raw = roomCall { session.rpcRaw("get_room_ledger", JSONObject().put("p_trip", trip.value)) }
         return try {
-            LocalJson.ledger(JSONObject(raw)) ?: throw RoomLoadException(RoomLoadFailure.Unknown)
+            SupabaseJson.ledger(JSONObject(raw)) ?: throw RoomLoadException(RoomLoadFailure.Unknown)
         } catch (e: JSONException) {
             throw RoomLoadException(RoomLoadFailure.Unknown)
         }
@@ -232,7 +190,7 @@ class LocalTripGateway(
         val bytes =
             try {
                 session.storageGet("/storage/v1/object/authenticated/receipts/${artifact.path}")
-            } catch (e: LocalBackendException) {
+            } catch (e: SupabaseException) {
                 throw ReceiptViewException(receiptViewFailure(e.outcome))
             }
         return verified(bytes, artifact)
@@ -241,16 +199,22 @@ class LocalTripGateway(
     private suspend fun roomCall(block: suspend () -> String): String =
         try {
             block()
-        } catch (e: LocalBackendException) {
+        } catch (e: SupabaseException) {
             throw RoomLoadException(roomFailure(e.outcome))
         }
 
     override suspend fun acceptInvite(code: InviteCode): TripRoom {
-        val displayName = session.stored()?.displayName.orEmpty()
+        val name =
+            session
+                .stored()
+                ?.displayName
+                .orEmpty()
+                .ifBlank { "여행자" }
+        val displayName = name.substring(0, name.offsetByCodePoints(0, minOf(40, name.codePointCount(0, name.length))))
         val json =
             try {
                 session.rpc("accept_invite", JSONObject().put("p_token", code.value).put("p_display_name", displayName))
-            } catch (e: LocalBackendException) {
+            } catch (e: SupabaseException) {
                 throw InviteAcceptException(acceptFailure(e.outcome))
             } catch (e: JSONException) {
                 throw InviteAcceptException(InviteAcceptFailure.Unknown)
@@ -290,7 +254,7 @@ class LocalTripGateway(
         /** 서버 결과를 올리기 실패로 옮긴다. 서버가 정한 코드와 정확히 같을 때만 옮기고, 나머지는 Unknown이다. */
         fun uploadFailure(outcome: Outcome): ReceiptUploadFailure {
             if (outcome is Outcome.Transport) return ReceiptUploadFailure.Network
-            val http = outcome as Outcome.Http
+            val http = outcome as? Outcome.Http ?: return ReceiptUploadFailure.Unknown
             return when {
                 http.code == "trip_not_found" -> {
                     ReceiptUploadFailure.DestinationUnavailable
@@ -300,7 +264,7 @@ class LocalTripGateway(
                     ReceiptUploadFailure.RoomFinalized
                 }
 
-                http.code == "not_authenticated" || http.code in sessionEndedCodes || http.status == 401 -> {
+                http.code == "not_authenticated" || http.code in sessionEndedCodes || http.status == 401 || isRejectedJwt(http) -> {
                     ReceiptUploadFailure.SessionExpired
                 }
 
@@ -349,7 +313,7 @@ class LocalTripGateway(
         /** Storage는 없는 객체와 읽을 수 없는 객체를 같은 NoSuchKey로 알린다. */
         fun receiptViewFailure(outcome: Outcome): ReceiptViewFailure {
             if (outcome is Outcome.Transport) return ReceiptViewFailure.Network
-            val http = outcome as Outcome.Http
+            val http = outcome as? Outcome.Http ?: return ReceiptViewFailure.Unknown
             return when {
                 http.code == "NoSuchKey" || http.status == 404 -> ReceiptViewFailure.Missing
 
@@ -366,7 +330,7 @@ class LocalTripGateway(
 
         fun roomFailure(outcome: Outcome): RoomLoadFailure {
             if (outcome is Outcome.Transport) return RoomLoadFailure.Network
-            val http = outcome as Outcome.Http
+            val http = outcome as? Outcome.Http ?: return RoomLoadFailure.Unknown
             return when {
                 http.code == "trip_not_found" -> RoomLoadFailure.NotFound
                 http.code == "not_authenticated" || http.code in sessionEndedCodes || http.status == 401 -> RoomLoadFailure.SessionExpired
@@ -378,7 +342,7 @@ class LocalTripGateway(
         /** 서버 결과를 초대 수락 실패로 옮긴다. 서버가 정한 코드와 정확히 같을 때만 옮기고, 나머지는 Unknown이다. */
         fun acceptFailure(outcome: Outcome): InviteAcceptFailure {
             if (outcome is Outcome.Transport) return InviteAcceptFailure.Network
-            val http = outcome as Outcome.Http
+            val http = outcome as? Outcome.Http ?: return InviteAcceptFailure.Unknown
             return when {
                 http.code == "invite_expired" -> {
                     InviteAcceptFailure.InviteExpired
@@ -408,9 +372,9 @@ class LocalTripGateway(
     }
 }
 
-/** 로컬 debug 모드의 정산 구현체. 검토·미리보기·확정·확정본 조회 RPC를 부른다. 계산은 서버가 한다. */
-class LocalSettlementGateway(
-    private val session: LocalSupabaseSession,
+/** Supabase 정산 구현체. 검토·미리보기·확정·확정본 조회 RPC를 부른다. 계산은 서버가 한다. */
+internal class SupabaseSettlementGateway(
+    private val session: SupabaseSession,
 ) : SettlementGateway {
     override suspend fun review(
         review: ExpenseReview,
@@ -481,8 +445,8 @@ class LocalSettlementGateway(
                 ready = json.getBoolean("ready"),
                 pendingCount = json.getJSONArray("pending_expense_ids").length(),
                 includedTotalKrw = json.getLong("included_total_krw"),
-                transfers = LocalJson.transfers(json.getJSONArray("transfers")),
-                excluded = LocalJson.excluded(json.getJSONArray("excluded")) ?: throw JSONException("excluded"),
+                transfers = SupabaseJson.transfers(json.getJSONArray("transfers")),
+                excluded = SupabaseJson.excluded(json.getJSONArray("excluded")) ?: throw JSONException("excluded"),
                 estimatedTotalKrw = if (json.has("estimated_total_krw")) json.getLong("estimated_total_krw") else 0,
                 // 정정 정책(ADR-0009) 전 서버에는 없다.
                 fxCorrectionIds =
@@ -513,7 +477,7 @@ class LocalSettlementGateway(
     override suspend fun finalized(trip: TripId): FinalSettlement? {
         val raw = call("get_finalized_settlement", JSONObject().put("p_trip", trip.value)).trim()
         if (raw == "null") return null
-        return parse { LocalJson.final(JSONObject(raw)) ?: throw JSONException("final") }
+        return parse { SupabaseJson.final(JSONObject(raw)) ?: throw JSONException("final") }
     }
 
     /** 품목 나누기 제안 몫(ADR-0011). 본문은 [body]가 만드는 키만 담는다. */
@@ -538,7 +502,7 @@ class LocalSettlementGateway(
     ): String =
         try {
             session.rpcRaw(name, body)
-        } catch (e: LocalBackendException) {
+        } catch (e: SupabaseException) {
             throw SettlementException(failure(e.outcome))
         }
 
@@ -579,7 +543,7 @@ class LocalSettlementGateway(
         /** 서버가 정한 코드와 정확히 같을 때만 기능 실패로 옮긴다. idempotency_conflict(같은 키, 다른 내용)는 Unknown이다. */
         fun failure(outcome: Outcome): SettlementFailure {
             if (outcome is Outcome.Transport) return SettlementFailure.Network
-            val http = outcome as Outcome.Http
+            val http = outcome as? Outcome.Http ?: return SettlementFailure.Unknown
             return when {
                 http.code == "trip_not_found" -> {
                     SettlementFailure.NotFound
@@ -625,7 +589,7 @@ class LocalSettlementGateway(
                     SettlementFailure.Rejected
                 }
 
-                http.code == "not_authenticated" || http.code in LocalTripGateway.sessionEndedCodes || http.status == 401 -> {
+                http.code == "not_authenticated" || http.code in SupabaseTripGateway.sessionEndedCodes || http.status == 401 -> {
                     SettlementFailure.SessionExpired
                 }
 
@@ -641,8 +605,8 @@ class LocalSettlementGateway(
     }
 }
 
-/** 로컬 RPC 응답 모양을 앱 타입으로 옮긴다. 모르는 값이면 null(→ Unknown)이다. */
-internal object LocalJson {
+/** Supabase RPC 응답을 앱 타입으로 옮긴다. 모르는 값이면 null(→ Unknown)이다. */
+internal object SupabaseJson {
     private const val ITEM_NAME = "원/일본엔(100엔)"
 
     private fun JSONObject.stringOrNull(name: String): String? = if (isNull(name)) null else getString(name)

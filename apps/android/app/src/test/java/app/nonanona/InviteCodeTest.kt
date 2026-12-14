@@ -19,4 +19,15 @@ class InviteCodeTest {
         assertNull(InviteCode.fromLink("nonanona://invite/has space in it"))
         assertNull(InviteCode.fromLink("nonanona://invite/../../etc"))
     }
+
+    @Test
+    fun acceptsHttpsInviteOnlyFromConfiguredHostAndPath() {
+        val host = "pilot.example.com"
+        assertEquals(InviteCode("SYNTHINVITE01"), InviteCode.fromLink("https://$host/invite/SYNTHINVITE01/?from=chat", host))
+        assertNull(InviteCode.fromLink("https://$host.evil.example/invite/SYNTHINVITE01", host))
+        assertNull(InviteCode.fromLink("https://other.example@$host/invite/SYNTHINVITE01", host))
+        assertNull(InviteCode.fromLink("https://$host:444/invite/SYNTHINVITE01", host))
+        assertNull(InviteCode.fromLink("https://$host/other/SYNTHINVITE01", host))
+        assertNull(InviteCode.fromLink("https://$host/invite/SYNTH%49NVITE01", host))
+    }
 }

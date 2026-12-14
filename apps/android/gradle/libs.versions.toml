@@ -13,6 +13,8 @@ mlkit-text-korean = "16.0.1"     # 2024-08-07(확인일 2026-11-26). 번들 한�
 mlkit-translate = "17.0.3"        # 2024-08-07. https://developers.google.com/ml-kit/release-notes (확인일 2026-12-03)
 okhttp = "5.5.1"               # 2026-10-22. CVE-2026-111943, CVE-2021-0341; Okio 3.6.0으로 CVE-2023-3635도 수정
 org-json = "20260814"            # 2026-08-14. JVM 단위 테스트 전용(앱은 플랫폼 org.json을 쓴다)
+credentials = "1.6.0"           # 2026-04-08 (Google Maven, 확인일 2026-12-14)
+googleid = "1.2.1"              # 2026-09-16 (Google Maven, 확인일 2026-12-14)
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -34,6 +36,9 @@ mlkit-text-korean = { module = "com.google.mlkit:text-recognition-korean", versi
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkit-translate" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 org-json = { module = "org.json:json", version.ref = "org-json" }
+credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+credentials-play-services-auth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

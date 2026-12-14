@@ -28,7 +28,7 @@ import app.nonanona.feature.settlement.SharePlan
 import app.nonanona.feature.settlement.ShareProblem
 import app.nonanona.feature.settlement.ShareResult
 import app.nonanona.feature.trip.TripId
-import app.nonanona.localbackend.LocalJson
+import app.nonanona.supabase.SupabaseJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -193,9 +193,9 @@ class FxBasisTest {
 
     // ------------------------------------------------------------ 실제 서버 응답(가상 값) 해석
 
-    private fun ledger(json: String): RoomLedger? = runCatching { LocalJson.ledger(JSONObject(json)) }.getOrNull()
+    private fun ledger(json: String): RoomLedger? = runCatching { SupabaseJson.ledger(JSONObject(json)) }.getOrNull()
 
-    private fun final(json: String): FinalSettlement? = runCatching { LocalJson.final(JSONObject(json)) }.getOrNull()
+    private fun final(json: String): FinalSettlement? = runCatching { SupabaseJson.final(JSONObject(json)) }.getOrNull()
 
     @Test
     fun openLedgerShowsEveryBasisWithItsProvenance() {

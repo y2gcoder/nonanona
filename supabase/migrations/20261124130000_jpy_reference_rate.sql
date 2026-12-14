@@ -340,7 +340,7 @@ begin
     select key::uuid as user_id, value::bigint as amt into c from jsonb_each_text(v_net)
       where value::bigint > 0 order by value::bigint desc, key limit 1;
     exit when not found;
-    v_amt := least(d.amt, c.amt);
+    v_amt := d.amt;
     v_transfers := v_transfers || jsonb_build_array(jsonb_build_object('from', d.user_id, 'to', c.user_id, 'krw', v_amt));
     v_net := v_net || jsonb_build_object(d.user_id::text, (v_net ->> d.user_id::text)::bigint + v_amt,
                                          c.user_id::text, (v_net ->> c.user_id::text)::bigint - v_amt);

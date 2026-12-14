@@ -4,7 +4,9 @@ python3 -I -m unittest discover -s scripts -p 'test_ci_paths.py' -v
 """
 
 import importlib.util
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,13 +78,24 @@ class ChangedFilesTest(unittest.TestCase):
 
 
 class LogOutputTest(unittest.TestCase):
-    def test_newline_in_a_path_cannot_start_a_workflow_command(self):
-        path = "docs/a\n::add-mask::secret\n::stop-commands::x.md"
-        text = ci.describe_changed([path, "apps/ios/가나.swift"])
-        self.assertFalse([line for line in text.splitlines() if line.lstrip().startswith("::")], text)
-        self.assertIn('"apps/ios/가나.swift"', text)
+    """decide의 로그에는 변경 경로 글자가 하나도 나오지 않는다(수, 작업별 판정, 걸린 필터 이름만)."""
 
-    def test_committed_newline_path_is_listed_escaped(self):
+    NAMES = ["apps/ios/x ##[warning]boom.swift", "docs/a\n::add-mask::secret.md", "supabase/q::error::z.sql"]
+
+    def assert_no_path_text(self, text):
+        for marker in ("##[", "::", "boom", "secret", "add-mask", "x ", "q::"):
+            self.assertNotIn(marker, text)
+
+    def test_summary_has_counts_and_filters_but_no_paths(self):
+        text = ci.describe(self.NAMES)
+        self.assert_no_path_text(text)
+        self.assertIn("changed files: 3", text)
+        self.assertIn("ios=true", text)
+        self.assertIn("contract=true", text)
+        self.assertIn("android=false", text)
+        self.assertIn("^supabase/", text)
+
+    def test_decide_run_prints_no_path_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             git(repo, "init", "-q", "-b", "main")
@@ -90,14 +103,15 @@ class LogOutputTest(unittest.TestCase):
             git(repo, "add", "-A")
             git(repo, "commit", "-qm", "base")
             base = git(repo, "rev-parse", "HEAD")
-            (repo / "docs").mkdir()
-            (repo / "docs/x\n::warning::y.md").write_text("b\n")
+            for name in self.NAMES:
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text("b\n")
             git(repo, "add", "-A")
             git(repo, "commit", "-qm", "change")
-            files = ci.changed_files(base, git(repo, "rev-parse", "HEAD"), cwd=repo)
-            self.assertEqual(files, ["docs/x\n::warning::y.md"])
-            text = ci.describe_changed(files)
-            self.assertFalse([line for line in text.splitlines() if line.lstrip().startswith("::")], text)
+            out = subprocess.run([sys.executable, "-I", str(SCRIPTS / "ci-paths.py"), "decide", base, "HEAD"], cwd=repo,
+                                 capture_output=True, text=True, check=True, env={"PATH": os.environ["PATH"]})
+            self.assert_no_path_text(out.stdout + out.stderr)
+            self.assertIn("changed files: 3", out.stdout)
 
 
 class FilterCoverageTest(unittest.TestCase):

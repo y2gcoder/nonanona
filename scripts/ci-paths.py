@@ -4,7 +4,7 @@
   python3 -I scripts/ci-paths.py decide <BASE> <HEAD>   바뀐 경로로 돌릴 작업을 정한다(GITHUB_OUTPUT이 있으면 거기에도 쓴다)
   python3 -I scripts/ci-paths.py check                  각 작업이 실제로 실행하는 scripts/ 파일이 그 작업의 경로 필터에 있는지 본다
 
-decide는 `git diff -z --name-only --no-renames`로 경로를 받는다. 따옴표로 감싼 표시용 이름(한글 경로)이나 rename의
+decide는 현재 폴더의 저장소에서 `git diff -z --name-only --no-renames`로 경로를 받는다. 로그에는 경로 글자를 찍지 않는다. 따옴표로 감싼 표시용 이름(한글 경로)이나 rename의
 원래 경로 누락 없이 바뀐 경로를 모두 본다. 기준점이 없으면(새 브랜치 push 등) 모든 작업을 돌린다.
 
 check는 ci.yml에서 작업마다 부르는 `mise run <태스크>`를 읽는다. 그 태스크의 mise.toml run 글자에 나온 scripts/ 파일과,
@@ -13,7 +13,6 @@ check는 ci.yml에서 작업마다 부르는 `mise run <태스크>`를 읽는다
 """
 
 import ast
-import json
 import os
 import re
 import subprocess
@@ -136,26 +135,33 @@ def check(workflow=ROOT / ".github" / "workflows" / "ci.yml", filters=FILTERS):
         for name in sorted(scripts_run_by(tasks, mise)):
             path = f"scripts/{name}"
             if not (matches(path, filters[JOB_OUTPUT[job]]) or matches(path, ALL)):
-                missing.append(f"job {job} runs {path} (via {tasks}) but its filter '{JOB_OUTPUT[job]}' does not cover it")
+                shown = path if re.fullmatch(r"[\w.-]+", name) else "a scripts/ file with an unusual name"  # 로그에 명령 글자를 넣지 않는다
+                missing.append(f"job {job} runs {shown} (via {tasks}) but its filter '{JOB_OUTPUT[job]}' does not cover it")
     return missing
 
 
-def describe_changed(files):
-    """로그용 변경 목록. 경로는 JSON 문자열로 찍는다: 파일 이름의 줄바꿈이 새 줄을 열어 Actions 워크플로 명령(::add-mask:: 등)으로
-    읽히지 않게 한다."""
+def describe(files):
+    """로그용 요약. 변경 경로 글자는 찍지 않는다(파일 이름 속 ##[·:: 같은 워크플로 명령이 로그에 들어가지 않게).
+    변경 파일 수, 작업별 판정, 판정을 켠 필터(이 파일에 적힌 정규식)만 찍는다."""
     if files is None:
-        return "changed: (no base, run everything)"
-    return "changed:\n" + "\n".join("  " + json.dumps(f, ensure_ascii=False) for f in files or ["(none)"])
+        return "\n".join(["changed files: unknown (no base, run everything)", *output_lines(files)])
+    lines = [f"changed files: {len(files)}"]
+    for name, pats in [("all", ALL), *FILTERS.items()]:
+        hit = [p for p in pats if any(matches(f, [p]) for f in files)]
+        lines.append(f"filter {name}: " + (", ".join(hit) if hit else "-"))
+    return "\n".join(lines + output_lines(files))
+
+
+def output_lines(files):
+    return [f"{k}={'true' if v else 'false'}" for k, v in decide(files).items()]
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "decide" and len(sys.argv) == 4:
-        files = changed_files(sys.argv[2], sys.argv[3])
-        print(describe_changed(files))
-        result = decide(files)
-        lines = [f"{k}={'true' if v else 'false'}" for k, v in result.items()]
-        print("\n".join(lines))
+        files = changed_files(sys.argv[2], sys.argv[3], cwd=Path.cwd())
+        print(describe(files))
+        lines = output_lines(files)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")

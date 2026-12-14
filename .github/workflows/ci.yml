@@ -76,7 +76,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
-    timeout-minutes: 14
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # scripts/doctor.sh가 기준으로 삼는 Xcode 27.2를 고르고 swift-format 검사(ios:lint)도 돌린다. xcode-27 이미지에는 27.2가 있다

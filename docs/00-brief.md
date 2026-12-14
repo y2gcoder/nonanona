@@ -36,3 +36,4 @@ iOS는 SwiftUI, Android는 Compose를 쓰고, 인증과 여행방·정산 데이
 - 이메일 원본(.eml) 직접 파싱: 실제 영수증 평가([#18](https://github.com/y2gcoder/nonanona/issues/18))에서 메일 증빙의 비중이 크면 다시 정한다.
 - 영수증 전체 번역
 - 송금 완료 체크의 첫 버전 포함 여부
+

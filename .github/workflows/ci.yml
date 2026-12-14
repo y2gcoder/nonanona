@@ -76,7 +76,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
-    timeout-minutes: 30
+    timeout-minutes: 60 # xcode-27 러너를 기다리는 시간도 여기에 든다(빈 러너가 없으면 15분 넘게 기다렸다)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # scripts/doctor.sh가 기준으로 삼는 Xcode 27.2를 고르고 swift-format 검사(ios:lint)도 돌린다. xcode-27 이미지에는 27.2가 있다
@@ -93,8 +93,15 @@ jobs:
             echo "::notice::Xcode 27.2 is not on this runner image; running swift test with the default Xcode and skipping ios:lint"
           fi
           xcodebuild -version
-      - name: 가져오기 패키지 시험(공통 가림 래칫, 품목 예제·몫 나누기 성질 포함)
-        run: swift test --package-path apps/ios/Packages/ReceiptImport
+      # GitHub 호스트 맥 VM에서는 Vision 글자 인식(VNRecognizeTextRequest)이 세마포어에서 CPU 0%로 멈춘다(#190, 2026-12-15
+      # xcode-27 이미지에서 sample로 확인). 멈춘 시험이 swift-testing 스레드를 다 쥐어 나머지도 멈추므로, 실제 Vision을 부르는
+      # 묶음만 CI에서 뺀다(로컬에서 Vision을 무한 대기로 바꿔 돌려 정한 목록). 이 묶음은 로컬 `mise run ios:test`가 돌린다.
+      # 새 시험이 Vision에 닿으면 이 단계가 시간 초과로 실패한다. 그때 그 묶음을 이 목록에 더한다.
+      - name: 가져오기 패키지 시험(공통 가림 래칫, 품목 예제·몫 나누기 성질 포함, Vision 묶음 제외)
+        timeout-minutes: 10
+        run: |
+          swift test --package-path apps/ios/Packages/ReceiptImport \
+            --skip 'ReceiptImportTests\.(ReceiptProcessorTests|PDFResolutionTests|FileImportTests|MaskCrossReviewTests|MaskMixedLineVisionTests|KoreanOCRRulesTests|ReviewProcessorTests|DurableCommitTests|DatelessProposalTests)/'
       - name: swift-format 검사
         if: ${{ !cancelled() && steps.xcode.outputs.pinned == 'true' }}
         working-directory: apps/ios
@@ -106,7 +113,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
-    timeout-minutes: 45
+    timeout-minutes: 75 # 러너를 기다리는 시간 포함
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Xcode 선택

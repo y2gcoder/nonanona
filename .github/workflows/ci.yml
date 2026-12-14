@@ -76,7 +76,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
-    timeout-minutes: 30
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # scripts/doctor.sh가 기준으로 삼는 Xcode 27.2를 고르고 swift-format 검사(ios:lint)도 돌린다. xcode-27 이미지에는 27.2가 있다
@@ -94,7 +94,9 @@ jobs:
           fi
           xcodebuild -version
       - name: 가져오기 패키지 시험(공통 가림 래칫, 품목 예제·몫 나누기 성질 포함)
-        run: swift test --package-path apps/ios/Packages/ReceiptImport
+        run: |
+          (sleep 480; echo "=== ps"; ps -axo pid,etime,pcpu,rss,command | grep -iE "swiftpm|xctest|ReceiptImport" | grep -v grep; for p in $(pgrep -f swiftpm-testing; pgrep -f ReceiptImportPackageTests); do echo "=== sample $p"; sample $p 5 -mayDie 2>&1 | head -150; done) &
+          script -q /dev/null swift test --package-path apps/ios/Packages/ReceiptImport
       - name: swift-format 검사
         if: ${{ !cancelled() && steps.xcode.outputs.pinned == 'true' }}
         working-directory: apps/ios

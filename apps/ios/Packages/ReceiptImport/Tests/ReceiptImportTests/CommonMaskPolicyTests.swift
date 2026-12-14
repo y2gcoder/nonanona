@@ -28,7 +28,6 @@ struct CommonMaskPolicyTests {
 
   // main부터 있던 승인번호 끝자리 가림 차이. 고치면 단언 ID를 지운다.
   private static let knownFailures: Set<String> = [
-    "booking-overlay-keeps-base-approval-digit:masked.digit"
   ]
 
   @Test func lettersOnlyBookingCodeKeepsItsSameRowPair() throws {

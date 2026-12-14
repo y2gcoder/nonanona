@@ -216,6 +216,99 @@ class ReceiptItemsTest {
         }
     }
 
+    /**
+     * 무작위 품목 계획(시드 고정)의 몫 나누기 성질: 몫 합 = 원화 합계, 몫 ≥ 0, 내림 몫은 정확한 분수의 내림과 같고,
+     * 남은 원은 두 사람 규칙(ADR-0007)일 때 결제자 한 사람에게만 1원 가고 그 밖에는 방장이 정하도록 남는다.
+     * iOS ReceiptItemsTests.allocationPropertiesOnRandomPlans와 같은 성질이다.
+     */
+    @Test
+    fun allocationPropertiesOnRandomPlans() {
+        val rng = java.util.Random(190)
+        val pool = listOf("host", "m1", "m2", "m3", "m4")
+        val seen = mutableSetOf<String>()
+        repeat(3000) { n ->
+            val members = pool.take(1 + rng.nextInt(pool.size))
+            val everyone = rng.nextInt(5) == 0
+            val currency = if (rng.nextBoolean()) "JPY" else "KRW"
+            val lines =
+                (0 until 1 + rng.nextInt(8)).map { i ->
+                    val people = if (everyone) members else members.shuffled(rng).take(1 + rng.nextInt(members.size))
+                    ItemPlanLine(
+                        "l$i",
+                        ItemPlanLine.Kind.Item,
+                        emptyList(),
+                        "",
+                        "",
+                        "l$i",
+                        ItemPlanLine.NameSource.User,
+                        (1 + rng.nextInt(if (rng.nextBoolean()) 50 else 30_000)).toString(),
+                        emptyList(),
+                        false,
+                        false,
+                        people,
+                    )
+                }
+            val total = lines.sumOf { it.amountMinor!! }
+            val krw = if (currency == "KRW") null else 1L + rng.nextInt(if (rng.nextBoolean()) 100 else 3_000_000)
+            val payer = if (rng.nextInt(6) == 0) "outsider" else members[rng.nextInt(members.size)]
+            val plan = ItemPlan(ItemExtractor.VERSION, currency, total, null, emptyList(), lines, 10)
+            val result = ItemAllocator.allocate(plan, krw, payer, members)
+            val won = krw ?: total
+            val case = "case $n: $currency total=$total krw=$won payer=$payer lines=${lines.map { it.amountText to it.assignees }}"
+
+            // 정확한 분수 몫(공통 분모 60 = lcm(1..5))의 내림과 나머지를 따로 계산한다.
+            val people = members.filter { m -> lines.any { m in it.assignees } }
+            val divisor = java.math.BigInteger.valueOf(total * 60)
+            val floors =
+                people.associateWith { m ->
+                    val numerator = lines.filter { m in it.assignees }.sumOf { it.amountMinor!! * 60 / it.assignees.size }
+                    java.math.BigInteger
+                        .valueOf(numerator)
+                        .multiply(java.math.BigInteger.valueOf(won))
+                        .divide(divisor)
+                        .toLong()
+                }
+            val remaining = won - floors.values.sum()
+
+            fun check(shares: List<ItemMemberShare>) {
+                assertEquals(case, people, shares.map { it.member })
+                assertTrue(case, shares.all { it.krw >= 0 })
+            }
+            when (val a = result.allocation) {
+                is ItemAllocation.Exact -> {
+                    check(a.shares)
+                    assertEquals(case, won, a.shares.sumOf { it.krw })
+                    assertEquals(case, floors, a.shares.associate { it.member to it.krw })
+                    seen += "exact"
+                }
+
+                is ItemAllocation.PairRule -> {
+                    check(a.shares)
+                    assertEquals(case, won, a.shares.sumOf { it.krw })
+                    assertEquals(case, 2, people.size)
+                    assertEquals(case, 1L, remaining)
+                    val extra = a.shares.filter { it.krw != floors.getValue(it.member) }
+                    assertEquals(case, listOf(payer), extra.map { it.member })
+                    assertEquals(case, floors.getValue(payer) + 1, extra.single().krw)
+                    seen += "pairRule"
+                }
+
+                is ItemAllocation.Remainder -> {
+                    check(a.floors)
+                    assertEquals(case, won, a.floors.sumOf { it.krw } + a.remaining)
+                    assertEquals(case, floors, a.floors.associate { it.member to it.krw })
+                    assertTrue(case, a.remaining in 1 until people.size)
+                    seen += "remainder"
+                }
+
+                null -> {
+                    fail("$case -> ${result.problem}")
+                }
+            }
+        }
+        assertEquals(setOf("exact", "pairRule", "remainder"), seen)
+    }
+
     @Test
     fun editsKeepStableIdsAndUserNames() {
         val a = examples.getJSONArray("allocation").objects().first { it.getString("name") == "i02_tax_discount_mismatch" }

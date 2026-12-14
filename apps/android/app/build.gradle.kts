@@ -82,6 +82,7 @@ tasks.withType<Test>().configureEach {
                 "receipts/ground-truth.json",
                 "receipts/*.png",
                 "settlement/examples.json",
+                "settlement/krw-generated.json",
                 "settlement/fx-responses/*.json",
                 "settlement/proposal-responses/ledger-*.json",
             )

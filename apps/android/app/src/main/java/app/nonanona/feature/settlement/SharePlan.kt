@@ -41,7 +41,7 @@ object SharePlan {
     ): Long? {
         if (n < 0 || d <= 0) return null
         return try {
-            Math.addExact(Math.multiplyExact(n, 2L), d) / Math.multiplyExact(d, 2L)
+            n / d
         } catch (_: ArithmeticException) {
             null
         }

@@ -33,7 +33,7 @@ enum SharePlan {
     let (num, o2) = twice.addingReportingOverflow(d)
     let (den, o3) = d.multipliedReportingOverflow(by: 2)
     guard !o1, !o2, !o3 else { return nil }
-    return num / den
+    return n / d
   }
 
   /// 환전 원가로 본 원화: 엔 × 환전에 쓴 원화 ÷ 받은 엔. 0원이 되거나 한도를 넘으면 nil(쓸 수 없다).

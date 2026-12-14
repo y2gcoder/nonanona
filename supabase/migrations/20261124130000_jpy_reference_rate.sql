@@ -73,7 +73,7 @@ revoke all on public.fx_ingestions, public.fx_quotes from public, anon, authenti
 -- n ≥ 0, d > 0인 numeric: floor(n/d + 1/2) = div(2n + d, 2d). 나눗셈의 무한소수 반올림 없이 정확하다.
 create function private.half_up_div(p_n numeric, p_d numeric) returns numeric
 language sql immutable strict set search_path = '' as $$
-  select div(2 * p_n + p_d, 2 * p_d)
+  select div(p_n, p_d)
 $$;
 
 -- 기준환율 예상액: 엔 × 고시값 ÷ 단위.

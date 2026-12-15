@@ -1,0 +1,168 @@
+# 두 앱 단위 시험, 공통 예제·래칫, 정산 계약·성질 시험(#190). 바뀐 경로에 해당하는 작업만 돌리고,
+# ci-gate가 모든 작업의 결과(성공 또는 경로로 건너뜀)를 하나로 모은다. main 필수 검사는 ci-gate 하나만 건다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.paths.outputs.android }}
+      ios: ${{ steps.paths.outputs.ios }}
+      contract: ${{ steps.paths.outputs.contract }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # PR 기준점과의 merge-base를 찾는다
+      # 경로 판정·필터는 scripts/ci-paths.py에 있다. 먼저 각 작업이 실행하는 스크립트가 그 작업의 필터에 들어 있는지 본다.
+      - name: 경로 필터 점검과 판정 시험
+        run: |
+          python3 -I scripts/ci-paths.py check
+          python3 -I -m unittest discover -s scripts -p 'test_ci_paths.py' -v
+      - name: 바뀐 경로 판정
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 -I scripts/ci-paths.py decide "$BASE" "$HEAD"
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: --locked java ktlint
+          minimum_release_age: 7d
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/android/**/*.gradle.kts', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      # 러너 이미지의 Android SDK(ANDROID_HOME)를 쓴다. CI에서는 scripts/slot.sh가 자리 없이 실행한다.
+      - name: Kotlin 포맷·Android lint
+        run: mise run android:lint
+      - name: JVM 단위 시험(공통 가림·필드 예제 래칫, 원화 차분, 몫 나누기 성질 포함)
+        if: ${{ !cancelled() }}
+        run: mise run android:test
+
+  ios-package:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
+    timeout-minutes: 60 # xcode-27 러너를 기다리는 시간도 여기에 든다(빈 러너가 없으면 15분 넘게 기다렸다)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # scripts/doctor.sh가 기준으로 삼는 Xcode 27.2를 고르고 swift-format 검사(ios:lint)도 돌린다. xcode-27 이미지에는 27.2가 있다
+      # (https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md, 확인일 2026-12-15, 기본은 27.1).
+      # 이미지에서 빠지면 기본 Xcode로 swift test만 돌린다(swift-format 규칙이 Xcode 판에 따라 달라 lint는 빼둔다).
+      - name: Xcode 선택
+        id: xcode
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+            echo "pinned=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pinned=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Xcode 27.2 is not on this runner image; running swift test with the default Xcode and skipping ios:lint"
+          fi
+          xcodebuild -version
+      # GitHub 호스트 맥 VM에서는 Vision 글자 인식(VNRecognizeTextRequest)이 세마포어에서 CPU 0%로 멈춘다(#190, 2026-12-15
+      # xcode-27 이미지에서 sample로 확인). 멈춘 시험이 swift-testing 스레드를 다 쥐어 나머지도 멈추므로, 실제 Vision을 부르는
+      # 묶음만 CI에서 뺀다(로컬에서 Vision을 무한 대기로 바꿔 돌려 정한 목록). 이 묶음은 로컬 `mise run ios:test`가 돌린다.
+      # 새 시험이 Vision에 닿으면 이 단계가 시간 초과로 실패한다. 그때 그 묶음을 이 목록에 더한다.
+      - name: 가져오기 패키지 시험(공통 가림 래칫, 품목 예제·몫 나누기 성질 포함, Vision 묶음 제외)
+        timeout-minutes: 10
+        run: |
+          swift test --package-path apps/ios/Packages/ReceiptImport \
+            --skip 'ReceiptImportTests\.(ReceiptProcessorTests|PDFResolutionTests|FileImportTests|MaskCrossReviewTests|MaskMixedLineVisionTests|KoreanOCRRulesTests|ReviewProcessorTests|DurableCommitTests|DatelessProposalTests)/'
+      - name: swift-format 검사
+        if: ${{ !cancelled() && steps.xcode.outputs.pinned == 'true' }}
+        working-directory: apps/ios
+        run: xcrun swift-format lint --strict --recursive --parallel Nonanona NonanonaShare NonanonaTests NonanonaUITests Packages/ReceiptImport
+
+  # 앱 단위 시험(시뮬레이터, 원화 차분 포함). 소요 시간·불안정 횟수를 #190에 모은 뒤 ci-gate에 넣을지 정한다.
+  # 그때까지 ci-gate의 needs에 넣지 않는다(실패해도 PR을 막지 않는다).
+  ios-simulator:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: xcode-27 # Xcode 27.x 이미지. macos-latest(macOS 26)의 최신은 Xcode 26.6이라 이 패키지가 빌드되지 않는다
+    timeout-minutes: 75 # 러너를 기다리는 시간 포함
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Xcode 선택
+        run: |
+          [ -d /Applications/Xcode_27.2.app ] && sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+      - name: 앱 단위 시험(NonanonaTests)
+        working-directory: apps/ios
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devices if "iOS" in k), reverse=True)
+          print(next(d["udid"] for k in ios for d in devices[k] if d["name"].startswith("iPhone")))')
+          xcodebuild test -quiet -project Nonanona.xcodeproj -scheme Nonanona -only-testing:NonanonaTests \
+            -destination "platform=iOS Simulator,id=$udid"
+
+  contract:
+    needs: changes
+    if: needs.changes.outputs.contract == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: --locked python supabase
+          minimum_release_age: 7d
+      # 로컬 Supabase(Docker)만 쓴다. 비밀값이 필요 없고, CLI 출력은 supabase/.run/ 아래 파일로만 남는다.
+      - name: 로컬 Supabase 시작
+        id: up
+        run: mise run local:up
+      - name: 정산 계약 시험
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: mise run local:contract
+      - name: 엔화 원화 기준 계약 시험
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: mise run local:fx-contract
+      - name: 기준환율 정정 계약 시험
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: mise run local:fx-correction-contract
+      - name: 품목 나누기 제안 계약 시험
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: mise run local:share-proposal-contract
+      - name: 정산 성질 시험·원화 환산 차분(SQL)
+        if: ${{ !cancelled() && steps.up.outcome == 'success' }}
+        run: mise run local:settlement-props
+
+  ci-gate:
+    needs: [changes, android, ios-package, contract]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 모든 작업이 성공했거나 경로로 건너뛰었는지
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s' "$NEEDS" | jq -e '.changes.result == "success"
+            and ([.[] | .result] | all(. == "success" or . == "skipped"))' > /dev/null

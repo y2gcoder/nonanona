@@ -266,6 +266,79 @@ struct ReceiptItemsTests {
     }
   }
 
+  /// 무작위 품목 계획(시드 고정)의 몫 나누기 성질: 몫 합 = 원화 합계, 몫 ≥ 0, 내림 몫은 정확한 분수의 내림과 같고,
+  /// 남은 원은 두 사람 규칙(ADR-0007)일 때 결제자 한 사람에게만 1원 가고 그 밖에는 방장이 정하도록 남는다.
+  /// Android ReceiptItemsTest.allocationPropertiesOnRandomPlans와 같은 성질이다.
+  @Test func allocationPropertiesOnRandomPlans() {
+    var rng = SeededGenerator(seed: 190)
+    let pool = ["host", "m1", "m2", "m3", "m4"]
+    var seen = Set<String>()
+    for n in 0..<3000 {
+      let members = Array(pool.prefix(Int.random(in: 1...pool.count, using: &rng)))
+      let everyone = Int.random(in: 0..<5, using: &rng) == 0
+      let currency = Bool.random(using: &rng) ? "JPY" : "KRW"
+      let lines = (0..<Int.random(in: 1...8, using: &rng)).map { i in
+        let people =
+          everyone
+          ? members : Array(members.shuffled(using: &rng).prefix(Int.random(in: 1...members.count, using: &rng)))
+        let amount = Int.random(in: 1...(Bool.random(using: &rng) ? 50 : 30_000), using: &rng)
+        return ItemPlanLine(
+          id: "l\(i)", kind: .item, sourceLineIDs: [], originalText: "", originalName: "", name: "l\(i)",
+          nameSource: .user, amountText: String(amount), flags: [], checked: false, excluded: false, assignees: people)
+      }
+      let total = lines.reduce(0) { $0 + $1.amountMinor! }
+      let krw: Int? =
+        currency == "KRW" ? nil : Int.random(in: 1...(Bool.random(using: &rng) ? 100 : 3_000_000), using: &rng)
+      let payer = Int.random(in: 0..<6, using: &rng) == 0 ? "outsider" : members.randomElement(using: &rng)!
+      let plan = ItemPlan(
+        extractor: ItemExtractor.version, currency: currency, receiptTotalMinor: total, ocrTotalMinor: nil, summary: [],
+        lines: lines, nextManualNumber: 10)
+      let won = krw ?? total
+      let label =
+        "case \(n): \(currency) total=\(total) krw=\(won) payer=\(payer) lines=\(lines.map { ($0.amountText, $0.assignees) })"
+
+      // 정확한 분수 몫(공통 분모 60 = lcm(1...5))의 내림과 나머지를 따로 계산한다. 곱은 Int 범위 안이다.
+      let people = members.filter { m in lines.contains { $0.assignees.contains(m) } }
+      var floors: [String: Int] = [:]
+      for m in people {
+        let numerator = lines.filter { $0.assignees.contains(m) }.reduce(0) {
+          $0 + $1.amountMinor! * 60 / $1.assignees.count
+        }
+        floors[m] = numerator * won / (total * 60)
+      }
+      let remaining = won - floors.values.reduce(0, +)
+
+      func shape(_ shares: [ItemMemberShare]) {
+        #expect(shares.map(\.member) == people, "\(label)")
+        #expect(shares.allSatisfy { $0.krw >= 0 }, "\(label)")
+      }
+      switch ItemAllocator.allocate(plan: plan, krw: krw, payer: payer, members: members) {
+      case .success(.exact(let shares)):
+        shape(shares)
+        #expect(shares.reduce(0) { $0 + $1.krw } == won, "\(label)")
+        #expect(Dictionary(uniqueKeysWithValues: shares.map { ($0.member, $0.krw) }) == floors, "\(label)")
+        seen.insert("exact")
+      case .success(.pairRule(let shares)):
+        shape(shares)
+        #expect(shares.reduce(0) { $0 + $1.krw } == won, "\(label)")
+        #expect(people.count == 2 && remaining == 1, "\(label)")
+        let extra = shares.filter { $0.krw != floors[$0.member] }
+        #expect(extra.map(\.member) == [payer], "\(label)")
+        #expect(extra.first?.krw == floors[payer].map { $0 + 1 }, "\(label)")
+        seen.insert("pairRule")
+      case .success(.remainder(let shares, let rest)):
+        shape(shares)
+        #expect(shares.reduce(0) { $0 + $1.krw } + rest == won, "\(label)")
+        #expect(Dictionary(uniqueKeysWithValues: shares.map { ($0.member, $0.krw) }) == floors, "\(label)")
+        #expect(rest >= 1 && rest < people.count, "\(label)")
+        seen.insert("remainder")
+      case .failure(let problem):
+        Issue.record("\(label) -> \(problem)")
+      }
+    }
+    #expect(seen == ["exact", "pairRule", "remainder"])
+  }
+
   @Test func editsKeepStableIDsAndUserNames() throws {
     let a = examples.allocation.first { $0.name == "i02_tax_discount_mismatch" }!
     var p = plan(a)
@@ -572,4 +645,17 @@ private final class LockedFlag: @unchecked Sendable {
 
 private struct FailingRecognizer: ReceiptRecognizer {
   func recognize(_ url: URL) throws -> OCRResult { throw ProcessingFailure.unreadable }
+}
+
+/// 시드를 고정한 SplitMix64(테스트 재현용).
+private struct SeededGenerator: RandomNumberGenerator {
+  var state: UInt64
+  init(seed: UInt64) { state = seed }
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
+  }
 }

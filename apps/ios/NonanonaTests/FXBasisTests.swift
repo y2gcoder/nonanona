@@ -48,6 +48,23 @@ struct FXBasisTests {
     }
   }
 
+  /// scripts/gen-krw-cases.py가 Python 정수 연산으로 만든 차분 사례. SQL·Android가 같은 파일을 읽는다.
+  @Test func conversionsMatchGeneratedPythonReference() throws {
+    let c = try JSONDecoder().decode(Conversions.self, from: Self.data("krw-generated.json"))
+    #expect(c.acquisition.count >= 100 && c.reference_rate.count >= 100)
+    for a in c.acquisition {
+      #expect(
+        SharePlan.acquisitionKRW(amountMinor: a.amount_minor, krwPaid: a.krw_paid, foreignMinor: a.foreign_minor)
+          == a.krw,
+        "\(a.amount_minor)×\(a.krw_paid)/\(a.foreign_minor)")
+    }
+    for r in c.reference_rate {
+      #expect(
+        SharePlan.referenceKRW(amountMinor: r.amount_minor, rate: r.rate, quoteUnit: r.quote_unit) == r.krw,
+        "\(r.amount_minor)×\(r.rate)/\(r.quote_unit)")
+    }
+  }
+
   @Test func rateTextIsParsedExactlyOrRejected() {
     #expect(SharePlan.scaledRate("905.25") == 9_052_500)
     #expect(SharePlan.scaledRate("905.2500") == 9_052_500)

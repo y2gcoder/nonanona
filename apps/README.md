@@ -146,12 +146,27 @@ mise run local:down
 | 올리기 → 반복 | "올림 2장(이미 올린 0장 포함)" → "올림 2장(이미 올린 2장 포함)", 서버 2 / 2 | 같음 |
 | 서버가 받은 것 | 사본 2개(r01·r05) = 기기의 확인 사본 해시, 어떤 원본과도 다름, 민감한 줄 모두 검정(2,730·3,070), 띠 밖 변화 0. 지출 필드 = 기기 확인 값(고친 6,060 JPY·かもめ寿司(수정) 포함), 직접 입력(1,760 JPY)은 없음. 비구성원 7개 접근 모두 거절 | 사본 2개 = 기기의 확인 사본 해시, 어떤 원본과도 다름, r01·r02 민감한 줄 모두 검정(2,730·1,869), 띠 밖 변화 0. 지출 필드 = 기기 확인 값(고친 값 포함), 직접 입력(1,760 JPY)은 없음. 비구성원 7개 접근 모두 거절 |
 
+[가상 기기 준비](#로컬-가상-기기-재사용)에서 폴더블 AVD와 iOS 검토 전용 시뮬레이터를 등록한다. `mise run local:up`으로 로컬 서버를 시작하고, 두 E2E를 한 번에 하나씩 실행한다. 두 태스크 모두 시작할 때 로컬 DB를 초기화한다.
+
+이전 실행의 사진이 사진 앱에 남으면 공유 단계가 흔들린다. 매번 `ios:review-reset`으로 종료된 검토 전용 시뮬레이터를 초기화하고 부팅한다. 이 명령은 지정한 기기의 앱, 사진, 설정을 모두 지운다.
+
 ```sh
-mise run local:up
-mise run ios:e2e-review -- <새 시뮬레이터 UDID> [증거 폴더]   # EXPECT_WIDE_LANDSCAPE=1 (Pro Max 등)
-mise run android:e2e-review -- [증거 폴더]                   # 접은 접히는 기기 에뮬레이터
-mise run local:down
+review_udid=$(mise run mobile:device -- ios-review)
+mise run ios:review-reset -- "$review_udid"
+EXPECT_WIDE_LANDSCAPE=1 mise run ios:e2e-review -- "$review_udid"
+xcrun simctl shutdown "$review_udid"
 ```
+
+Android는 `mise run android:emulator Nonanona_Fold`로 부팅한다. 별도 터미널에서 `adb devices`로 serial을 확인한 뒤, 해당 기기를 접은 상태로 시작한다. E2E가 앱을 재설치하고 검토용 사진을 다시 넣는다.
+
+```sh
+serial=emulator-5554  # adb devices에서 확인한 serial로 바꾼다.
+adb -s "$serial" emu fold
+ANDROID_SERIAL="$serial" mise run android:e2e-review
+adb -s "$serial" emu kill
+```
+
+같은 기기로 다시 검증할 때 같은 순서를 반복한다. 이 검증을 위해 직접 시작한 로컬 서버는 작업을 마친 뒤 `mise run local:down`으로 종료한다.
 
 단위 테스트: 두 플랫폼이 같은 경우를 본다(입력 검사·띠 픽셀·다음 사진 고르기, 놓친 가림을 줄+띠로 고친 사본 = 미리보기, 직접 입력이 다시 읽기를 지나도 남고 경계를 넘지 않음, 검토 입력이 처리기를 다시 만들어도 남음). iOS는 실제 창의 분할 보기를 접고 펴는 동안 고른 영수증·입력이 남고 확인하고 다음이 순서대로 가는지도 본다.
 
@@ -442,7 +457,7 @@ mise run ios:e2e-posture -- <iPhone Duo 시뮬레이터 UDID> [증거 폴더]  #
 mise run android:e2e-adaptive -- [증거 폴더]                    # 접히는 기기 에뮬레이터(emu fold/unfold/posture)
 ```
 
-접히는 기기 에뮬레이터는 설치된 시스템 이미지로 만든다: `avdmanager create avd -n Nonanona_Fold -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_9_pro_fold`. iOS iPhone Duo 시뮬레이터는 iPhone Duo 전용 런타임으로 만든다: `xcrun simctl create "Nonanona Duo" com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`. 같은 시뮬레이터에서 E2E를 여러 번 돌리면 사진 앱에 가상 영수증이 겹쳐 쌓여 공유 단계가 흔들린다. 새 시뮬레이터에서 돌린다.
+[가상 기기 준비](#로컬-가상-기기-재사용)에서 폴더블 AVD와 Duo 시뮬레이터를 등록해 적응형 화면을 확인한다. Duo 자세 E2E는 아래 절차에 따라 새 시뮬레이터에서 실행한다.
 
 ### iPhone Duo 자세 (2026-11-23, 시뮬레이터)
 
@@ -531,6 +546,24 @@ mise run android:e2e-adaptive -- [증거 폴더]                 # 접히는 기
 ```
 
 iOS 단위 테스트와 release 확인은 `IOS_DESTINATION`(기본 `platform=iOS Simulator,name=iPhone 18 Pro`)으로 시뮬레이터를 고른다. 커밋할 때 lefthook이 바뀐 Swift·Kotlin 파일에 swift-format과 ktlint를 돌린다.
+
+### 로컬 가상 기기 재사용
+
+Android SDK에 Emulator, Platform-Tools, Command-line Tools와 `system-images;android-36;google_apis;arm64-v8a`를 설치한다. 터미널에서 `adb`를 실행할 수 있도록 SDK의 `platform-tools`를 `PATH`에 추가한다. iOS는 Xcode 설정의 Components에서 iOS 27.2 Simulator 런타임을 설치한다. `ios-duo`에는 별도 iPhone Duo 런타임 `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`가 필요하다. 설치된 런타임은 `xcrun simctl list runtimes`에서 확인한다.
+
+저장소 루트에서 필요한 기기를 등록한다. 같은 프로필 명령을 다른 워크트리에서 실행하면 기존 AVD 이름 또는 시뮬레이터 UDID가 돌아온다. 두 워크트리에서 같은 Android SDK와 AVD 경로를 사용한다.
+
+| 용도 | 등록 명령 | 기기 |
+|---|---|---|
+| Android 폰 | `mise run mobile:device -- android-phone` | Pixel 9, `Nonanona_Phone` |
+| iOS 폰 | `mise run mobile:device -- ios-phone` | iPhone 18 Pro, `Nonanona Phone` |
+| Android 폴더블 | `mise run mobile:device -- android-fold` | Pixel 9 Pro Fold, `Nonanona_Fold` |
+| iOS 영수증 검토 E2E | `mise run mobile:device -- ios-review` | iPhone 18 Pro Max, `Nonanona Review E2E` |
+| iOS 폴더블 | `mise run mobile:device -- ios-duo` | iPhone Duo, `Nonanona Duo` |
+
+부팅부터 종료까지 한 작업만 기기를 사용한다. 다른 작업이 쓰고 있다면 그 작업이 종료한 뒤 부팅한다. Android는 이름을 `mise run android:emulator <AVD 이름>`에 전달하고, E2E에는 `ANDROID_SERIAL`로 실행 중인 기기를 지정한다. iOS는 `xcrun simctl boot <UDID>`로 부팅하고 태스크에 같은 UDID를 전달한다. iOS 단위 테스트에는 `IOS_DESTINATION="platform=iOS Simulator,id=<UDID>"`를 쓴다.
+
+검증을 마치면 직접 띄운 Android 기기는 `adb -s <serial> emu kill`, iOS 기기는 `xcrun simctl shutdown <UDID>`로 종료한다.
 
 ### iOS 실기기
 

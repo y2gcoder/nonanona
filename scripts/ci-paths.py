@@ -29,6 +29,7 @@ ALL = [r"^\.github/workflows/ci\.yml$", r"^mise\.(toml|lock)$", r"^scripts/(ci-p
 # 출력 이름 → 경로 필터. ci.yml의 작업 이름 → 출력 이름은 JOB_OUTPUT.
 FILTERS = {
     "android": [r"^apps/android/", r"^apps/fixtures/", r"^scripts/slot\.(sh|py)$"],
+    # ios-package의 Packages/KRWConversion 코드와 fixtures/settlement의 공통 원화 사례를 포함한다(#205).
     "ios": [r"^apps/ios/", r"^apps/fixtures/"],
     "contract": [
         r"^supabase/",

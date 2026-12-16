@@ -84,6 +84,9 @@ jobs:
             echo "::notice::Xcode 27.2 is not on this runner image; running swift test with the default Xcode and skipping ios:lint"
           fi
           xcodebuild -version
+      - name: 원화 환산 패키지 시험(공통 예제·Python 차분 포함)
+        timeout-minutes: 10
+        run: swift test --package-path apps/ios/Packages/KRWConversion
       # GitHub 호스트 맥 VM에서는 Vision 글자 인식(VNRecognizeTextRequest)이 세마포어에서 CPU 0%로 멈춘다(#190, 2026-12-15
       # xcode-27 이미지에서 sample로 확인). 멈춘 시험이 swift-testing 스레드를 다 쥐어 나머지도 멈추므로, 실제 Vision을 부르는
       # 묶음만 CI에서 뺀다(로컬에서 Vision을 무한 대기로 바꿔 돌려 정한 목록). 이 묶음은 로컬 `mise run ios:test`가 돌린다.
@@ -96,10 +99,9 @@ jobs:
       - name: swift-format 검사
         if: ${{ !cancelled() && steps.xcode.outputs.pinned == 'true' }}
         working-directory: apps/ios
-        run: xcrun swift-format lint --strict --recursive --parallel Nonanona NonanonaShare NonanonaTests NonanonaUITests Packages/ReceiptImport
+        run: xcrun swift-format lint --strict --recursive --parallel Nonanona NonanonaShare NonanonaTests NonanonaUITests Packages/ReceiptImport Packages/KRWConversion
 
-  # 앱 단위 시험(시뮬레이터, 원화 차분 포함). 소요 시간·불안정 횟수를 #190에 모은 뒤 ci-gate에 넣을지 정한다.
-  # 그때까지 ci-gate의 needs에 넣지 않는다(실패해도 PR을 막지 않는다).
+  # 앱 단위 시험(시뮬레이터). #190 결정에 따라 ci-gate의 needs에서 제외한다.
   ios-simulator:
     needs: changes
     if: needs.changes.outputs.ios == 'true'

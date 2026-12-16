@@ -115,6 +115,18 @@ class LogOutputTest(unittest.TestCase):
 
 
 class FilterCoverageTest(unittest.TestCase):
+    def test_krw_package_and_each_fixture_alone_trigger_ios_package(self):
+        paths = (
+            "apps/ios/Packages/KRWConversion/Package.swift",
+            "apps/ios/Packages/KRWConversion/Sources/KRWConversion/KRWCalculator.swift",
+            "apps/ios/Packages/KRWConversion/Tests/KRWConversionTests/KRWConversionTests.swift",
+            "apps/fixtures/settlement/examples.json",
+            "apps/fixtures/settlement/krw-generated.json",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(ci.decide([path])[ci.JOB_OUTPUT["ios-package"]])
+
     def test_current_filters_cover_every_script_a_job_runs(self):
         self.assertEqual(ci.check(), [])
 

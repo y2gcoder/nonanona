@@ -1,4 +1,5 @@
 import Foundation
+import KRWConversion
 import ReceiptImport
 import Testing
 
@@ -165,7 +166,7 @@ struct ShareProposalTests {
         quoteID: "other", rate: "906.75", quoteUnit: 100, rateDate: q.rateDate, itemName: q.itemName,
         isSynthetic: true)
       moved.fxProposal = .proposed(
-        newer, krw: SharePlan.referenceKRW(amountMinor: 1408, rate: "906.75", quoteUnit: 100)!)
+        newer, krw: KRWCalculator.referenceKRW(amountMinor: 1408, rate: "906.75", quoteUnit: 100)!)
     }
     var movedForm = ShareForm(expense: moved, members: ledger.members)
     let filledmovedForm = movedForm.fill(from: jpy.shareProposal!, expense: moved, members: ledger.members)

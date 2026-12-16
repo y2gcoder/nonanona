@@ -121,6 +121,10 @@ description = "홈·장부의 섹션 제목이 Android 접근성 트리에서 he
 dir = "apps/android"
 run = "../../scripts/slot.sh gradle-build 2 -- ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Pnonanona.backend=test && python3 -I scripts/e2e_headings.py"
 
+[tasks."mobile:device"]
+description = "공용 로컬 가상 기기를 등록·재사용하고 AVD 이름 또는 시뮬레이터 UDID를 출력한다. 인자: android-phone | android-fold | ios-phone | ios-review | ios-duo"
+run = "scripts/slot.sh mobile-device 1 -- python3 -I scripts/mobile-device.py register"
+
 [tasks."android:emulator"]
 description = "Android 에뮬레이터를 에뮬레이터 자리(동시 2대)를 잡은 채 띄운다. 포그라운드로 돈다. 인자: <AVD 이름> [emulator 옵션]"
 run = "scripts/android-emulator.sh"
@@ -187,8 +191,12 @@ description = "시뮬레이터 E2E(로컬 Supabase 모드, 영수증 올리기).
 dir = "apps/ios"
 run = "scripts/e2e-upload.sh"
 
+[tasks."ios:review-reset"]
+description = "종료 상태의 전용 영수증 검토 시뮬레이터를 지우고 부팅한다. 인자: <Nonanona Review E2E UDID>"
+run = "scripts/slot.sh mobile-device 1 -- python3 -I scripts/mobile-device.py review-reset"
+
 [tasks."ios:e2e-review"]
-description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 새 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
+description = "시뮬레이터 E2E(목록 먼저 영수증 검토, 로컬 Supabase 모드). local:up 뒤 ios:review-reset으로 준비한 검토 전용 시뮬레이터에서 실행한다: 10장 대기열 → 실패만 다시 읽기 → 직접 입력 → 값 고치기 → 놓친 가림 고치기·미리보기 → 입력 중 SIGKILL 뒤 이어서 → 회전·큰 글자(가로에서 저장 실패·다시 저장·통화 메뉴) → 올릴 곳 없음·구성원 아님·최종 확인 전 0건 → 올리기·반복 수렴 → 서버 사본·필드 검사. 가로가 regular인 기기는 EXPECT_WIDE_LANDSCAPE=1. 인자: <시뮬레이터 UDID> [증거 폴더]"
 dir = "apps/ios"
 run = "scripts/e2e-review.sh"
 

@@ -1,6 +1,7 @@
 #if DEBUG
   import CryptoKit
   import Foundation
+  import KRWConversion
   import os
 
   /// 로컬 debug 모드의 인증 구현체. 실제 소셜 로그인이 아니라, 로컬 스택의 가상 계정으로 비밀번호 로그인한다.
@@ -485,7 +486,7 @@
       var value: ReferenceQuote? {
         guard source == "bok_ecos", statCode == "731Y001", itemCode == "0000002", itemName == "원/일본엔(100엔)",
           unitName == "원", currency == "JPY", quoteUnit == 100, dataOrigin == "ecos_live" || dataOrigin == "fixture",
-          SharePlan.scaledRate(rate) != nil, LocalJSON.isCalendarDate(rateDate)
+          KRWCalculator.scaledRate(rate) != nil, LocalJSON.isCalendarDate(rateDate)
         else { return nil }
         return ReferenceQuote(
           quoteID: quoteId, rate: rate, quoteUnit: quoteUnit, rateDate: rateDate, itemName: itemName,
@@ -555,7 +556,7 @@
       func value(currency: String, uploadedBy: String, version: Int) -> ShareProposal? {
         guard let basis = KRWBasis(rawValue: krwBasis), let state = ShareProposal.State(rawValue: state),
           proposedBy == uploadedBy, expenseVersion >= 1, expenseVersion <= version,
-          krwTotal > 0, krwTotal < SharePlan.maxKRW, !shares.isEmpty,
+          krwTotal > 0, krwTotal < KRWCalculator.maxKRW, !shares.isEmpty,
           shares.allSatisfy({ $0.krw > 0 }), Set(shares.map(\.userId)).count == shares.count,
           shares.reduce(0, { $0 + $1.krw }) == krwTotal,
           (basis == .referenceEstimate) == (fxQuoteId != nil),
@@ -631,7 +632,8 @@
         guard state == .included, basis == .referenceEstimate, let pinned else { return false }
         switch (correction, proposal) {
         case (.required, .proposed(let new, _)?), (.kept, .proposed(let new, _)?):
-          return new.rateDate != pinned.rateDate || SharePlan.scaledRate(new.rate) != SharePlan.scaledRate(pinned.rate)
+          return new.rateDate != pinned.rateDate
+            || KRWCalculator.scaledRate(new.rate) != KRWCalculator.scaledRate(pinned.rate)
             || new.isSynthetic != pinned.isSynthetic || new.quoteUnit != pinned.quoteUnit
         case (.unavailable, .undetermined?), (.unavailable, .unavailable?):
           return true

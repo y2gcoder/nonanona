@@ -10,6 +10,7 @@
 		4E4F4E41000000000000000C = {isa = PBXBuildFile; productRef = 4E4F4E41000000000000000B /* ReceiptImport */;};
 		4E4F4E41000000000000000E = {isa = PBXBuildFile; productRef = 4E4F4E41000000000000000D /* ReceiptImport */;};
 		4E4F4E41000000000000000F = {isa = PBXBuildFile; fileRef = 4E4F4E410000000000000002 /* NonanonaShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); };};
+		4E4F4E41000000000000003B = {isa = PBXBuildFile; productRef = 4E4F4E41000000000000003A /* KRWConversion */;};
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -38,7 +39,7 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		4E4F4E410000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (4E4F4E41000000000000000C /* ReceiptImport in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0;};
+		4E4F4E410000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (4E4F4E41000000000000000C /* ReceiptImport in Frameworks */, 4E4F4E41000000000000003B /* KRWConversion in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0;};
 		4E4F4E410000000000000015 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (4E4F4E41000000000000000E /* ReceiptImport in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0;};
 		4E4F4E410000000000000018 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
 		4E4F4E41000000000000001B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
@@ -50,14 +51,14 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		4E4F4E410000000000000021 = {isa = PBXNativeTarget; buildConfigurationList = 4E4F4E410000000000000028; buildPhases = (4E4F4E410000000000000011, 4E4F4E410000000000000012, 4E4F4E410000000000000013, 4E4F4E410000000000000010, ); buildRules = ( ); dependencies = (4E4F4E410000000000000020, ); fileSystemSynchronizedGroups = (4E4F4E410000000000000005 /* Nonanona */, ); name = Nonanona; packageProductDependencies = (4E4F4E41000000000000000B /* ReceiptImport */, ); productName = Nonanona; productReference = 4E4F4E410000000000000001 /* Nonanona.app */; productType = "com.apple.product-type.application";};
+		4E4F4E410000000000000021 = {isa = PBXNativeTarget; buildConfigurationList = 4E4F4E410000000000000028; buildPhases = (4E4F4E410000000000000011, 4E4F4E410000000000000012, 4E4F4E410000000000000013, 4E4F4E410000000000000010, ); buildRules = ( ); dependencies = (4E4F4E410000000000000020, ); fileSystemSynchronizedGroups = (4E4F4E410000000000000005 /* Nonanona */, ); name = Nonanona; packageProductDependencies = (4E4F4E41000000000000000B /* ReceiptImport */, 4E4F4E41000000000000003A /* KRWConversion */, ); productName = Nonanona; productReference = 4E4F4E410000000000000001 /* Nonanona.app */; productType = "com.apple.product-type.application";};
 		4E4F4E41000000000000001E = {isa = PBXNativeTarget; buildConfigurationList = 4E4F4E41000000000000002B; buildPhases = (4E4F4E410000000000000014, 4E4F4E410000000000000015, 4E4F4E410000000000000016, ); buildRules = ( ); dependencies = (); fileSystemSynchronizedGroups = (4E4F4E410000000000000006 /* NonanonaShare */, ); name = NonanonaShare; packageProductDependencies = (4E4F4E41000000000000000D /* ReceiptImport */, ); productName = NonanonaShare; productReference = 4E4F4E410000000000000002 /* NonanonaShare.appex */; productType = "com.apple.product-type.app-extension";};
 		4E4F4E410000000000000035 = {isa = PBXNativeTarget; buildConfigurationList = 4E4F4E41000000000000002E; buildPhases = (4E4F4E410000000000000017, 4E4F4E410000000000000018, 4E4F4E410000000000000019, ); buildRules = ( ); dependencies = (4E4F4E410000000000000023, ); fileSystemSynchronizedGroups = (4E4F4E410000000000000007 /* NonanonaTests */, ); name = NonanonaTests; productName = NonanonaTests; productReference = 4E4F4E410000000000000003 /* NonanonaTests.xctest */; productType = "com.apple.product-type.bundle.unit-test";};
 		4E4F4E410000000000000036 = {isa = PBXNativeTarget; buildConfigurationList = 4E4F4E410000000000000031; buildPhases = (4E4F4E41000000000000001A, 4E4F4E41000000000000001B, 4E4F4E41000000000000001C, ); buildRules = ( ); dependencies = (4E4F4E410000000000000025, ); fileSystemSynchronizedGroups = (4E4F4E410000000000000008 /* NonanonaUITests */, ); name = NonanonaUITests; productName = NonanonaUITests; productReference = 4E4F4E410000000000000004 /* NonanonaUITests.xctest */; productType = "com.apple.product-type.bundle.ui-testing";};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		4E4F4E41000000000000001D = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2720; LastUpgradeCheck = 2720; TargetAttributes = {4E4F4E410000000000000021 = {CreatedOnToolsVersion = 27.2; }; 4E4F4E41000000000000001E = {CreatedOnToolsVersion = 27.2; }; 4E4F4E410000000000000035 = {CreatedOnToolsVersion = 27.2; TestTargetID = 4E4F4E410000000000000021; }; 4E4F4E410000000000000036 = {CreatedOnToolsVersion = 27.2; TestTargetID = 4E4F4E410000000000000021; }; }; }; buildConfigurationList = 4E4F4E410000000000000034; developmentRegion = ko; hasScannedForEncodings = 0; knownRegions = (ko, Base, ); mainGroup = 4E4F4E410000000000000038; minimizedProjectReferenceProxies = 1; packageReferences = (4E4F4E41000000000000000A /* XCLocalSwiftPackageReference "Packages/ReceiptImport" */, ); preferredProjectObjectVersion = 77; productRefGroup = 4E4F4E410000000000000037 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (4E4F4E410000000000000021, 4E4F4E41000000000000001E, 4E4F4E410000000000000035, 4E4F4E410000000000000036, );};
+		4E4F4E41000000000000001D = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2720; LastUpgradeCheck = 2720; TargetAttributes = {4E4F4E410000000000000021 = {CreatedOnToolsVersion = 27.2; }; 4E4F4E41000000000000001E = {CreatedOnToolsVersion = 27.2; }; 4E4F4E410000000000000035 = {CreatedOnToolsVersion = 27.2; TestTargetID = 4E4F4E410000000000000021; }; 4E4F4E410000000000000036 = {CreatedOnToolsVersion = 27.2; TestTargetID = 4E4F4E410000000000000021; }; }; }; buildConfigurationList = 4E4F4E410000000000000034; developmentRegion = ko; hasScannedForEncodings = 0; knownRegions = (ko, Base, ); mainGroup = 4E4F4E410000000000000038; minimizedProjectReferenceProxies = 1; packageReferences = (4E4F4E41000000000000000A /* XCLocalSwiftPackageReference "Packages/ReceiptImport" */, 4E4F4E410000000000000039 /* XCLocalSwiftPackageReference "Packages/KRWConversion" */, ); preferredProjectObjectVersion = 77; productRefGroup = 4E4F4E410000000000000037 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (4E4F4E410000000000000021, 4E4F4E41000000000000001E, 4E4F4E410000000000000035, 4E4F4E410000000000000036, );};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -103,11 +104,13 @@
 
 /* Begin XCLocalSwiftPackageReference section */
 		4E4F4E41000000000000000A = {isa = XCLocalSwiftPackageReference; relativePath = Packages/ReceiptImport;};
+		4E4F4E410000000000000039 = {isa = XCLocalSwiftPackageReference; relativePath = Packages/KRWConversion;};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		4E4F4E41000000000000000B = {isa = XCSwiftPackageProductDependency; package = 4E4F4E41000000000000000A /* XCLocalSwiftPackageReference "Packages/ReceiptImport" */; productName = ReceiptImport;};
 		4E4F4E41000000000000000D = {isa = XCSwiftPackageProductDependency; package = 4E4F4E41000000000000000A /* XCLocalSwiftPackageReference "Packages/ReceiptImport" */; productName = ReceiptImport;};
+		4E4F4E41000000000000003A = {isa = XCSwiftPackageProductDependency; package = 4E4F4E410000000000000039 /* XCLocalSwiftPackageReference "Packages/KRWConversion" */; productName = KRWConversion;};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4E4F4E41000000000000001D /* Project object */;

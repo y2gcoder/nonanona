@@ -3,75 +3,14 @@ import Testing
 
 @testable import Nonanona
 
-/// 엔화 지출의 원화 기준(ADR-0008): 공통 예제의 환산, 검토 입력, 실제 서버 응답(가상 값) 해석과 실패 시 닫힘,
+/// 엔화 지출의 원화 기준(ADR-0008): 검토 입력, 실제 서버 응답(가상 값) 해석과 실패 시 닫힘,
 /// 기준환율 고시값이 바뀐 뒤의 저장 흐름.
 struct FXBasisTests {
   private static let root = URL(filePath: #filePath).deletingLastPathComponent().appending(
     path: "../../fixtures/settlement")
 
-  private struct Conversions: Decodable {
-    struct Acquisition: Decodable {
-      let amount_minor: Int
-      let krw_paid: Int
-      let foreign_minor: Int
-      let krw: Int?
-    }
-    struct Reference: Decodable {
-      let amount_minor: Int
-      let rate: String
-      let quote_unit: Int
-      let krw: Int?
-    }
-    let acquisition: [Acquisition]
-    let reference_rate: [Reference]
-  }
-
-  private struct Examples: Decodable { let krw_conversions: Conversions }
-
   private static func data(_ name: String) throws -> Data {
     try Data(contentsOf: root.appending(path: name).standardized)
-  }
-
-  @Test func conversionsMatchSharedExamples() throws {
-    let c = try JSONDecoder().decode(Examples.self, from: Self.data("examples.json")).krw_conversions
-    #expect(c.acquisition.count >= 5 && c.reference_rate.count >= 5)
-    for a in c.acquisition {
-      #expect(
-        SharePlan.acquisitionKRW(amountMinor: a.amount_minor, krwPaid: a.krw_paid, foreignMinor: a.foreign_minor)
-          == a.krw,
-        "\(a.amount_minor)×\(a.krw_paid)/\(a.foreign_minor)")
-    }
-    for r in c.reference_rate {
-      #expect(
-        SharePlan.referenceKRW(amountMinor: r.amount_minor, rate: r.rate, quoteUnit: r.quote_unit) == r.krw,
-        "\(r.amount_minor)×\(r.rate)/\(r.quote_unit)")
-    }
-  }
-
-  /// scripts/gen-krw-cases.py가 Python 정수 연산으로 만든 차분 사례. SQL·Android가 같은 파일을 읽는다.
-  @Test func conversionsMatchGeneratedPythonReference() throws {
-    let c = try JSONDecoder().decode(Conversions.self, from: Self.data("krw-generated.json"))
-    #expect(c.acquisition.count >= 100 && c.reference_rate.count >= 100)
-    for a in c.acquisition {
-      #expect(
-        SharePlan.acquisitionKRW(amountMinor: a.amount_minor, krwPaid: a.krw_paid, foreignMinor: a.foreign_minor)
-          == a.krw,
-        "\(a.amount_minor)×\(a.krw_paid)/\(a.foreign_minor)")
-    }
-    for r in c.reference_rate {
-      #expect(
-        SharePlan.referenceKRW(amountMinor: r.amount_minor, rate: r.rate, quoteUnit: r.quote_unit) == r.krw,
-        "\(r.amount_minor)×\(r.rate)/\(r.quote_unit)")
-    }
-  }
-
-  @Test func rateTextIsParsedExactlyOrRejected() {
-    #expect(SharePlan.scaledRate("905.25") == 9_052_500)
-    #expect(SharePlan.scaledRate("905.2500") == 9_052_500)
-    #expect(SharePlan.scaledRate("0.0001") == 1)
-    for bad in ["", "905.", ".25", "905.25001", "-905.25", "1,905.25", "9.0525E2", "0", "0.0000", "0905.25", "９０５.２５"] {
-      #expect(SharePlan.scaledRate(bad) == nil, "\(bad)")
-    }
   }
 
   // MARK: - 검토 입력
